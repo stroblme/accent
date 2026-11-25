@@ -244,6 +244,21 @@ drill_pdf_loupe() {
 	test "$(sel end 3)" = "$kept" && test "$(sel start 3)" = "$kept" || { cat "$dir/loupe"; return 1; }
 }
 
+# A PDF drawn on in one tab while it is open in a window of its own too: that window's tab reads the
+# file again without a frame of its pages or its thumbnail strip other than sharp, only the stroke's
+# tile and its page's stand-in come out different, and a page it held out of reach is drawn afresh
+# once it is gone to after a zoom (DESIGN.md, PDF).
+drill_pdf_reread() {
+	test -e "$pdfium" || { echo "SKIPPED the PDF reread drill: no libpdfium"; return 0; }
+	launch 90 ACCENT_BENCH_PDF=reread >"$dir/reread"
+	has "$dir/reread" \
+		'bench pdf reread first read=true view_unsharp_frames=0 strip_unsharp_frames=0' \
+		'bench pdf reread first changed tiles=["0:0,0"] stand_ins=[0]' \
+		'bench pdf reread last read=true view_unsharp_frames=0 strip_unsharp_frames=0' \
+		'bench pdf reread last changed tiles=[] stand_ins=[3]' \
+		'bench pdf reread gone_to changed tiles=["3:0,0"]'
+}
+
 # The fixture form's fields as the tab reads them, the pointer and the tooltip over each, its check
 # box and radio buttons clicked and undone, a text field typed into at 100 % and 200 %, left by
 # Escape and undone, a combo box's and a list box's options picked from their lists, Tab through

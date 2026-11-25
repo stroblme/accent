@@ -736,6 +736,19 @@ impl PdfTab {
         (self.view.unrendered().len(), self.view.unsharp(), rendered)
     }
 
+    /// How many tiles on screen the reading view and how many pages on screen the strip last
+    /// painted other than sharp. Only drills ask.
+    #[cfg(feature = "bench")]
+    pub fn unsharp(&self) -> (usize, usize) {
+        (self.view.unsharp(), self.thumbs.unsharp())
+    }
+
+    /// A digest of every tile's and every stand-in's pixels. Only drills ask.
+    #[cfg(feature = "bench")]
+    pub fn digests(&self) -> super::cache::Digests {
+        self.view.cache().borrow().digests()
+    }
+
     /// Scroll the reading view down by `views` of its own height. Only drills ask.
     #[cfg(feature = "bench")]
     pub fn scroll_by(&self, views: f64) {

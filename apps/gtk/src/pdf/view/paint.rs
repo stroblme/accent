@@ -75,6 +75,12 @@ impl imp::PdfView {
 
             let page = index as u32;
             let low = cache.borrow_mut().lowres(page, theme);
+            // A thumbnail on screen without its stand-in is its paper alone.
+            #[cfg(feature = "bench")]
+            {
+                let on = f64::from(at.y) < oy + vh && f64::from(at.y + at.h) > oy;
+                unsharp += usize::from(thumbnails && on && low.is_none());
+            }
             // A tile within reach has not arrived, which asks for the stand-in, and one on
             // screen has not, which paints it.
             let (mut missing, mut blank) = (false, false);
@@ -150,25 +156,26 @@ impl imp::PdfView {
             // Under the tiles, so what has arrived stays sharp and only the holes are blurred,
             // and only while there are holes on screen: painting it every frame would cost a
             // scaled draw per page.
-            match low {
-                Some(low) if thumbnails || blank => {
-                    base.append_scaled_texture(&low, gsk::ScalingFilter::Linear, &bounds);
-                }
-                // Not even a stand-in yet: ask for one, with what is on screen if it is to be
-                // painted now. `u16::MAX` is the whole page.
-                None if thumbnails || missing => {
-                    let list = if thumbnails || blank {
-                        &mut wanted
-                    } else {
-                        &mut ahead
-                    };
-                    list.push(Want {
-                        page,
-                        tx: u16::MAX,
-                        ty: u16::MAX,
-                    });
-                }
-                _ => {}
+            if let Some(low) = &low
+                && (thumbnails || blank)
+            {
+                base.append_scaled_texture(low, gsk::ScalingFilter::Linear, &bounds);
+            }
+            // Not even a stand-in yet, or only the document's before the file was read again:
+            // ask for one, with what is on screen if it is to be painted now. `u16::MAX` is the
+            // whole page.
+            let unsettled = low.is_none() || cache.borrow().lowres_stale(page, theme);
+            if unsettled && (thumbnails || missing) {
+                let list = if thumbnails || blank {
+                    &mut wanted
+                } else {
+                    &mut ahead
+                };
+                list.push(Want {
+                    page,
+                    tx: u16::MAX,
+                    ty: u16::MAX,
+                });
             }
             // Keep the previous zoom's detail until each replacement arrives. Clip each hole
             // so a scaled fallback never softens a tile already rendered at this zoom.

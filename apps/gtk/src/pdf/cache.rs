@@ -3,7 +3,7 @@
 use accent_core::pdf::Theme;
 use adw::prelude::*;
 use gtk::{gdk, glib, graphene};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// Tile edge in device pixels. 512 is 1 MiB of RGBA, small enough that a scroll never waits on
@@ -49,6 +49,10 @@ impl TileKey {
     }
 }
 
+/// What [`Cache::digests`] gives: each tile's, and each page's stand-in's.
+#[cfg(feature = "bench")]
+pub type Digests = (HashMap<TileKey, u64>, HashMap<u32, u64>);
+
 /// LRU texture cache with separate budgets for zoom-specific tiles and fixed-size stand-ins that
 /// remain useful across zoom changes.
 #[derive(Default)]
@@ -57,6 +61,9 @@ pub struct Cache {
     /// One whole-page thumbnail per page and theme, which is what a page shows before its tiles
     /// arrive and what the thumbnail strip paints, under [`LOWRES_BUDGET`].
     lowres: HashMap<(u32, Theme), (gdk::MemoryTexture, u64)>,
+    /// Stand-ins of the document before the file was read again, painted until their
+    /// replacements land and asked for again meanwhile. See [`Cache::reread`].
+    stale_lowres: HashSet<(u32, Theme)>,
     bytes: usize,
     lowres_bytes: usize,
     tick: u64,
@@ -73,6 +80,24 @@ impl Cache {
     /// the same tiles are now wanted for what the page says after the change.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// A digest of every tile's pixels and of every stand-in's, by page, for a drill to tell
+    /// which renders came out different.
+    #[cfg(feature = "bench")]
+    pub fn digests(&self) -> Digests {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let digest = |texture: &gdk::MemoryTexture| {
+            let stride = texture.width() as usize * 4;
+            let mut pixels = vec![0; stride * texture.height() as usize];
+            texture.download(&mut pixels, stride);
+            let mut hasher = DefaultHasher::new();
+            pixels.hash(&mut hasher);
+            hasher.finish()
+        };
+        let tiles = (self.tiles.iter()).map(|(key, (texture, _))| (*key, digest(texture)));
+        let lowres = (self.lowres.iter()).map(|((page, _), (texture, _))| (*page, digest(texture)));
+        (tiles.collect(), lowres.collect())
     }
 
     pub fn get(&mut self, key: &TileKey) -> Option<gdk::MemoryTexture> {
@@ -145,7 +170,13 @@ impl Cache {
         Some(texture.clone())
     }
 
+    /// Whether the stand-in held for `page` is of the document before the file was read again.
+    pub fn lowres_stale(&self, page: u32, theme: Theme) -> bool {
+        self.stale_lowres.contains(&(page, theme))
+    }
+
     pub fn insert_lowres(&mut self, page: u32, theme: Theme, texture: gdk::MemoryTexture) {
+        self.stale_lowres.remove(&(page, theme));
         self.tick += 1;
         self.lowres_bytes += (texture.width() * texture.height() * 4) as usize;
         if let Some((old, _)) = self.lowres.insert((page, theme), (texture, self.tick)) {
@@ -180,6 +211,10 @@ impl Cache {
                 }
             })
             .collect();
+        self.stale_lowres = std::mem::take(&mut self.stale_lowres)
+            .into_iter()
+            .filter_map(|(at, theme)| Some((page(at)?, theme)))
+            .collect();
     }
 
     /// Let go of every tile and keep the stand-ins: what a tab nobody is looking at holds on to.
@@ -191,17 +226,47 @@ impl Cache {
     pub fn clear(&mut self) {
         self.tiles.clear();
         self.lowres.clear();
+        self.stale_lowres.clear();
         self.bytes = 0;
         self.lowres_bytes = 0;
     }
 
-    /// Invalidate one page while retaining tiles at the visible scale and scheme until
-    /// replacements arrive. This avoids flashes after ink or highlight changes without
-    /// rerendering unrelated pages. Retained stale tiles are requested again by
-    /// [`super::PdfView::refresh_page`]; other scales are dropped to prevent later stale display.
+    /// The file was read again with every page the size it was, so each render is of the
+    /// document before. Keep the tiles at `scale_milli` and `theme`, the ones being painted, and
+    /// every stand-in, to be painted until their replacements land, and drop the tiles at other
+    /// scales, which would be painted as fallbacks. The tiles kept come back for the view to ask
+    /// for again; the stand-ins it asks for again itself ([`Cache::lowres_stale`]).
+    pub fn reread(&mut self, scale_milli: u32, theme: Theme) -> Vec<TileKey> {
+        self.generation += 1;
+        let bytes = &mut self.bytes;
+        self.tiles.retain(|key, (texture, _)| {
+            let keep = key.scale_milli == scale_milli && key.theme == theme;
+            if !keep {
+                *bytes -= bytes_of(texture);
+            }
+            keep
+        });
+        self.stale_lowres = self.lowres.keys().copied().collect();
+        self.tiles.keys().copied().collect()
+    }
+
+    /// Drop these tiles: renders out of date that nothing is going to ask for again.
+    pub fn forget(&mut self, keys: impl IntoIterator<Item = TileKey>) {
+        for key in keys {
+            if let Some((texture, _)) = self.tiles.remove(&key) {
+                self.bytes -= bytes_of(&texture);
+            }
+        }
+    }
+
+    /// Invalidate one page while retaining tiles at the visible scale and scheme, and its
+    /// stand-ins, until replacements arrive. This avoids flashes after ink or highlight changes
+    /// without rerendering unrelated pages. Retained stale tiles are requested again by
+    /// [`super::PdfView::refresh_page`], stand-ins by the view painting them
+    /// ([`Cache::lowres_stale`]); other scales are dropped to prevent later stale display.
     pub fn forget_page_except(&mut self, page: u32, scale_milli: u32, theme: Theme) {
         self.generation += 1;
-        let (tiles, lowres) = (&mut self.bytes, &mut self.lowres_bytes);
+        let tiles = &mut self.bytes;
         self.tiles.retain(|key, (texture, _)| {
             let keep = key.page != page || (key.scale_milli == scale_milli && key.theme == theme);
             if !keep {
@@ -209,13 +274,8 @@ impl Cache {
             }
             keep
         });
-        self.lowres.retain(|(at, _), (texture, _)| {
-            let keep = *at != page;
-            if !keep {
-                *lowres -= bytes_of(texture);
-            }
-            keep
-        });
+        let stale = self.lowres.keys().filter(|(at, _)| *at == page);
+        self.stale_lowres.extend(stale);
     }
 }
 
@@ -431,6 +491,48 @@ mod tests {
         let mut used = entries(11);
         used[0].0 = 99;
         assert!(!overflowing(used, 110, 100).contains(&0));
+    }
+
+    /// A file read again keeps what is painted at the scale being painted, and every stand-in,
+    /// which stays out of date until a new one lands, as a changed page's does; the tiles of
+    /// another zoom go, and so do the ones a zoom leaves out of date.
+    #[test]
+    fn a_file_read_again_keeps_its_renders_until_replaced() {
+        let mut cache = Cache::default();
+        let key = |page, scale_milli| TileKey {
+            page,
+            scale_milli,
+            tx: 0,
+            ty: 0,
+            theme: Theme::Plain,
+        };
+        let image = || {
+            texture(accent_core::pdf::RgbaImage {
+                width: 8,
+                height: 8,
+                data: vec![255; 8 * 8 * 4],
+            })
+        };
+        for k in [key(0, 1000), key(1, 1000), key(0, 2000)] {
+            cache.insert(k, image(), 256);
+        }
+        cache.insert_lowres(0, Theme::Plain, image());
+        let before = cache.generation();
+        let mut kept = cache.reread(1000, Theme::Plain);
+        kept.sort_by_key(|k| k.page);
+        assert_eq!(kept, vec![key(0, 1000), key(1, 1000)]);
+        assert_ne!(cache.generation(), before);
+        assert_eq!(cache.bytes, 512);
+        assert!(cache.get(&key(0, 2000)).is_none());
+        assert!(cache.lowres(0, Theme::Plain).is_some() && cache.lowres_stale(0, Theme::Plain));
+        cache.insert_lowres(0, Theme::Plain, image());
+        assert!(!cache.lowres_stale(0, Theme::Plain));
+        // A stroke keeps the page's stand-in the same way.
+        cache.forget_page_except(0, 1000, Theme::Plain);
+        assert!(cache.lowres(0, Theme::Plain).is_some() && cache.lowres_stale(0, Theme::Plain));
+        cache.forget([key(1, 1000)]);
+        assert!(cache.get(&key(1, 1000)).is_none());
+        assert_eq!(cache.bytes, 256);
     }
 
     /// A page that changed makes the cache a generation newer, which is what tells a view that

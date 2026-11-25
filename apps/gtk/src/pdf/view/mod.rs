@@ -261,6 +261,22 @@ impl PdfView {
         self.queue_draw();
     }
 
+    /// Whether the pages are laid out at `sizes` already.
+    pub fn has_sizes(&self, sizes: &[(f32, f32)]) -> bool {
+        *self.imp().sizes.borrow() == sizes
+    }
+
+    /// The file was read again and its pages are the size they were: what is rendered at this
+    /// scale, and every stand-in, stays painted until the render of the file as it is now
+    /// replaces it, so a page that did not change does not blink and one that did changes in
+    /// place. The cache is shared with the other view, so it is the tab's to keep, once.
+    pub fn reread(&self) {
+        let (scale_milli, theme) = self.stamp();
+        let kept = self.cache().borrow_mut().reread(scale_milli, theme);
+        self.imp().stale_tiles.borrow_mut().extend(kept);
+        self.queue_draw();
+    }
+
     /// The document's pages were put in, taken out or reordered, and `map` says where each went:
     /// what this view waits on for a page — a stroke to settle, a tile to replace — follows it.
     /// The cache is shared with the other view, so it is the tab's to move, once.
@@ -932,7 +948,8 @@ impl PdfView {
             .collect()
     }
 
-    /// How many tiles on screen the last frame painted blurred or not at all.
+    /// How many tiles on screen the last frame painted blurred or not at all, or in a thumbnail
+    /// strip how many pages on screen it painted without their stand-in.
     #[cfg(feature = "bench")]
     pub fn unsharp(&self) -> usize {
         self.imp().unsharp.get()
@@ -1129,7 +1146,8 @@ mod imp {
         /// What the last frame found missing, asked for or not: what a drill waits to see empty.
         #[cfg(feature = "bench")]
         pub unrendered: RefCell<Vec<Want>>,
-        /// How many tiles on screen the last frame showed other than sharp.
+        /// How many tiles on screen the last frame showed other than sharp, or in a thumbnail
+        /// strip how many pages on screen it showed without their stand-in.
         #[cfg(feature = "bench")]
         pub unsharp: Cell<usize>,
         #[cfg(feature = "bench")]

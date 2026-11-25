@@ -72,8 +72,9 @@ impl PdfTab {
             }
             Reply::PageChanged(page, area, drawn) => {
                 self.page_heard(page);
-                // The reading view keeps painting what it has until the new render arrives; the
-                // strip has only a stand-in, which `refresh_page` drops, so it asks for another.
+                // Both views keep painting what they have until the new render arrives, the strip
+                // the page's stand-in, which `refresh_page` marks out of date, so it asks for
+                // another.
                 self.view.refresh_page(page, area);
                 self.thumbs.queue_draw();
                 match drawn {
@@ -307,8 +308,15 @@ impl PdfTab {
         let anchor = self.resume.take().unwrap_or_else(|| self.view.anchor());
         let anchor = anchor.clamped(sizes.len());
         self.drop_field();
-        self.view.forget_textures();
-        self.thumbs.forget_textures();
+        // The same pages, as another tab's ink or a LaTeX build leaves them: what is painted
+        // stays until its new render lands, so only what changed changes. Pages added, taken
+        // out or of another size are drawn afresh, every one of them.
+        if self.view.has_sizes(&sizes) {
+            self.view.reread();
+        } else {
+            self.view.forget_textures();
+            self.thumbs.forget_textures();
+        }
         self.organize.unpick();
         self.forget_pages();
         self.comments

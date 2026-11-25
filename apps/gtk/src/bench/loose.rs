@@ -116,7 +116,7 @@ pub(super) fn bench_loose(app: &Rc<App>, pdf: &str) {
 }
 
 /// The window Open in New Window on `rel`'s tree row builds, once the file has opened there.
-async fn opened_apart(app: &Rc<App>, rel: &str) -> Option<Rc<App>> {
+pub(super) async fn opened_apart(app: &Rc<App>, rel: &str) -> Option<Rc<App>> {
     let (shell, tree, ops) = (app.shell.upgrade()?, app.tree.get()?, app.ops()?);
     // The row's menu puts the group its items resolve in on the tree.
     let at = gdk::Rectangle::new(0, 0, 1, 1);

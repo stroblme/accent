@@ -1268,6 +1268,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Nothing more is read from it, and the tab reads the file again (`PdfDoc::intact`).
   A file replaced by a rename, as a save here, Syncthing and a remote fetch replace one, leaves the document reading the file it opened.
 - A changed file is read again once it has been left alone for half a second, every report of a change pushing that back, so a LaTeX run is read once, when it is done, and not half-way: back on the page the reader was on.
+  Where every page is the size it was, as another tab's ink or most LaTeX runs leave them, each page and its thumbnail stays as it was painted until its new render replaces it, so only what changed changes and nothing blinks.
+  A document with pages added, taken out or resized is drawn afresh.
   A report that leaves the file as the tab read or last wrote it, a `chmod`, reads nothing: that would drop what was drawn since the last save.
 - **A file that will not open is waited for**, not given up on: in place of the pages the tab says "Cannot Open This PDF" and "Waiting for paper.pdf to change.", and opens it once it changes and settles. pdfium's reason goes to the log; the reader can only mend the file.
   An open document whose file is overwritten with one that will not open, a failed LaTeX run, drops its pages for the waiting page, and comes back where the reader was.

@@ -56,6 +56,7 @@ mod pdf_loupe;
 mod pdf_outline;
 mod pdf_picture;
 mod pdf_remote;
+mod pdf_reread;
 mod pdf_scroll;
 mod pdf_select;
 mod pdf_text;
@@ -309,6 +310,10 @@ use user_commands::bench_commands;
 ///   combo box's and a list box's options picked, Tab through every field, Space, Reset Form and
 ///   its push button, each against the file and undone, through XTEST, the page pictured under
 ///   `ACCENT_BENCH_SHOTS=<dir>`; writes and removes `form-drill.pdf`),
+///   `reread` (a stroke drawn in one tab while the file is open in a window of its own too, as
+///   Open in New Window opens it: the frames that tab showed not sharp while it read the file
+///   again, which renders changed, and a page it held out of reach drawn afresh after a zoom;
+///   writes and removes `reread-drill.pdf`),
 ///   `scroll:<rel_path>` (wheel input and continuous PDF frame pacing, then Alt+wheel paging, `n`
 ///   at the end and Ctrl+wheel zoom),
 ///   `broken:<rel_path or absolute path>` (truncation/recovery; scratch file),
@@ -830,6 +835,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if rel == "form" {
                 return pdf_form::bench_pdf_form(&app);
+            }
+            if rel == "reread" {
+                return pdf_reread::bench_pdf_reread(&app);
             }
             if let Some(rel) = rel.strip_prefix("scroll:") {
                 return pdf_scroll::run(&app, rel);

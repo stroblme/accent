@@ -289,10 +289,11 @@ impl PdfView {
         // Nothing to keep before the first layout, only a jump asked for before it to make.
         let anchor = (!self.imp().layout.borrow().pages.is_empty()).then(|| self.anchor());
         let scale = clamp_layout(fit_scale(&sizes, self.imp().zoom.get(), w as f32, h as f32));
-        // Tiles waiting for a re-render at the scale being left are of a page nothing will paint
-        // again; the keys are the old scale's and would sit in the set for the life of the tab.
+        // Tiles waiting for a re-render at the scale being left go with their keys: nothing asks
+        // for them at another scale, and kept they would be painted as current on a zoom back.
         if self.imp().layout.borrow().scale != scale {
-            self.imp().stale_tiles.borrow_mut().clear();
+            let stale = std::mem::take(&mut *self.imp().stale_tiles.borrow_mut());
+            self.cache().borrow_mut().forget(stale);
         }
         let mut layout = layout(&sizes, scale, w as f32);
         // Presented at Fit Height, each page is shown alone and centred, the pages beside it out
