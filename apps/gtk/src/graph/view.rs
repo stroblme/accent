@@ -160,9 +160,11 @@ mod imp {
         pub open: RefCell<Option<Rc<Open>>>,
         pub typed: RefCell<Option<Rc<Typed>>>,
         pub zoomed: RefCell<Option<Rc<dyn Fn()>>>,
-        /// The canvas's size as last looked at, and whether a new one waits to be.
+        /// The canvas's size at its last allocation, whether a new one waits to be looked at once
+        /// allocation is done, and whether the file in front is then followed.
         pub size: Cell<[f64; 2]>,
         pub resizing: Cell<bool>,
+        pub refollow: Cell<bool>,
         /// How many of the layout's frames have landed since the last change, for the drill.
         #[cfg(feature = "bench")]
         pub frames: Cell<usize>,
@@ -429,7 +431,9 @@ impl GraphView {
         }
         if let Some(picture) = frame.picture {
             if imp.dragging.borrow().is_none() {
-                imp.camera.set(imp.camera.get().landed(picture.camera));
+                let camera = imp.camera.get();
+                imp.camera
+                    .set(camera.landed(picture.camera, picture.size, self.size()));
             }
             #[cfg(feature = "bench")]
             imp.draws.borrow_mut().push(picture.ms);
@@ -622,15 +626,38 @@ impl GraphView {
         inside(s[0], size[0]) && inside(s[1], size[1])
     }
 
-    /// The canvas has a new size, looked at once allocation is done. GTK says the pointer left a
-    /// widget only as the pointer moves or the widget leaves the screen, so a node lit as the
-    /// canvas shrinks from under the pointer goes dark here, and the file in front that a
-    /// narrower canvas leaves off it is followed, as a change of the file in front is. A shorter
-    /// one is not, which the find bar sliding in makes it while its match is brought to the
-    /// middle.
+    /// The canvas has a new size. A fitted view is fitted to it again, and one the reader moved
+    /// keeps the world point in its middle in the middle, the view from before a query and an ease
+    /// under way with it (user decision 2026-11-25), before the frame draws at the new size. The
+    /// file in front that a narrower canvas leaves off it is then followed, as a change of the
+    /// file in front is. A shorter one is not, which the find bar sliding in makes it while its
+    /// match is kept in the middle. GTK says the pointer left a widget only as the pointer moves
+    /// or the widget leaves the screen, so a node lit as the canvas shrinks from under the pointer
+    /// goes dark too, both looked at once allocation is done.
     fn resized(&self) {
         let imp = self.imp();
-        if imp.size.get() == self.size() || imp.resizing.replace(true) {
+        let size = self.size();
+        let was = imp.size.replace(size);
+        if was == size {
+            return;
+        }
+        let narrower = size[0] < was[0];
+        if narrower && self.front_at().is_some_and(|p| self.shows(p, was)) {
+            imp.refollow.set(true);
+        }
+        let camera = imp.camera.get();
+        imp.camera.set(match camera.fitting {
+            true => self.fitted(),
+            false => camera.recentred(was, size),
+        });
+        if let Some(before) = imp.before.get().filter(|c| !c.fitting) {
+            imp.before.set(Some(before.recentred(was, size)));
+        }
+        let (from, to) = imp.easing.get();
+        let moved = |offset| Camera { offset, ..camera }.recentred(was, size).offset;
+        imp.easing.set((moved(from), moved(to)));
+        self.queue_draw();
+        if imp.resizing.replace(true) {
             return;
         }
         let view = self.downgrade();
@@ -640,12 +667,10 @@ impl GraphView {
             };
             let imp = view.imp();
             imp.resizing.set(false);
-            let was = imp.size.replace(view.size());
             if imp.under.get().is_some() && !view.has_pointer() {
                 view.hover(None);
             }
-            let narrower = view.size()[0] < was[0];
-            if narrower && view.front_at().is_some_and(|p| view.shows(p, was)) {
+            if imp.refollow.take() {
                 view.follow_front();
             }
         });
@@ -879,12 +904,14 @@ impl GraphView {
 
     /// Fitted again to what it shows, at once, and kept so as it settles.
     pub fn fit(&self) {
+        self.set_camera(self.fitted());
+    }
+
+    /// What is shown fitted to the canvas, as the layout's thread fits a fitting view.
+    fn fitted(&self) -> Camera {
         let imp = self.imp();
-        let camera = {
-            let (at, mask) = (imp.at.borrow(), imp.mask.borrow());
-            Camera::fit(camera::shown(&at, &mask), self.size())
-        };
-        self.set_camera(camera);
+        let (at, mask) = (imp.at.borrow(), imp.mask.borrow());
+        Camera::fit(camera::shown(&at, &mask), self.size())
     }
 
     /// Zoomed a step in or out round the canvas's middle.
@@ -1654,6 +1681,17 @@ impl GraphView {
     /// Whether the front's node is on the canvas, as [`GraphView::shows`] has it.
     pub fn front_shown(&self) -> bool {
         self.front_at().is_some_and(|p| self.shows(p, self.size()))
+    }
+
+    /// The world point in the middle of the canvas, and the zoom.
+    pub fn middle(&self) -> ([f32; 2], f64) {
+        let (size, camera) = (self.size(), self.camera());
+        (camera.to_world(size.map(|side| side / 2.0)), camera.zoom)
+    }
+
+    /// Whether the view is what is shown fitted to the canvas as it is now.
+    pub fn at_fit(&self) -> bool {
+        self.camera() == self.fitted()
     }
 }
 

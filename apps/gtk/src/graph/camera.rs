@@ -90,6 +90,17 @@ impl Camera {
         ];
     }
 
+    /// The camera the reader moved once the canvas goes from `was` to `size`: the world point in
+    /// the middle of the old canvas in the middle of the new one, at the same zoom (user decision
+    /// 2026-11-25). A fitting camera is fitted again instead.
+    pub fn recentred(self, was: [f64; 2], size: [f64; 2]) -> Camera {
+        let shift = |axis: usize| (size[axis] - was[axis]) / 2.0;
+        Camera {
+            offset: [self.offset[0] + shift(0), self.offset[1] + shift(1)],
+            ..self
+        }
+    }
+
     /// Showing every point of `points` on a canvas of `size` with [`MARGIN`] round them, never
     /// above 100 %, and still fitting: a single node or none at 100 % in the middle.
     pub fn fit(points: impl IntoIterator<Item = [f32; 2]>, size: [f64; 2]) -> Camera {
@@ -111,11 +122,12 @@ impl Camera {
         camera
     }
 
-    /// The camera once a picture drawn at `drawn` lands: a fitting canvas takes the fit the
-    /// picture was drawn at, and any other camera stays, so neither a picture fitted before a pan
-    /// nor one drawn before a Fit moves the canvas.
-    pub fn landed(self, drawn: Camera) -> Camera {
-        match self.fitting && drawn.fitting {
+    /// The camera once a picture drawn at `drawn` for a canvas of `drawn_for` lands on one of
+    /// `size`: a fitting canvas takes the fit the picture was drawn at, and any other camera
+    /// stays, so neither a picture fitted before a pan nor one drawn before a Fit or for the
+    /// canvas's size before a resize moves the canvas.
+    pub fn landed(self, drawn: Camera, drawn_for: [f64; 2], size: [f64; 2]) -> Camera {
+        match self.fitting && drawn.fitting && drawn_for == size {
             true => drawn,
             false => self,
         }
@@ -282,8 +294,8 @@ mod tests {
     }
 
     /// A Fit stays put whatever picture lands next: a fitting canvas takes a fitted picture's
-    /// camera, keeps its own fit under one drawn before the Fit, and a camera the reader moved
-    /// takes neither.
+    /// camera, keeps its own fit under one drawn before the Fit or for the size before a resize,
+    /// and a camera the reader moved takes neither.
     #[test]
     fn a_landed_picture_moves_only_a_fitting_canvas_to_its_fit() {
         let size = [800.0, 600.0];
@@ -291,9 +303,24 @@ mod tests {
         let fitted = Camera::fit([[-120.0, 0.0], [320.0, 60.0]], size);
         let mut panned = fit;
         panned.pan([40.0, 0.0]);
-        assert_eq!(fit.landed(fitted), fitted);
-        assert_eq!(fit.landed(panned), fit);
-        assert_eq!(panned.landed(fitted), panned);
+        assert_eq!(fit.landed(fitted, size, size), fitted);
+        assert_eq!(fit.landed(fitted, [700.0, 600.0], size), fit);
+        assert_eq!(fit.landed(panned, size, size), fit);
+        assert_eq!(panned.landed(fitted, size, size), panned);
+    }
+
+    /// A resize keeps the world point in the middle of the canvas there, at the same zoom, and
+    /// going back to the old size puts the camera back where it was.
+    #[test]
+    fn a_resize_keeps_the_middle_in_the_middle() {
+        let mut camera = Camera::default();
+        camera.zoom_at(1.5, [120.0, 80.0]);
+        let (was, size) = ([800.0, 600.0], [500.0, 640.0]);
+        let middle = camera.to_world([400.0, 300.0]);
+        let resized = camera.recentred(was, size);
+        assert_eq!(resized.to_world([250.0, 320.0]), middle);
+        assert_eq!(resized.zoom, camera.zoom);
+        assert_eq!(resized.recentred(size, was), camera);
     }
 
     /// A box meeting one taken is refused, one beside it is not, and one off the canvas never

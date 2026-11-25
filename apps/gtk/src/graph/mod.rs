@@ -35,6 +35,13 @@ const EMPTY: &str = "empty";
 /// of saves, a sync or a folder moved, costs one question.
 const REFRESH: Duration = Duration::from_millis(300);
 
+/// How long the vault's answer runs before a graph started afresh gives way to the loading page.
+/// It is longer than a file's open (`loading::OPENING`, 160 ms), since the whole vault's answer,
+/// which Show Graph opens on, lands 158–219 ms after the command on AMCOMP's generated vault
+/// (2026-11-25, `ACCENT_BENCH_GRAPH=time`'s `query_ms`, 22 answers), and the spinner faded in for
+/// a frame or two before the graph replaced it.
+const GRACE: Duration = Duration::from_millis(300);
+
 /// The spread slider's ends, from half d3's spacing to three times it, and the step it moves in,
 /// which keeps each value exact, the default's 1 among them.
 const SPREAD: (f64, f64, f64) = (0.5, 3.0, 0.25);
@@ -459,6 +466,16 @@ impl GraphTab {
         self.view.front_shown()
     }
 
+    /// The world point in the middle of the canvas, and the zoom.
+    pub fn middle(&self) -> ([f32; 2], f64) {
+        self.view.middle()
+    }
+
+    /// Whether the view is what is shown fitted to the canvas as it is now.
+    pub fn at_fit(&self) -> bool {
+        self.view.at_fit()
+    }
+
     /// Whether it shows the vault's last answer.
     pub fn landed(&self) -> bool {
         loading::shown(&self.holder) && self.answered.get() == self.asked.get()
@@ -610,7 +627,7 @@ impl App {
         let canvas = gtk::Overlay::builder().child(&view).build();
         canvas.add_overlay(&menu_button(&spread, &host, &view));
         host.append(&canvas);
-        let holder = loading::holder();
+        let holder = loading::holder_after(GRACE);
         loading::put(&holder, &host);
         let empty = widgets::status_page(
             ICON,
@@ -871,10 +888,12 @@ impl App {
         // page if that takes a while, as an open does.
         if ask == Ask::Fresh && loading::shown(&graph.holder) {
             let weak = Rc::downgrade(graph);
-            glib::timeout_add_local_once(loading::OPENING, move || {
+            glib::timeout_add_local_once(GRACE, move || {
                 let waiting =
                     |g: &Rc<GraphTab>| g.answered.get() < asked && loading::shown(&g.holder);
                 if let Some(graph) = weak.upgrade().filter(waiting) {
+                    #[cfg(feature = "bench")]
+                    loading::SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     graph.holder.set_visible_child_name(loading::LOADING);
                 }
             });

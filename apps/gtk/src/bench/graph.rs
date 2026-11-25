@@ -469,9 +469,11 @@ async fn check(app: &Rc<App>, rel: &str) {
 /// with the node where the narrower canvas leaves it off: once the split is laid out the canvas
 /// has eased over to the node, the file in front now (`split`). Then, the pointer resting on the
 /// node at the canvas's right edge, the divider moves left from under it, which GTK tells the
-/// canvas nothing of: once laid out the node is lit no more (`narrowed`). Last a pan made while a
+/// canvas nothing of: once laid out the node is lit no more (`narrowed`). Then a pan made while a
 /// wheel notch eases over ends the ease, and the camera stays where the pan left it once the ease
-/// would have ended (`ease`).
+/// would have ended (`ease`). Last the divider moves right, which keeps the world point in the
+/// middle of the moved view there at its zoom, and after a Fit left again, which fits the view to
+/// the narrower canvas (`resized`).
 async fn split(app: &Rc<App>, graph: &GraphTab) {
     let canvas = graph.key_target();
     let (w, h) = (f64::from(canvas.width()), f64::from(canvas.height()));
@@ -527,6 +529,21 @@ async fn split(app: &Rc<App>, graph: &GraphTab) {
     println!(
         "bench graph ease easing={easing} ended={ended} kept={}",
         graph.offset() == at
+    );
+    let width = canvas.width();
+    let (middle, zoom) = graph.middle();
+    paned.set_position(paned.position() + 80);
+    until("graph", "wider", 5_000, || canvas.width() > width).await;
+    let (now, now_zoom) = graph.middle();
+    let kept = (0..2).all(|i| (now[i] - middle[i]).abs() < 0.01) && now_zoom == zoom;
+    graph.fit();
+    let width = canvas.width();
+    paned.set_position(paned.position() - 80);
+    until("graph", "narrower", 5_000, || canvas.width() < width).await;
+    println!(
+        "bench graph resized kept={kept} fitted={} zoom={}",
+        graph.at_fit(),
+        graph.zoom_label()
     );
 }
 
@@ -698,8 +715,9 @@ fn digest(part: &accent_core::graph::Part) -> String {
 /// frame clock's before-paint to after-paint: the layout's frame taken, layout, snapshot and
 /// render), the worker's draws, the answer's landing on the main loop and the diff part of it, the
 /// questions that went to the vault, the main loop's worst gap and busy time (`native::Beat`), the
-/// main thread's CPU time and its wait for a CPU (`native::schedstat`), the RSS, and whether that
-/// kept to the case's [`Budget`]. A spread is `median/p90/max`.
+/// main thread's CPU time and its wait for a CPU (`native::schedstat`), the RSS, how many times
+/// the tab put its loading page up (`loading`, none while the answer lands within the graph's
+/// grace), and whether that kept to the case's [`Budget`]. A spread is `median/p90/max`.
 ///
 /// On AMCOMP (2026-11-22, main ede76acc, Xvfb, cairo, `nice -n 19`, load 6–10, five runs, the
 /// medians): the vault answers round the note in 11 ms, grown in 16 and with the whole vault in
@@ -1106,6 +1124,7 @@ async fn measure(app: &Rc<App>, case: &str, budget: Budget, act: impl FnOnce()) 
         None => (0, 0),
     };
     println!("bench graph {case} start");
+    let loading = crate::loading::SHOWN.load(std::sync::atomic::Ordering::Relaxed);
     let beat = super::native::Beat::start();
     let cpu = super::native::schedstat();
     let t = Instant::now();
@@ -1193,7 +1212,7 @@ async fn measure(app: &Rc<App>, case: &str, budget: Budget, act: impl FnOnce()) 
          first_snapshot_ms={first_snapshot_ms:.0} query_ms={query_ms:.0} settle_ms={:.0} \
          frames={frames} snapshot_ms={} frame_ms={} draw_ms={} act_ms={act_ms:.0} \
          landing_ms={landing_ms:.1} diff_ms={diff_ms:.1} queries={} worst_ms={worst:.0} \
-         busy_ms={busy:.0} cpu_ms={cpu:.0} wait_ms={wait:.0} rss_mb={} budget={}",
+         busy_ms={busy:.0} cpu_ms={cpu:.0} wait_ms={wait:.0} rss_mb={} loading={} budget={}",
         app.window.scale_factor(),
         graph.node_count(),
         graph.links(),
@@ -1204,6 +1223,7 @@ async fn measure(app: &Rc<App>, case: &str, budget: Budget, act: impl FnOnce()) 
         spread(graph.take_draws()),
         graph.questions() - asked,
         super::notebook::rss_mb(),
+        crate::loading::SHOWN.load(std::sync::atomic::Ordering::Relaxed) - loading,
         if ok { "ok" } else { "over" }
     );
 }

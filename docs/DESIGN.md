@@ -1754,6 +1754,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Unchecking Show Whole Vault makes the graph local, the file in front at that moment and every file that file links to or is linked from (user decision 2026-11-21).
   The file in front is the active pane's tab, or with the graph in front the most recently used tab of the window that is a vault file, a preview tab's note and a terminal editor's file among them.
   Without one the whole vault still shows, and a local graph says so on a status page whose one button is Show Whole Vault.
+  The loading page comes up only once the vault's answer has taken 300 ms, a new tab blank and a graph started again kept as it was until then, which is longer than a file's open waits since the whole vault's answer takes up to about 220 ms (Loading).
 - **A click on a node opens its file beside the graph, and in a local graph adds that file's neighbours**, so the graph grows as it is read (user decision 2026-11-21).
   The file opens as the preview of the most recently used other pane, so clicking down the graph leaves one tab there, and in a window of one pane it splits a pane off to the graph's right.
   A file open in another pane already comes to the front there, and one open behind the graph moves over to it.
@@ -1786,6 +1787,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - Dragging the background or with the middle button pans, and so do the wheel and the touchpad, while `Ctrl+scroll`, a pinch and the zoom chords zoom as over a diagram (Zoom).
   Until the reader pans or zooms, the graph is kept fitted as it settles, never past 100 %, and the readout says Fit as an image's does.
   `Ctrl+0` fits it again at once.
+  A fitted graph is fitted again to a canvas of a new size, and one the reader moved keeps what was in its middle in the middle at its zoom, both before the canvas is drawn at that size (user decision 2026-11-25).
   Until the next picture is drawn the last one is moved and scaled, and one drawn for a view the reader moved reaches an eighth of the canvas past each edge, so the edges stay filled through a pan of that much and through a zoom step out from 90 % up, or from 50 % up round the middle.
   A picture of the settled graph at another zoom crossfades in over the scaled one, as a newly lit node's does, which softens the edges a larger step leaves empty for a moment.
 - It follows the vault 300 ms after the last change, a note saved here or by another program and a file added, renamed or deleted, each node keeping its place, a renamed one too.
@@ -2833,6 +2835,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 | A push past a diagram page's edge rests and is let go | 300 ms | `diagram/geometry.rs::REST_MS` |
 | A diagram link's popover waits for the pointer on its way over | 400 ms | `diagram/link.rs::LEAVE_MS` |
 | A file still opening shows its loading page | 160 ms | `loading.rs::OPENING` |
+| A graph started afresh shows its loading page | 300 ms | `graph/mod.rs::GRACE` |
 | A Git command still running shows its button's spinner | 160 ms | `git/mod.rs::SPIN_AFTER` |
 | A held `Ctrl+Tab` shows its card | 200 ms | `switcher.rs::DELAY` |
 | End-of-line messages cut again after a width change | 150 ms | `editor/mod.rs::DEBOUNCE` |

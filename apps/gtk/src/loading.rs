@@ -42,6 +42,12 @@ pub(crate) fn page() -> adw::Spinner {
 /// The child of a tab whose document is not in yet: blank, then the loading [`page`] once
 /// [`OPENING`] has passed, crossfading in.
 pub(crate) fn holder() -> gtk::Stack {
+    holder_after(OPENING)
+}
+
+/// A [`holder`] whose loading page waits for `grace` instead, for what takes longer than a
+/// file's read: the graph's answer.
+pub(crate) fn holder_after(grace: Duration) -> gtk::Stack {
     let holder = gtk::Stack::builder()
         .transition_type(gtk::StackTransitionType::Crossfade)
         .transition_duration(crate::widgets::FADE_MS)
@@ -49,7 +55,7 @@ pub(crate) fn holder() -> gtk::Stack {
     holder.add_named(&adw::Bin::new(), Some(BLANK));
     holder.add_named(&page(), Some(LOADING));
     glib::timeout_add_local_once(
-        OPENING,
+        grace,
         glib::clone!(
             #[weak]
             holder,
