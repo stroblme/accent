@@ -1855,6 +1855,7 @@ impl App {
             notebook.set_spellcheck(config.spellcheck);
             notebook.set_ghost_text(config.ghost_text);
             notebook.set_indent_width(config.indent_width);
+            notebook.set_save_limit(self.read_cap(&notebook.key()));
         }
         for diff in self.diffs() {
             diff.set_indent_width(config.indent_width);

@@ -18,14 +18,19 @@ impl NotebookTab {
     /// the reader takes, the largest outputs giving way, so that the notebook opens again.
     pub fn text(&self) -> String {
         self.sync_model();
-        let (text, changed) = self
-            .model
-            .borrow_mut()
-            .to_text_within(accent_core::fs::MAX_TEXT);
+        let limit = self.save_limit.get().unwrap_or(u64::MAX);
+        let (text, changed) = self.model.borrow_mut().to_text_within(limit);
         for id in changed {
             self.redraw_cell(id);
         }
         text
+    }
+
+    /// What [`text`](Self::text) holds the file within: what the tab reads it again with
+    /// ([`crate::App::read_cap`]), Preferences → File Size Limit, or `None` for no limit, as for a
+    /// notebook opened anyway, which then saves whole.
+    pub fn set_save_limit(&self, limit: Option<u64>) {
+        self.save_limit.set(limit);
     }
 
     /// The notebook as the tab holds it now, what was typed included: what Print… and Export as

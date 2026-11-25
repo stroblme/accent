@@ -821,7 +821,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 
 - An `AdwStatusPage` in the tab itself, not a dialog or a toast: `dialog-warning-symbolic`, Binary File or File Too Large, the size, and one Show in Files button (Download… on a remote vault).
   File Too Large offers Open Anyway in its place, which reads the file whole into the same tab and keeps reading it whole while the window is open (user decision 2026-11-25).
-  Its Compare reads the file whole as well, and so does the name Save As gives it.
+  Its Compare reads the file whole as well, as does the name Save As gives it, and a notebook opened so saves every output.
   A text file is too large past Preferences → File Size Limit, 16 MiB unless set and -1 for any size, and a diagram only past its reader's budget of 64 MiB inflated and a million elements, since a diagram's bytes say little of what it costs to draw.
   The tab keeps the warning icon, so the bar says which open file would not open.
 
@@ -1728,7 +1728,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Its stream text comes at most every 100 ms and at most a mebibyte a second, carriage returns played out, and a line past 10,000 characters is cut with a marker saying how many were left out.
   A stream past 1 MiB keeps its first 256 KiB and its newest 768 KiB, which move on as it grows, with a line such as "… 581 MiB (612345 lines) left out …" between them.
   A display or a result past 8 MiB becomes a line saying so, and past 500 outputs a cell counts the rest in one line at its end, its result and its error always kept.
-  Save writes what the cell shows, and a notebook that would still pass the 16 MiB a file opens with gives up its largest outputs for such a line, those of runs first.
+  Save writes what the cell shows, and a notebook that would still pass Preferences → File Size Limit, which it opens again within, gives up its largest outputs for such a line, those of runs first, while one opened anyway or with no limit keeps them all (user decision 2026-11-25).
 - `input()` asks under its cell: an entry with the prompt before it, fading in, a password's characters hidden, Return answering; in the notebook in front it takes the keyboard and is brought into view.
 - Interrupt Kernel sends the kernel's process group SIGINT, as Jupyter does, or an `interrupt_request` on its control channel for a kernelspec whose `interrupt_mode` is `message`, and ipykernel drops the runs waiting behind the one it stops; Restart Kernel ends it and starts another, the cells keeping their outputs and counts; Shut Down Kernel ends it, and the next run starts a new one.
   Stop, on the kernel's strip and a running cell's buttons, is Interrupt Kernel, which keeps what the kernel holds, and Shut Down Kernel while the kernel starts (user decision 2026-10-27): stopping only the runs waiting is not offered, as the kernel holds them once sent and Jupyter takes none back.

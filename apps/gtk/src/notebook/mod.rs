@@ -107,6 +107,9 @@ pub struct NotebookTab {
     spellcheck: Cell<bool>,
     /// How many columns a tab takes in the cells: the Indent Width a text tab follows.
     indent: Cell<u32>,
+    /// The most its file is written at, its largest outputs giving way past it, `None` for no
+    /// limit ([`NotebookTab::set_save_limit`]).
+    save_limit: Cell<Option<u64>>,
     /// The code cells' indent unit, read over them all as it opens, as a code file's is.
     unit: Option<crate::editor::IndentUnit>,
     /// The selection whose other occurrences are painted in every cell.
@@ -304,6 +307,7 @@ fn build(
         gutter: Cell::new(0),
         spellcheck: Cell::new(false),
         indent: Cell::new(4),
+        save_limit: Cell::new(Some(accent_core::fs::MAX_TEXT)),
         unit,
         occurrence: RefCell::default(),
         selected: Cell::new(None),

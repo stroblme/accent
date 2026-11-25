@@ -79,6 +79,7 @@ impl App {
             tab.set_ghost_text(config.ghost_text);
             tab.set_indent_width(config.indent_width);
         }
+        tab.set_save_limit(self.read_cap(key));
         // Nothing else watches a loose file: the vault's worker only reports on its own tree.
         if doc::is_loose_key(key) {
             tab.watch_file(glib::clone!(
