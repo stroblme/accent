@@ -160,6 +160,7 @@ pub(super) fn layers(app: &Rc<App>, rel: &str) {
         let added = added.unwrap_or_default();
         tab.paste_text("Pasted", None);
         let pasted = tab.selection();
+        let on_added = pasted.clone();
         println!(
             "bench diagram layers added rows={:?} paste_parent={:?}",
             rows(),
@@ -175,6 +176,16 @@ pub(super) fn layers(app: &Rc<App>, rel: &str) {
             rows(),
             pasted.first().and_then(|id| parent(id))
         );
+        // The layer drawn into follows a selection on one layer, and one on two leaves it, as
+        // draw.io's `getLayerForCells` does with `selectParentLayer` set.
+        tab.select(on_added.clone());
+        println!("bench diagram layers followed rows={:?}", rows());
+        tab.select([pasted, on_added].concat());
+        println!("bench diagram layers spanning rows={:?}", rows());
+        tab.select(Vec::new());
+        if let Some(row) = tab.layer_row("2") {
+            row.emit_by_name::<()>("entry-activated", &[]);
+        }
         press(&added, "Move Layer Down");
         if let Some(row) = tab.layer_row("2") {
             row.set_text("Slide");

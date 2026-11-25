@@ -611,6 +611,11 @@ impl DiagramTab {
         self.props.flush();
         self.view.set_selection(&ids);
         self.ring.set_held(!ids.is_empty());
+        // The layer drawn into follows a selection on one layer, as draw.io's does with
+        // `selectParentLayer` set (EditorUi.js 980).
+        if let Some(layer) = self.view.sheet().and_then(|s| s.layer_for(&ids)) {
+            self.editor.borrow_mut().set_current_layer(Some(layer));
+        }
         *self.selection.borrow_mut() = ids;
         self.fill_props();
         self.on_selection.emit(self);

@@ -696,6 +696,15 @@ impl Sheet {
         self.edges.contains(id)
     }
 
+    /// The layer every one of `ids` is on, `None` for none or several (`Graph.getLayerForCells`).
+    pub fn layer_for(&self, ids: &[CellId]) -> Option<CellId> {
+        let mut layers = ids
+            .iter()
+            .map(|id| self.placed.get(id).map(|(layer, _)| layer));
+        let first = layers.next()??;
+        layers.all(|l| l == Some(first)).then(|| first.clone())
+    }
+
     pub fn is_pinned(&self, id: &str) -> bool {
         self.pinned.contains(id)
     }
@@ -1719,6 +1728,9 @@ mod tests {
         assert!(sheet.is_pinned("a") && !sheet.is_pinned("b"));
         // A group and what it holds, as draw.io's Select All takes them.
         assert_eq!(sheet.all(), ["b", "g", "c"]);
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        assert_eq!(sheet.layer_for(&ids(&["b", "c"])).as_deref(), Some("C"));
+        assert_eq!(sheet.layer_for(&ids(&["a", "c"])), None, "two layers");
     }
 
     #[test]
