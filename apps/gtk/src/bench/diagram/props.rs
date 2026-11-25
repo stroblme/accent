@@ -588,6 +588,28 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
             tab.undo();
         }
         println!("bench diagram props order undone {:?}", order());
+        // A shape with `locked=1` keeps its place, as draw.io's `orderCells` takes the editable
+        // cells alone, and Clear Waypoints shows where it has waypoints to take off.
+        let lock = |on: Option<&str>| {
+            tab.edit(|e, page| e.set_style(page, &["a".to_string()], "locked", on));
+        };
+        lock(Some("1"));
+        tab.select(vec!["a".to_string()]);
+        let before = order();
+        click("Bring to Front");
+        println!(
+            "bench diagram props order locked kept={} clear={:?}",
+            order() == before,
+            shown(&pane, "Clear Waypoints")
+        );
+        lock(None);
+        tab.select(vec!["m".to_string()]);
+        let text = shown(&pane, "Clear Waypoints");
+        tab.select(vec!["e".to_string()]);
+        println!(
+            "bench diagram props clear text={text:?} arrow={:?}",
+            shown(&pane, "Clear Waypoints")
+        );
         tab.select(vec!["a".to_string()]);
 
         // Show Grid is the Page group's switch, which follows the preference either way.

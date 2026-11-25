@@ -38,6 +38,8 @@ pub enum Target {
         fills: bool,
         /// Some cell is a swimlane, whose divider draw.io offers (`ss.swimlane`).
         swimlane: bool,
+        /// Clear Waypoints has something to take off them.
+        waypoints: bool,
         /// What the switches beside Rounded can change on them.
         effects: effects::Shown,
         /// The shapes' place and size, while every cell selected is a shape placed in its parent.
@@ -185,6 +187,8 @@ pub enum Change {
     Fixed(accent_drawio::Fixed, bool),
     /// One of the Order row's buttons: the selection moved among its siblings.
     Order(ZOrder),
+    /// The waypoints off the selected arrows and the arrows on the selected shapes.
+    ClearWaypoints,
     /// A group's Copy button: what it shows, onto the clipboard.
     Copy(Clip),
     /// A group's Paste button: what the clipboard holds, onto the selection.
@@ -548,6 +552,7 @@ pub struct Props {
     height: adw::SpinRow,
     /// Send to Back, Send Backward, Bring Forward and Bring to Front, by what each does.
     order: [(ZOrder, gtk::Button); 4],
+    clear_waypoints: adw::ButtonRow,
     ends: ends::Ends,
     /// Each group's Copy and Paste buttons, by what they carry.
     clips: Vec<(Clip, gtk::Button, gtk::Button)>,
@@ -751,6 +756,11 @@ impl Props {
             order_row.add_suffix(button);
         }
         position.add(&order_row);
+        // Where draw.io's Arrange tab has it, in its Reset… list (Format.js 2222).
+        let clear_waypoints = adw::ButtonRow::builder()
+            .title(crate::actions::label_of("win.diagram-clear-waypoints"))
+            .build();
+        position.add(&clear_waypoints);
         size.add(&width);
         size.add(&height);
         let aspect = adw::SwitchRow::builder()
@@ -863,6 +873,7 @@ impl Props {
             width,
             height,
             order,
+            clear_waypoints,
             ends,
             clips,
             layers,
@@ -1075,6 +1086,9 @@ impl Props {
             let (z, send) = (*z, send.clone());
             button.connect_clicked(move |_| send(Change::Order(z)));
         }
+        let clear = send.clone();
+        self.clear_waypoints
+            .connect_activated(move |_| clear(Change::ClearWaypoints));
         for (clip, copy, paste) in &self.clips {
             let (clip, send_copy, send_paste) = (*clip, send.clone(), send.clone());
             copy.connect_clicked(move |_| send_copy(Change::Copy(clip)));
@@ -1185,6 +1199,7 @@ impl Props {
                 edges,
                 fills,
                 swimlane,
+                waypoints,
                 effects,
                 geometry,
                 default_tool,
@@ -1194,6 +1209,7 @@ impl Props {
                 self.x.set_visible(geometry.is_some());
                 self.y.set_visible(geometry.is_some());
                 self.size.set_visible(geometry.is_some());
+                self.clear_waypoints.set_visible(*waypoints);
                 // Forward and Backward take one cell, as draw.io enables them
                 // (`EditorUi.updateActionStates`).
                 for (z, button) in &self.order {

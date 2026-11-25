@@ -81,6 +81,8 @@ impl DiagramTab {
                     swimlane: cells
                         .iter()
                         .any(|c| c.vertex && c.style.resolve(false).shape() == "swimlane"),
+                    waypoints: (self.view.sheet())
+                        .is_some_and(|s| crate::diagram::input::clears_waypoints(&s, &selection)),
                     effects: effects::Shown::of(
                         &cells,
                         self.view.sheet().as_deref().map(|s| &s.scene),
@@ -175,6 +177,7 @@ impl DiagramTab {
                 self.edit(|e, page| e.flip(page, &ids, across, &shown.scene))
             }
             Change::Order(z) => self.reorder(z),
+            Change::ClearWaypoints => self.clear_waypoints(),
             Change::Copy(clip) => self.copy_property(clip),
             Change::Paste(clip) => self.paste_property(clip),
             Change::Layer(change) => self.apply_layer(change),

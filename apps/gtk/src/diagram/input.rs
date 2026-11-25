@@ -8,9 +8,18 @@ use accent_drawio::CellId;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
-use super::geometry::{Overshoot, REST_MS};
+use super::geometry::{Overshoot, REST_MS, Sheet};
 use super::props::Clip;
 use super::{DiagramTab, Tool};
+
+/// Whether Clear Waypoints has anything to do for `ids`, as draw.io enables it (`ss.connections`):
+/// they are arrows alone, or one has waypoints, or an arrow is on one of them.
+pub(super) fn clears_waypoints(sheet: &Sheet, ids: &[CellId]) -> bool {
+    let on = |end: &Option<CellId>| end.as_ref().is_some_and(|e| ids.contains(e));
+    ids.iter().all(|id| sheet.is_edge(id))
+        || ids.iter().any(|id| !sheet.waypoints(id).is_empty())
+        || (sheet.page.cells.iter()).any(|c| c.edge && (on(&c.source) || on(&c.target)))
+}
 
 impl DiagramTab {
     /// Select the right-clicked cell unless already selected, or clear selection on
@@ -151,8 +160,8 @@ impl DiagramTab {
     /// The waypoint commands of the menu at widget `(x, y)` over `ids`, as draw.io's (Menus.js
     /// 1739-1797): for one arrow that bends, Remove Waypoint over one of its waypoints and Add
     /// Waypoint anywhere else, where the menu opened, from a group of the tab's own since only
-    /// the menu has a point to act at; and Clear Waypoints while the selection is arrows alone,
-    /// or has one with waypoints or a shape with an arrow on it.
+    /// the menu has a point to act at; and Clear Waypoints where it has anything to take off
+    /// ([`clears_waypoints`]).
     fn waypoint_items(self: &Rc<Self>, menu: &gio::Menu, ids: &[CellId], x: f64, y: f64) {
         let Some(sheet) = self.view.sheet() else {
             return;
@@ -184,11 +193,7 @@ impl DiagramTab {
                 part.append(Some(label), Some("canvas.waypoint"));
             }
         }
-        let on = |end: &Option<CellId>| end.as_ref().is_some_and(|e| ids.contains(e));
-        let arrows = ids.iter().all(|id| sheet.is_edge(id))
-            || ids.iter().any(|id| !sheet.waypoints(id).is_empty())
-            || (sheet.page.cells.iter()).any(|c| c.edge && (on(&c.source) || on(&c.target)));
-        if arrows {
+        if clears_waypoints(&sheet, ids) {
             let clear = "win.diagram-clear-waypoints";
             part.append(Some(crate::actions::label_of(clear)), Some(clear));
         }

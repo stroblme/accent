@@ -1347,6 +1347,16 @@ pub fn clear_points(page: &mut Page, ids: &[CellId]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Those of `ids` draw.io lets be edited, which its Order commands move (`Graph.orderCells`,
+/// `mxGraph.getEditableCells`): neither locked nor in anything locked, nor `editable=0`.
+pub fn editable(page: &Page, ids: &[CellId]) -> Vec<CellId> {
+    let editable = |id: &&CellId| {
+        let cell = page.cell(id);
+        cell.is_some_and(|c| c.style.get("editable") != Some("0")) && !locked(page, id)
+    };
+    ids.iter().filter(editable).cloned().collect()
+}
+
 /// Whether `id`, or anything it is in, is locked (`Graph.isCellLocked`).
 fn locked(page: &Page, id: &str) -> bool {
     let mut at = page.cell(id);

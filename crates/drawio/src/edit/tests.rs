@@ -719,6 +719,23 @@ fn duplicate_remaps_terminals_and_offsets() {
 }
 
 #[test]
+fn only_what_is_editable_is_ordered() {
+    let cell = |id: &str, parent: &str, style: &str| {
+        Cell::new_vertex(id, parent, Rect::default(), style, "")
+    };
+    let e = open([
+        cell("a", "1", ""),
+        cell("b", "1", "locked=1;"),
+        cell("g", "1", "group;locked=1;"),
+        cell("c", "g", ""),
+        cell("d", "1", "editable=0;"),
+        cell("m", "1", "movable=0;"),
+    ]);
+    let ids = list(&["a", "b", "c", "d", "m"]);
+    assert_eq!(editable(e.page(0).unwrap(), &ids), ["a", "m"]);
+}
+
+#[test]
 fn reorder_moves_among_siblings() {
     let tree = [("a", "1"), ("g", "1"), ("g1", "g"), ("g2", "g"), ("b", "1")];
     let mut e =

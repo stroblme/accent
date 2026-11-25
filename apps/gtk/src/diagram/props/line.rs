@@ -98,7 +98,7 @@ const PATTERNS: [(Option<&str>, Option<&str>, &str); 8] = [
 const CUSTOM_PATTERN: &str = "8 4 1 4";
 /// draw.io's Waypoints menu (`Format.js`), the elbows named by its titles for them: what each
 /// writes, every entry clearing `noEdgeStyle` and `libavoidRouting` and Straight keeping `curved`.
-const WAYPOINTS: [(&str, Pairs); 5] = [
+const WAYPOINTS: [(&str, Pairs); 6] = [
     ("Straight", &[("edgeStyle", None)]),
     (
         "Orthogonal",
@@ -125,6 +125,13 @@ const WAYPOINTS: [(&str, Pairs); 5] = [
         &[
             ("edgeStyle", Some("orthogonalEdgeStyle")),
             ("curved", Some("1")),
+        ],
+    ),
+    (
+        "Entity Relation",
+        &[
+            ("edgeStyle", Some("entityRelationEdgeStyle")),
+            ("curved", None),
         ],
     ),
 ];
@@ -475,6 +482,7 @@ fn route_of(style: &Resolved) -> Option<usize> {
         (Some("elbowEdgeStyle"), Some("vertical"), _) => Some(2),
         (Some("elbowEdgeStyle"), ..) => Some(3),
         (Some("orthogonalEdgeStyle"), _, true) => Some(4),
+        (Some("entityRelationEdgeStyle"), ..) => Some(5),
         _ => None,
     }
 }
@@ -510,5 +518,17 @@ mod tests {
         assert!(heads.mixed);
         let shapes = styles.read(Cells::Shapes, |s| s.num("arcSize", 15.0));
         assert_eq!((shapes.value, shapes.mixed), (0.0, false));
+    }
+
+    /// Each Waypoints entry, written onto an arrow, reads back as itself.
+    #[test]
+    fn every_route_reads_back_as_its_entry() {
+        for (i, (_, pairs)) in super::WAYPOINTS.iter().enumerate() {
+            let written: String = (pairs.iter())
+                .filter_map(|(key, value)| Some(format!("{key}={};", (*value)?)))
+                .collect();
+            let style = accent_drawio::Style::parse(&written).resolve(true);
+            assert_eq!(super::route_of(&style), Some(i), "{written}");
+        }
     }
 }

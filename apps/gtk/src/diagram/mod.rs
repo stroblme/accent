@@ -1118,8 +1118,15 @@ impl DiagramTab {
         self.edit(|e, page| e.move_cells(page, ids, dx, dy, &shown.scene));
     }
 
+    /// Move the selection's editable cells among their siblings, as draw.io's `orderCells` moves
+    /// its `getEditableCells` (`edit::editable`).
     pub fn reorder(self: &Rc<Self>, z: accent_drawio::ZOrder) {
-        let ids = self.selection();
+        let ids = {
+            let editor = self.editor.borrow();
+            let page = editor.page(self.page_index.get());
+            let ids = self.selection();
+            page.map_or(Vec::new(), |p| accent_drawio::edit::editable(p, &ids))
+        };
         if !ids.is_empty() {
             self.edit(|e, page| e.reorder(page, &ids, z));
         }
