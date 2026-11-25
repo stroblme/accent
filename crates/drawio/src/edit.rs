@@ -395,9 +395,15 @@ impl Editor {
         self.edit(page, |p, _| ungroup(p, ids))
     }
 
-    /// Copies of cells and their subtrees, 10 units down and right, edges between copied cells
-    /// reconnected to the copies. Returns the new top-level ids.
-    pub fn duplicate(&mut self, page: usize, ids: &[CellId]) -> Result<Vec<CellId>, Error> {
+    /// Copies of cells and their subtrees, with `offset` 10 units down and right and otherwise on
+    /// the originals, edges between copied cells reconnected to the copies. Returns the new
+    /// top-level ids.
+    pub fn duplicate(
+        &mut self,
+        page: usize,
+        ids: &[CellId],
+        offset: bool,
+    ) -> Result<Vec<CellId>, Error> {
         self.edit(page, |p, new_ids| {
             check(p, ids)?;
             let top = topmost(p, ids);
@@ -423,7 +429,7 @@ impl Editor {
                 p.cells.splice(end..end, block);
             }
             let copies: Vec<CellId> = top.iter().map(|id| fresh[id].clone()).collect();
-            for copy in &copies {
+            for copy in copies.iter().filter(|_| offset) {
                 shift(p, copy, 10.0, 10.0);
             }
             Ok(copies)

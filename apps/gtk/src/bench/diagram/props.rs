@@ -526,6 +526,33 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
             tab.undo();
         }
         tab.key_target().grab_focus();
+        // With Offset Copies off (Preferences → Diagrams) a paste and a Duplicate land on what
+        // they copy (user decision 2026-11-25).
+        let offset = |on: bool| {
+            let options = tab.options();
+            tab.set_options(accent_core::config::DiagramConfig {
+                paste_offset: on,
+                ..options
+            });
+        };
+        let first = || tab.selection().first().and_then(|id| tab.frame_of(id));
+        offset(false);
+        tab.select(vec!["a".to_string()]);
+        tab.copy();
+        let copied = tab.key_target().clipboard().read_text_future().await;
+        tab.paste_text(&copied.ok().flatten().unwrap_or_default(), None);
+        glib::timeout_future(Duration::from_millis(300)).await;
+        let pasted = first();
+        tab.duplicate();
+        glib::timeout_future(Duration::from_millis(300)).await;
+        println!(
+            "bench diagram props offset off a={:?} pasted={pasted:?} duplicated={:?}",
+            tab.frame_of("a"),
+            first()
+        );
+        tab.undo();
+        tab.undo();
+        offset(true);
 
         // The Order row moves a cell past one sibling or past them all, Forward and Backward
         // for one cell alone, as draw.io offers them, each one step.

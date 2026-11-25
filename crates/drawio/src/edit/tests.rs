@@ -696,7 +696,7 @@ fn delete_removes_connected_edges() {
 #[test]
 fn duplicate_remaps_terminals_and_offsets() {
     let mut e = editor();
-    let made = e.duplicate(0, &list(&["a", "b", "e"])).unwrap();
+    let made = e.duplicate(0, &list(&["a", "b", "e"]), true).unwrap();
     let [a2, b2, e2] = &made[..] else {
         panic!("{made:?}")
     };
@@ -706,13 +706,16 @@ fn duplicate_remaps_terminals_and_offsets() {
     assert_eq!(copy.target.as_ref(), Some(b2));
     assert_eq!(geometry(&e, e2).points, Some(vec![Point::new(80.0, 70.0)]));
     assert_eq!(geometry(&e, a2).rect(), Rect::new(10.0, 10.0, 40.0, 40.0));
-    let alone = e.duplicate(0, &list(&["e"])).unwrap();
+    let alone = e.duplicate(0, &list(&["e"]), true).unwrap();
     let copy = e.page(0).unwrap().cell(&alone[0]).unwrap();
     assert_eq!(
         (copy.source.as_deref(), copy.target.as_deref()),
         (Some("a"), Some("b")),
         "an edge copied alone keeps its ends"
     );
+    // Without the offset (Preferences → Diagrams), a copy lands on its original.
+    let on = e.duplicate(0, &list(&["a"]), false).unwrap();
+    assert_eq!(geometry(&e, &on[0]).rect(), geometry(&e, "a").rect());
 }
 
 #[test]
@@ -1122,7 +1125,7 @@ fn a_group_sized_by_what_it_holds_keeps_its_geometry_at_nothing() {
     assert_eq!(boxed(&e), Some(padded.translate(10.0, 0.0)));
     let resized = e.resize(0, "t", Rect::new(0.0, 0.0, 50.0, 50.0), false);
     assert!(resized.is_err(), "its size is what it holds");
-    let copy = e.duplicate(0, &list(&["t"])).unwrap();
+    let copy = e.duplicate(0, &list(&["t"]), true).unwrap();
     assert_eq!(geometry(&e, &copy[0]).rect(), Rect::default());
     e.delete(0, &copy).unwrap();
     // Copied out of G, pasted onto the layer and flipped, it keeps it too.

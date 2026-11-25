@@ -201,6 +201,7 @@ fn fill(
         git_group(&rows),
         pdf_group(&rows),
         graph_group(&rows),
+        diagram_group(&rows),
         terminal_group(&rows),
         commands_group(&rows),
     ];
@@ -762,6 +763,19 @@ fn graph_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
         "Open Found Files",
         Some("Enter in the graph's find bar opens each match beside the graph"),
         |c| &mut c.graph_find_opens,
+    ));
+    group
+}
+
+// ---------------------------------------------------------------------------------- diagram
+
+fn diagram_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title("Diagrams").build();
+    group.add(&switch_row(
+        rows,
+        "Offset Copies",
+        Some("Paste and Duplicate place a copy a step off the original"),
+        |c| &mut c.diagram.paste_offset,
     ));
     group
 }

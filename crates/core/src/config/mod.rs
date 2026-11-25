@@ -69,6 +69,7 @@ route = "curved"
 arrow = false
 shape = "triangle;whiteSpace=wrap;html=1;shapeInside=1;"
 grid = true
+paste_offset = false
 
 [lsp]
 ghost = ["~/merl/build/merl-rt"]
@@ -379,6 +380,9 @@ pub struct DiagramConfig {
     /// The canvas shows the page's grid at all times, not only while something is placed
     /// (Show Grid).
     pub grid: bool,
+    /// Paste and Duplicate put a copy a step right and down of what it copies, as draw.io does;
+    /// off, the copy lands on it.
+    pub paste_offset: bool,
 }
 
 impl Default for DiagramConfig {
@@ -390,6 +394,7 @@ impl Default for DiagramConfig {
             arrow: true,
             shape: palette::DEFAULT,
             grid: false,
+            paste_offset: true,
         }
     }
 }

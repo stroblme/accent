@@ -973,9 +973,9 @@ impl DiagramTab {
         if ids.is_empty() {
             return;
         }
-        let mut copies = Vec::new();
+        let (offset, mut copies) = (self.options.get().paste_offset, Vec::new());
         self.edit(|e, page| {
-            copies = e.duplicate(page, &ids)?;
+            copies = e.duplicate(page, &ids, offset)?;
             Ok(())
         });
         self.select(copies);
@@ -1041,7 +1041,8 @@ impl DiagramTab {
 
     /// Paste diagram XML as cells or other text as a cell at the viewport's top-left
     /// (`EditorUi.pasteXml`), labelled `label` where a formatted paste or Paste as Plain Text
-    /// gives one, which is never cells. Offset repeated pastes by a grid step; select pasted cells.
+    /// gives one, which is never cells. Offset repeated pastes by a grid step unless Preferences
+    /// say otherwise (`paste_offset`); select pasted cells.
     /// They go into the group the selection is inside, where draw.io's go onto the layer unless
     /// the group was entered (`Graph.enterGroup`, user decision 2026-11-15).
     pub fn paste_text(self: &Rc<Self>, text: &str, label: Option<String>) {
@@ -1058,7 +1059,10 @@ impl DiagramTab {
             }
             pasted.1
         };
-        let d = f64::from(steps) * grid;
+        let d = match self.options.get().paste_offset {
+            true => f64::from(steps) * grid,
+            false => 0.0,
+        };
         let (group, mut chosen) = (self.open_group(), Vec::new());
         let pages = match label {
             Some(_) => Vec::new(),
