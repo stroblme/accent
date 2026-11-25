@@ -284,8 +284,8 @@ impl DiagramTab {
         };
         let editor = self.editor.borrow();
         let page = editor.page(self.page_index.get()).ok()?;
-        let cell = page.cell(id).filter(|c| c.vertex)?;
-        let g = cell.geometry.as_ref().filter(|g| !g.relative)?.rect();
+        // As the rows show it, a group sized by what it holds by that box.
+        let g = shown(page, page.cell(id)?)?;
         match edit {
             Edit::Move { ids, delta } if ids.contains(id) => {
                 Some(Placed::Frame(g.translate(delta.x, delta.y)))

@@ -610,6 +610,26 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
             "bench diagram props clear text={text:?} arrow={:?}",
             shown(&pane, "Clear Waypoints")
         );
+        // A group sized by what it holds shows the box of what it holds, greyed, as draw.io's
+        // does, its own geometry staying 0,0,0,0.
+        let mut derived = None;
+        tab.edit(|e, page| {
+            e.at_once(|e| {
+                let tb = "group;transparentBounds=1;";
+                let g = e.add_vertex(page, None, accent_drawio::Rect::default(), tb, "")?;
+                let inside = accent_drawio::Rect::new(600.0, 40.0, 50.0, 30.0);
+                e.add_vertex(page, Some(&g), inside, "", "")?;
+                derived = Some(g);
+                Ok(())
+            })
+        });
+        tab.select(derived.into_iter().collect());
+        println!(
+            "bench diagram props derived rows={:?} greyed={:?}",
+            rows(),
+            spin("X").map(|r| !r.is_sensitive())
+        );
+        tab.undo();
         tab.select(vec!["a".to_string()]);
 
         // Show Grid is the Page group's switch, which follows the preference either way.
@@ -854,7 +874,7 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
         // A route and a head draw.io's menus do not offer show as entries of their own, named
         // as the file writes them, where the rows kept what they showed last.
         let unlisted = [
-            ("edgeStyle", Some("entityRelationEdgeStyle")),
+            ("edgeStyle", Some("segmentEdgeStyle")),
             ("endArrow", Some("manyOptional")),
         ];
         let e = vec!["e".to_string()];
