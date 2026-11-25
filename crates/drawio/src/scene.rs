@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::comic::{self, Jiggle};
+use crate::edit;
 use crate::geom::{self, PathCmd, Point, Rect};
 use crate::label::{self, Run};
 use crate::marker;
@@ -496,6 +497,7 @@ impl<'a> Builder<'a> {
                 .map(|(i, c)| (c.id.as_str(), i))
                 .collect(),
             children: HashMap::new(),
+            boxes: HashMap::new(),
         };
         for (i, cell) in page.cells.iter().enumerate() {
             if let Some(parent) = cell.parent.as_deref() {
@@ -549,6 +551,19 @@ struct Builder<'a> {
     index: HashMap<&'a str, usize>,
     /// Each cell's children, by index into `page.cells`, in document order.
     children: HashMap<&'a str, Vec<usize>>,
+    /// The boxes of the groups with `transparentBounds=1` measured so far, in their own frames.
+    boxes: HashMap<CellId, Rect>,
+}
+
+impl edit::Cells for Builder<'_> {
+    fn cell(&self, id: &str) -> Option<&Cell> {
+        Builder::cell(self, id)
+    }
+
+    fn children<'b>(&'b self, id: &'b str) -> impl Iterator<Item = &'b Cell> {
+        let held = self.children.get(id).into_iter().flatten();
+        held.map(|&i| &self.page.cells[i])
+    }
 }
 
 /// A cell still to paint in [`Builder::walk`], by index into `page.cells`, with the origin and
@@ -578,10 +593,27 @@ impl<'a> Builder<'a> {
                 let Some(rect) = self.vertex_rect(cell, origin) else {
                     continue;
                 };
-                self.vertex(cell, rect, locked);
+                let drawn = self.drawn_box(cell, rect);
+                self.vertex(cell, drawn, locked);
                 next.extend(self.held(&cell.id, Point::new(rect.x, rect.y), locked));
             }
         }
+    }
+
+    /// Where vertex `cell` placed at `rect` is drawn: there, or for a group with
+    /// `transparentBounds=1` round what it holds, which is still placed from its stored corner
+    /// (`mxGraphView.updateCellState` as Graph.js changes it). A chain of such groups is measured
+    /// once, from its outermost.
+    fn drawn_box(&mut self, cell: &Cell, rect: Rect) -> Rect {
+        if !edit::is_transparent(cell) {
+            return rect;
+        }
+        if !self.boxes.contains_key(&cell.id) {
+            let measured = edit::transparent_all(&*self, cell);
+            self.boxes.extend(measured);
+        }
+        let own = self.boxes.get(&cell.id);
+        own.map_or(rect, |b| b.translate(rect.x, rect.y))
     }
 
     /// The children of `parent` for [`Builder::walk`]'s stack, the first in document order last.

@@ -11,8 +11,8 @@ use crate::style::{EDGE_LOOK, LOOK, Style, TEXT_LOOK};
 
 mod fit;
 
-pub(crate) use fit::moved_by;
-pub use fit::{bounds, fit_groups};
+pub(crate) use fit::{Cells, moved_by, transparent_all};
+pub use fit::{bounds, fit_groups, is_transparent};
 use fit::{group_bounds, shift};
 
 /// Where [`Editor::reorder`] moves cells among their siblings.

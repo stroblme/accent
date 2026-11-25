@@ -48,17 +48,17 @@ impl DiagramTab {
             let pinned = |id: &str| self.view.sheet().is_some_and(|s| s.is_pinned(id));
             // While every cell selected is a shape placed in its parent, as draw.io shows its
             // Position and Size for vertices alone (`ArrangePanel.addGeometry`).
-            let frames: Option<Vec<accent_drawio::Rect>> = (cells.iter())
-                .map(|c| (c.geometry.as_ref()).filter(|g| c.vertex && !g.relative))
-                .map(|g| g.map(|g| g.rect()))
-                .collect();
+            let frames: Option<Vec<accent_drawio::Rect>> =
+                cells.iter().map(|c| shown(page, c)).collect();
             let geometry = frames.filter(|f| !f.is_empty()).map(|frames| {
                 let read = |side: fn(&accent_drawio::Rect) -> f64| {
                     Read::of(frames.iter().map(side)).unwrap_or_default()
                 };
                 Placement {
                     frame: [read(|r| r.x), read(|r| r.y), read(|r| r.w), read(|r| r.h)],
-                    pinned: cells.iter().any(|c| pinned(&c.id)),
+                    // A group sized by what it holds shows that box, read only, as draw.io's does.
+                    pinned: (cells.iter())
+                        .any(|c| pinned(&c.id) || accent_drawio::edit::is_transparent(c)),
                 }
             });
             let default_tool = match cells.as_slice() {
@@ -317,19 +317,13 @@ impl DiagramTab {
             let editor = self.editor.borrow();
             let selection = self.selection.borrow();
             let [id] = selection.as_slice() else { return };
-            let Some(cell) = editor
-                .page(self.page_index.get())
-                .ok()
-                .and_then(|p| p.cell(id))
-            else {
+            let Ok(page) = editor.page(self.page_index.get()) else {
                 return;
             };
-            // A shape's, as draw.io's Copy Size takes a vertex's alone (`Actions.js` `copySize`).
-            let g = cell
-                .geometry
-                .as_ref()
-                .filter(|g| cell.vertex && !g.relative);
-            let g = g.map(|g| g.rect());
+            let Some(cell) = page.cell(id) else { return };
+            // A shape's, as draw.io's Copy Size takes a vertex's alone (`Actions.js` `copySize`),
+            // as its rows show it.
+            let g = shown(page, cell);
             let pair = |a, b| format!("{}, {}", number(a), number(b));
             match (clip, g) {
                 (Clip::Position, Some(g)) => pair(g.x, g.y),
@@ -431,6 +425,22 @@ impl DiagramTab {
     }
 }
 
+/// Shape `cell`'s place and size in its parent as the Position and Size rows show them: its
+/// geometry, or for a group with `transparentBounds=1`, whose geometry stays at 0,0,0,0, the box
+/// of what it holds (`ArrangePanel.addGeometry`'s `getTransparentRect`). `None` for an arrow or a
+/// shape placed on another.
+fn shown(page: &accent_drawio::Page, cell: &accent_drawio::Cell) -> Option<accent_drawio::Rect> {
+    let g = cell
+        .geometry
+        .as_ref()
+        .filter(|g| cell.vertex && !g.relative)?;
+    let derived = accent_drawio::edit::is_transparent(cell)
+        .then(|| accent_drawio::edit::bounds(page, cell))
+        .flatten();
+    let o = || page.origin_of(&cell.id);
+    Some(derived.map_or(g.rect(), |b| b.translate(-o().x, -o().y)))
+}
+
 /// Two numbers as Copy Position and Copy Size write them, `x, y`, or with spaces alone between
 /// them.
 fn pair(text: &str) -> Option<(f64, f64)> {
@@ -452,5 +462,21 @@ mod tests {
         assert_eq!(pair(" -3 4 "), Some((-3.0, 4.0)));
         assert_eq!(pair("1, 2, 3"), None);
         assert_eq!(pair("rounded=1;"), None);
+    }
+
+    /// A group with `transparentBounds=1` in a group shows the box of what it holds in its
+    /// parent, where its own geometry stays at 0,0,0,0.
+    #[test]
+    fn a_group_sized_by_what_it_holds_shows_that_box() {
+        use accent_drawio::{Cell, Page, Rect};
+        let mut page = Page::blank("P", "p");
+        page.cells.extend([
+            Cell::new_vertex("G", "1", Rect::new(50.0, 50.0, 300.0, 300.0), "group", ""),
+            Cell::new_vertex("t", "G", Rect::default(), "group;transparentBounds=1;", ""),
+            Cell::new_vertex("a", "t", Rect::new(100.0, 40.0, 20.0, 10.0), "", ""),
+        ]);
+        let shown = |id: &str| super::shown(&page, page.cell(id).unwrap());
+        assert_eq!(shown("t"), Some(Rect::new(100.0, 40.0, 20.0, 10.0)));
+        assert_eq!(shown("G"), Some(Rect::new(50.0, 50.0, 300.0, 300.0)));
     }
 }

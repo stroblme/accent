@@ -802,9 +802,9 @@ fn nested(depth: usize, style: &str) -> Page {
 }
 
 /// Boxes nested deeper than a recursion over them has stack for are drawn, resized with what they
-/// hold, and as groups with `transparentBounds=1` measured by what they hold. A recursion ran out of
-/// a test thread's stack below 5,000 boxes drawn, 1,000 resized and 5,000 measured, and 20,000 take
-/// a file of 2 MB. Running out of stack aborts the whole process, so the work runs in this test
+/// hold, and as groups with `transparentBounds=1` measured by what they hold and drawn. A
+/// recursion ran out of a test thread's stack below 5,000 boxes drawn, 1,000 resized and 5,000
+/// measured, and 20,000 take a file of 2 MB. Running out of stack aborts the whole process, so the work runs in this test
 /// binary started again as a child.
 #[test]
 fn boxes_nested_deeper_than_a_stack_holds_are_drawn_resized_and_measured() {
@@ -821,9 +821,13 @@ fn boxes_nested_deeper_than_a_stack_holds_are_drawn_resized_and_measured() {
             .cells
             .push(Cell::new_vertex("leaf", "5001", leaf, "", ""));
         let measured = crate::edit::bounds(&groups, groups.cell("2").unwrap()).unwrap();
+        // Drawn too, each group round what it holds, the chain measured once.
+        let leaf = scene(&groups).bounds_of("leaf").unwrap();
         let said = format!(
-            "drawn {drawn} innermost {} measured {}",
-            inner.width, measured.x
+            "drawn {drawn} innermost {} measured {} leaf {}",
+            inner.width,
+            measured.x,
+            leaf.x + 0.5
         );
         return println!("\n{said}");
     }
@@ -838,7 +842,7 @@ fn boxes_nested_deeper_than_a_stack_holds_are_drawn_resized_and_measured() {
     assert!(out.status.success(), "{out:?}");
     // The leaf is a unit in from each group's corner, 5,000 of them.
     assert!(
-        said.contains("drawn 20000 innermost 20 measured 5000"),
+        said.contains("drawn 20000 innermost 20 measured 5000 leaf 5000"),
         "{said}"
     );
 }

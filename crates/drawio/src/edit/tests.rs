@@ -1114,6 +1114,44 @@ fn nested_groups_fit_outward_and_a_container_only_grows() {
     assert_eq!(geometry(&e, "L").rect(), lane);
 }
 
+/// A swimlane with `transparentBounds=1`, as draw.io's layout containers are, is measured, drawn
+/// and met by an arrow round what it holds, its title bar above and its footer below, while what
+/// it holds is placed from its stored corner (`Graph.getTransparentBounds`).
+#[test]
+fn a_swimlane_sized_by_what_it_holds_is_drawn_round_it_title_and_all() {
+    let lane = "swimlane;transparentBounds=1;startSize=20.7;footerSize=5;";
+    let e = open([
+        Cell::new_vertex("s", "1", Rect::new(10.0, 0.0, 0.0, 0.0), lane, ""),
+        Cell::new_vertex("a", "s", Rect::new(100.0, 50.0, 40.0, 40.0), "", ""),
+        Cell::new_vertex("b", "1", Rect::new(400.0, 50.0, 40.0, 40.0), "", ""),
+        Cell::new_edge(
+            "e",
+            "1",
+            (Some("b"), Point::default()),
+            (Some("s"), Point::default()),
+            "",
+        ),
+    ]);
+    let page = e.page(0).unwrap();
+    let boxed = Rect::new(110.0, 30.0, 40.0, 65.0);
+    assert_eq!(bounds(page, page.cell("s").unwrap()), Some(boxed));
+    let drawn = scene(page);
+    assert_eq!(drawn.bounds_of("s"), Some(boxed.grow(0.5)));
+    assert_eq!(
+        drawn.bounds_of("a"),
+        Some(Rect::new(110.0, 50.0, 40.0, 40.0).grow(0.5))
+    );
+    let end = drawn.route("e").and_then(|r| r.last().copied());
+    assert!(
+        end.is_some_and(|p| (p.x - 150.0).abs() < 1e-6),
+        "on its right side: {end:?}"
+    );
+    // Turned to the north, its title is on its left, as draw.io's direction puts it.
+    let turned = Style::parse("swimlane;transparentBounds=1;startSize=20;direction=north;");
+    let style = turned.resolve(false);
+    assert_eq!(fit::room(&style), [0.0, 0.0, 0.0, 20.0]);
+}
+
 #[test]
 fn a_group_sized_by_what_it_holds_keeps_its_geometry_at_nothing() {
     let tb = "group;transparentBounds=1;groupPadding=10;";

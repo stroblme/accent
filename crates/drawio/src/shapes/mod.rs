@@ -18,7 +18,7 @@ pub use corner::Corner;
 pub use grapheditor::flex_arrow;
 pub use inset::Inset;
 pub use mxgraph::edge_line;
-pub(crate) use mxgraph::ellipse;
+pub(crate) use mxgraph::{DEFAULT_STARTSIZE, ellipse};
 pub(crate) use stencil::Stencils;
 pub use stencil::{Piece, Stencil};
 

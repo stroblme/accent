@@ -515,8 +515,8 @@ pub type End = (Option<CellId>, Point, Option<Constraint>);
 pub struct Pick {
     pub cell: CellId,
     pub held: Option<CellId>,
-    /// The group with `transparentBounds=1` that `cell`, the one cell selected, is in, which a
-    /// click on it goes out to.
+    /// The group with `transparentBounds=1` that `cell`, the one cell selected, is in, directly or
+    /// through plain groups, which a click on it goes out to ([`Sheet::out_to`]).
     pub out: Option<CellId>,
 }
 
@@ -863,17 +863,31 @@ impl Sheet {
                 .find(|id| !self.climbs(id, selection))
                 .unwrap_or(&chain[chain.len() - 1]),
         };
-        // The one cell selected, clicked again, goes out to the group with
-        // `transparentBounds=1` it is in, as draw.io's does (`Graph.selectCellForEvent`).
         let again = held == Some(0) && selection.len() == 1;
-        let out = self
-            .parent(cell)
-            .filter(|p| again && self.derived.contains(*p));
+        let out = again.then(|| self.out_to(cell, selection)).flatten();
         Some(Pick {
             cell: cell.to_string(),
             held: held.map(|k| chain[k].to_string()),
             out: out.map(str::to_string),
         })
+    }
+
+    /// The group with `transparentBounds=1` a click on `id`, the one cell selected, goes out to, as
+    /// draw.io's does (`Graph.selectCellForEvent`): the one it is in, or the one above the plain
+    /// groups a first click climbs through from it, so that the clicks on a shape in a group in
+    /// one go round the group, the shape and the outer group.
+    fn out_to(&self, id: &str, selection: &[CellId]) -> Option<&str> {
+        let mut at = id;
+        loop {
+            let parent = self.parent(at)?;
+            if self.derived.contains(parent) {
+                return Some(parent);
+            }
+            if !self.climbs(at, selection) {
+                return None;
+            }
+            at = parent;
+        }
     }
 
     /// Whether a click on `id`, with nothing above it selected, selects its group instead, as
@@ -1757,6 +1771,32 @@ mod tests {
             Some(ids(&["c"])),
             "one of several stays itself"
         );
+    }
+
+    #[test]
+    fn a_shape_in_a_plain_group_goes_out_to_the_group_sized_by_what_it_holds() {
+        let xml = r#"<mxfile><diagram name="P" id="p"><mxGraphModel><root>
+            <mxCell id="0"/><mxCell id="1" parent="0"/>
+            <mxCell id="b" parent="1" vertex="1" style="group;transparentBounds=1;"><mxGeometry as="geometry"/></mxCell>
+            <mxCell id="g" parent="b" vertex="1" style="group"><mxGeometry y="100" width="40" height="20" as="geometry"/></mxCell>
+            <mxCell id="e" parent="g" vertex="1" style=""><mxGeometry width="10" height="10" as="geometry"/></mxCell>
+            <mxCell id="s" parent="b" vertex="1" style="swimlane;"><mxGeometry x="100" width="40" height="40" as="geometry"/></mxCell>
+            <mxCell id="t" parent="s" vertex="1" style=""><mxGeometry y="30" width="10" height="10" as="geometry"/></mxCell>
+            </root></mxGraphModel></diagram></mxfile>"#;
+        let file = accent_drawio::File::from_bytes(xml.as_bytes()).unwrap();
+        let sheet = Sheet::of(&file.pages()[0], &Context::default());
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let click = |at: Point, selected: &[&str]| {
+            let pick = sheet.pick(at, 1.0, &ids(selected));
+            pick.unwrap().clicked(&ids(selected))
+        };
+        let e = Point::new(5.0, 105.0);
+        assert_eq!(click(e, &[]), Some(ids(&["g"])));
+        assert_eq!(click(e, &["g"]), Some(ids(&["e"])));
+        assert_eq!(click(e, &["e"]), Some(ids(&["b"])), "out past its group");
+        assert_eq!(click(e, &["b"]), Some(ids(&["g"])), "and back in");
+        // A shape in a container stays itself, as one in a container on the layer does.
+        assert_eq!(click(Point::new(105.0, 35.0), &["t"]), None);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use crate::geom::{PathCmd, Point, Rect};
 use crate::style::Resolved;
 
 /// `mxConstants.DEFAULT_STARTSIZE`: a swimlane's title bar when the style gives no `startSize`.
-const DEFAULT_STARTSIZE: f64 = 40.0;
+pub(crate) const DEFAULT_STARTSIZE: f64 = 40.0;
 
 /// An edge's line through `points` (ends already shortened for markers): straight segments,
 /// rounded corners (`rounded=1`), a smooth curve (`curved=1`) or cubics with the points between

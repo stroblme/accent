@@ -43,8 +43,10 @@ impl Terminal {
     /// Vertex `cell` of `page` as an edge end, a port on another vertex included; `None` for an
     /// edge, a layer or a cell placed on an edge.
     pub(crate) fn of(page: &Page, cell: &Cell) -> Option<Terminal> {
-        let bounds = page
-            .absolute_rect(&cell.id)
+        // A group with `transparentBounds=1` is met round what it holds, where it is drawn.
+        let drawn = crate::edit::is_transparent(cell).then(|| crate::edit::bounds(page, cell));
+        let bounds = (drawn.flatten())
+            .or_else(|| page.absolute_rect(&cell.id))
             .or_else(|| port_rect(page, cell))?;
         let style = cell.style.resolve(false);
         let rotation = style.num("rotation", 0.0);

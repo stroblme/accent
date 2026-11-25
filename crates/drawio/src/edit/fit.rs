@@ -8,6 +8,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use super::{remove_with_edges, translate};
 use crate::geom::Rect;
 use crate::model::{Cell, CellId, Page};
+use crate::shapes::DEFAULT_STARTSIZE;
 use crate::style::Resolved;
 
 /// How the walks below find a cell and what it holds: a page reading itself, for an edit that
@@ -77,7 +78,7 @@ impl Cells for Indexed<'_> {
 }
 
 /// Whether `cell` is a group with `transparentBounds=1` (`Graph.isTransparentBounds`).
-pub(super) fn is_transparent(cell: &Cell) -> bool {
+pub fn is_transparent(cell: &Cell) -> bool {
     cell.vertex && cell.style.get("transparentBounds") == Some("1")
 }
 
@@ -140,10 +141,16 @@ fn held<'a>(cells: impl Iterator<Item = &'a Cell>, boxes: &HashMap<&str, Rect>) 
 }
 
 /// The box group `cell` with `transparentBounds=1` shows in its own frame: what it holds, grown
-/// by its `groupPadding`. The groups with `transparentBounds=1` it holds are measured first,
-/// innermost first, from a list instead of a recursion, as a file bounds no chain of them, and
-/// each once, so that a `parent` loop ends.
+/// by the [`room`] it keeps round it. The groups with `transparentBounds=1` it holds are measured
+/// first, innermost first, from a list instead of a recursion, as a file bounds no chain of them,
+/// and each once, so that a `parent` loop ends.
 fn transparent(p: &impl Cells, cell: &Cell) -> Option<Rect> {
+    transparent_all(p, cell).remove(&cell.id)
+}
+
+/// [`transparent`] for `cell` and every group with `transparentBounds=1` it holds, by id, which a
+/// walk down through a chain of them takes once.
+pub(crate) fn transparent_all(p: &impl Cells, cell: &Cell) -> HashMap<CellId, Rect> {
     // Each group after every one it holds, once the list is turned round.
     let (mut order, mut next, mut seen) = (Vec::new(), vec![cell], HashSet::new());
     while let Some(group) = next.pop() {
@@ -156,16 +163,23 @@ fn transparent(p: &impl Cells, cell: &Cell) -> Option<Rect> {
     for group in order.into_iter().rev() {
         if let Some(inside) = held(p.children(&group.id), &boxes) {
             let style = group.style.resolve(false);
-            boxes.insert(group.id.as_str(), padded(inside, &style));
+            boxes.insert(group.id.as_str(), grown(inside, room(&style)));
         }
     }
-    boxes.get(cell.id.as_str()).copied()
+    boxes
+        .into_iter()
+        .map(|(id, r)| (id.to_string(), r))
+        .collect()
 }
 
-/// `r` grown by the room `style`'s `groupPadding` keeps round what a group holds, which draw.io
-/// reads as CSS reads a padding, top, right, bottom and left (`mxUtils.parsePadding`).
+/// `r` grown by the room `style`'s `groupPadding` keeps round what a group holds ([`padding`]).
 fn padded(r: Rect, style: &Resolved) -> Rect {
-    let [top, right, bottom, left] = padding(style);
+    grown(r, padding(style))
+}
+
+/// `r` grown by `room`, top, right, bottom and left.
+fn grown(r: Rect, room: [f64; 4]) -> Rect {
+    let [top, right, bottom, left] = room;
     Rect::new(
         r.x - left,
         r.y - top,
@@ -174,6 +188,47 @@ fn padded(r: Rect, style: &Resolved) -> Rect {
     )
 }
 
+/// The room a group with `transparentBounds=1` keeps round what it holds, top, right, bottom and
+/// left, as draw.io measures it (`Graph.getTransparentBounds`): its `groupPadding`, a swimlane's
+/// title bar on the side its direction puts it and its footer opposite, and any other shape's
+/// footer at its foot (`mxGraph.getActualStartSize`, `getActualFooterSize`).
+pub(super) fn room(style: &Resolved) -> [f64; 4] {
+    let mut room = padding(style);
+    // draw.io reads both as whole numbers (`parseInt`).
+    let footer = style.num("footerSize", 0.0).trunc().max(0.0);
+    match matches!(style.shape(), "swimlane" | "table" | "tableRow") {
+        true => {
+            let side = title_side(style);
+            room[side] += style.num("startSize", DEFAULT_STARTSIZE).trunc();
+            room[(side + 2) % 4] += footer;
+        }
+        false => room[2] += footer,
+    }
+    room
+}
+
+/// The side a swimlane's title bar is on, 0 to 3 for top, right, bottom and left, from its
+/// `horizontal`, `direction` and flips (`mxGraph.getSwimlaneDirection`).
+fn title_side(style: &Resolved) -> usize {
+    let mut n: i32 = if style.flag("horizontal", true) { 0 } else { 3 };
+    match style.get("direction") {
+        Some("north") => n -= 1,
+        Some("west") => n += 2,
+        Some("south") => n += 1,
+        _ => {}
+    }
+    let odd = n.rem_euclid(2) == 1;
+    if style.flag("flipH", false) && odd {
+        n += 2;
+    }
+    if style.flag("flipV", false) && !odd {
+        n += 2;
+    }
+    n.rem_euclid(4) as usize
+}
+
+/// A `groupPadding`, which draw.io reads as CSS reads a padding, top, right, bottom and left
+/// (`mxUtils.parsePadding`).
 fn padding(style: &Resolved) -> [f64; 4] {
     let value = style.get("groupPadding").unwrap_or("0").replace("%20", " ");
     let n: Vec<f64> = value
