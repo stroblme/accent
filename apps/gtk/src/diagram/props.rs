@@ -40,9 +40,8 @@ pub enum Target {
         swimlane: bool,
         /// What the switches beside Rounded can change on them.
         effects: effects::Shown,
-        /// The one shape selected: its place and size in its parent, as the file has them, and
-        /// whether it is pinned where it is (locked, or on a locked layer).
-        geometry: Option<(Rect, bool)>,
+        /// The shapes' place and size, while every cell selected is a shape placed in its parent.
+        geometry: Option<Placement>,
         /// A creation tool this cell can set the default for, and whether the cell's style is
         /// that default.
         default_tool: Option<(Tool, bool)>,
@@ -52,6 +51,15 @@ pub enum Target {
         size: (f64, f64),
         background: Option<Color>,
     },
+}
+
+/// The selected shapes' place and size in their parents as the Position and Size rows read them,
+/// as draw.io's Arrange panel reads them over its vertices (`ArrangePanel.addGeometry`).
+pub struct Placement {
+    /// x, y, width and height, each the first shape's and whether another's differs.
+    pub frame: [Read<f64>; 4],
+    /// Whether some shape is pinned where it is (locked, or on a locked layer).
+    pub pinned: bool,
 }
 
 /// One selected cell as the rows read it.
@@ -165,8 +173,10 @@ pub enum Change {
     EditStyle,
     PageAttr(&'static str, Option<String>),
     PageName(String),
-    /// The one selected shape's place and size in its parent.
-    Geometry(Rect),
+    /// The selected shapes' place and size in their parents, x, y, width and height, each
+    /// `None` left as each shape has it; with Constrain Proportions on (`bool`) a side left out
+    /// follows the one given by each shape's own proportions.
+    Geometry([Option<f64>; 4], bool),
     /// The one selected line's free start (else end), at a point in its parent.
     End(bool, Point),
     /// draw.io's Flip of the selected shapes, across (else up and down).
@@ -567,6 +577,10 @@ pub struct Props {
     aspect: adw::SwitchRow,
     /// The size the Width and Height rows had, which Constrain Proportions scales from.
     size_was: Cell<(f64, f64)>,
+    /// Which of X, Y, Width and Height changed since the rows were filled, the values that land.
+    touched: Cell<[bool; 4]>,
+    /// Whether the rows stand for several shapes, whose proportions each shape keeps on its own.
+    several: Cell<bool>,
     /// Whether a drag is under way on the canvas, which the rows show rather than the model.
     dragging: Cell<bool>,
     raw: adw::EntryRow,
@@ -871,6 +885,8 @@ impl Props {
             flip,
             aspect,
             size_was: Cell::new((0.0, 0.0)),
+            touched: Cell::new([false; 4]),
+            several: Cell::new(false),
             dragging: Cell::new(false),
             raw,
             default_style,
@@ -997,24 +1013,29 @@ impl Props {
         }
 
         // The four read together when the burst settles, so a second row changed meanwhile
-        // does not take back the first one's change; the canvas shows them at once.
-        for row in [&self.x, &self.y, &self.width, &self.height] {
+        // does not take back the first one's change; the canvas shows them at once. Only the rows
+        // changed land, so a value typed for several shapes leaves their other sides as they are.
+        for (i, row) in [&self.x, &self.y, &self.width, &self.height]
+            .into_iter()
+            .enumerate()
+        {
             let (me, send) = (Rc::downgrade(self), send.clone());
             row.connect_value_notify(move |_| {
                 let Some(me) = me.upgrade() else { return };
                 if me.filling.get() {
                     return;
                 }
-                if me.aspect.is_active() {
+                me.touch(i);
+                if me.aspect.is_active() && !me.several.get() {
                     me.keep_proportions();
                 }
                 let (weak, send) = (Rc::downgrade(&me), send.clone());
                 me.hold("geometry", move || {
                     if let Some(me) = weak.upgrade() {
-                        send(Change::Geometry(me.frame()));
+                        send(Change::Geometry(me.frame(), me.aspect.is_active()));
                     }
                 });
-                me.held(Placed::Frame(me.frame()));
+                me.held(Placed::Frame(me.rect()));
             });
         }
         // Digits typed into one show on the canvas as they are typed, and land as Return or the
@@ -1029,14 +1050,16 @@ impl Props {
                     return;
                 };
                 let Some(v) = typed(row) else { return };
-                let r = me.frame();
+                let (r, mut given, aspect) = (me.rect(), me.frame(), me.aspect.is_active());
                 let mut at = [r.x, r.y, r.w, r.h];
                 at[i] = v;
-                if i > 1 && me.aspect.is_active() {
+                given[i] = Some(v);
+                if i > 1 && aspect && !me.several.get() {
                     (at[2], at[3]) = proportioned(me.size_was.get(), (at[2], at[3]));
+                    (given[2], given[3]) = (Some(at[2]), Some(at[3]));
                 }
                 let (r, send) = (Rect::new(at[0], at[1], at[2], at[3]), send.clone());
-                me.keep("geometry", move || send(Change::Geometry(r)));
+                me.keep("geometry", move || send(Change::Geometry(given, aspect)));
                 me.held(Placed::Frame(r));
             });
         }
@@ -1166,7 +1189,7 @@ impl Props {
                 geometry,
                 default_tool,
             } => {
-                // Position holds the order for any cells, its place for the one shape alone.
+                // Position holds the order for any cells, their place for shapes alone.
                 self.position.set_visible(true);
                 self.x.set_visible(geometry.is_some());
                 self.y.set_visible(geometry.is_some());
@@ -1177,26 +1200,33 @@ impl Props {
                     let one = matches!(z, ZOrder::Forward | ZOrder::Backward);
                     button.set_sensitive(!one || *count == 1);
                 }
-                if let Some((r, pinned)) = geometry {
+                self.touched.set([false; 4]);
+                self.several.set(*count > 1);
+                if let Some(Placement { frame, pinned }) = geometry {
                     let rows = [&self.x, &self.y, &self.width, &self.height];
-                    for (row, v) in rows.into_iter().zip([r.x, r.y, r.w, r.h]) {
-                        row.set_value(v);
+                    for (row, read) in rows.into_iter().zip(*frame) {
+                        show(row, read);
                         row.set_sensitive(!pinned);
                     }
-                    self.size_was.set((r.w, r.h));
-                    self.aspect.set_active(style.get("aspect") == Some("fixed"));
+                    self.size_was.set((frame[2].value, frame[3].value));
+                    // On while every shape keeps its proportions, as draw.io's common style says.
+                    let aspect = styles.read(Cells::Shapes, |s| s.get("aspect") == Some("fixed"));
+                    self.aspect.set_active(aspect.value && !aspect.mixed);
                     self.aspect.set_sensitive(!pinned);
                 }
-                let pinned = geometry.is_some_and(|(_, pinned)| pinned);
+                let pinned = geometry.as_ref().is_some_and(|g| g.pinned);
                 for (clip, copy, paste) in &self.clips {
                     match clip {
                         Clip::Style => copy.set_visible(*count == 1),
                         // A position goes onto every shape selected that can move.
                         Clip::Position => {
-                            copy.set_visible(geometry.is_some());
+                            copy.set_visible(geometry.is_some() && *count == 1);
                             paste.set_visible(*vertices && !pinned);
                         }
-                        Clip::Size => paste.set_visible(!pinned),
+                        Clip::Size => {
+                            copy.set_visible(*count == 1);
+                            paste.set_visible(!pinned);
+                        }
                     }
                 }
                 // An arrow's line is drawn from the same keys as a shape's outline, so every cell
@@ -1343,10 +1373,26 @@ impl Props {
         self.width.set_value(w);
         self.height.set_value(h);
         self.filling.set(false);
+        self.touch(2);
+        self.touch(3);
+    }
+
+    /// Mark geometry row `i` (X, Y, Width, Height) as changed.
+    fn touch(&self, i: usize) {
+        let mut touched = self.touched.get();
+        touched[i] = true;
+        self.touched.set(touched);
+    }
+
+    /// What the geometry rows give the shapes: each row changed as it stands, `None` for the rest.
+    fn frame(&self) -> [Option<f64>; 4] {
+        let rows = [&self.x, &self.y, &self.width, &self.height];
+        let touched = self.touched.get();
+        std::array::from_fn(|i| touched[i].then(|| rows[i].value()))
     }
 
     /// The four geometry rows as they stand.
-    fn frame(&self) -> Rect {
+    fn rect(&self) -> Rect {
         let (x, y) = (self.x.value(), self.y.value());
         Rect::new(x, y, self.width.value(), self.height.value())
     }
@@ -1426,6 +1472,19 @@ fn proportioned(was: (f64, f64), size: (f64, f64)) -> (f64, f64) {
         (false, true) if h0 > 0.0 => (hundredth(w0 * h / h0), h),
         _ => (w, h),
     }
+}
+
+/// Shape rectangle `r` with what the geometry rows give it ([`Change::Geometry`]): each side given
+/// in place of its own, and under Constrain Proportions (`aspect`) a size given alone the other
+/// following by `r`'s own proportions, as draw.io's Arrange panel scales each shape (Format.js
+/// 2885-2931).
+fn given(r: Rect, frame: [Option<f64>; 4], aspect: bool) -> Rect {
+    let side = |i: usize, own: f64| frame[i].unwrap_or(own);
+    let (mut w, mut h) = (side(2, r.w), side(3, r.h));
+    if aspect && frame[2].is_some() != frame[3].is_some() {
+        (w, h) = proportioned((r.w, r.h), (w, h));
+    }
+    Rect::new(side(0, r.x), side(1, r.y), w, h)
 }
 
 /// The number being typed into `row`, within its range, while the keyboard is in it: its own
@@ -1538,5 +1597,30 @@ mod tests {
             (40.0, 20.0)
         );
         assert_eq!(super::proportioned((0.0, 60.0), (30.0, 60.0)), (30.0, 60.0));
+    }
+
+    /// A width typed for several shapes reaches each alone, its place and height its own, and
+    /// under Constrain Proportions each height follows by that shape's proportions.
+    #[test]
+    fn a_side_typed_for_several_shapes_keeps_their_others() {
+        use accent_drawio::Rect;
+        let width = [None, None, Some(240.0), None];
+        let (a, b) = (
+            Rect::new(10.0, 20.0, 120.0, 60.0),
+            Rect::new(300.0, 5.0, 80.0, 80.0),
+        );
+        assert_eq!(
+            super::given(a, width, false),
+            Rect::new(10.0, 20.0, 240.0, 60.0)
+        );
+        assert_eq!(
+            super::given(b, width, true),
+            Rect::new(300.0, 5.0, 240.0, 240.0)
+        );
+        let both = [None, None, Some(240.0), Some(10.0)];
+        assert_eq!(
+            super::given(a, both, true),
+            Rect::new(10.0, 20.0, 240.0, 10.0)
+        );
     }
 }

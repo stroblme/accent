@@ -487,6 +487,45 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
             m()
         );
         tab.undo();
+        // The rows read over the shapes, X alike and Width mixed, and a width stepped to there
+        // reaches both as one step, their places and heights their own (draw.io's
+        // `ArrangePanel.addGeometry`).
+        tab.select(vec!["f".to_string(), "m".to_string()]);
+        println!("bench diagram props many rows={:?}", rows());
+        if let Some(width) = spin("Width") {
+            width.set_value(150.0);
+        }
+        glib::timeout_future(Duration::from_millis(600)).await;
+        println!(
+            "bench diagram props many width f={:?} m={:?} rows={:?}",
+            f(),
+            m(),
+            rows()
+        );
+        tab.undo();
+        println!(
+            "bench diagram props many width undone f={:?} m={:?}",
+            f(),
+            m()
+        );
+        // A width typed by XTEST, Width's field brought into the pane's view, the same.
+        let field = spin("Width").and_then(|row| {
+            let scroller = row.ancestor(gtk::ScrolledWindow::static_type())?;
+            let scroller = scroller.downcast_ref::<gtk::ScrolledWindow>()?;
+            let top = row.compute_point(&scroller.child()?, &graphene::Point::zero())?;
+            let scroll = scroller.vadjustment();
+            scroll.set_value(scroll.value() + f64::from(top.y()) - 100.0);
+            find_widget(row.upcast_ref(), &|w| w.is::<gtk::Text>())
+        });
+        glib::timeout_future(Duration::from_millis(300)).await;
+        if let Some(at) = field.and_then(|text| middle_on_screen(&app, &text)) {
+            let typing = format!("move {at}; focus; down; up; key ctrl+a; type 170; key Return");
+            super::super::git::xtest(&typing).await;
+            glib::timeout_future(Duration::from_millis(600)).await;
+            println!("bench diagram props many typed f={:?} m={:?}", f(), m());
+            tab.undo();
+        }
+        tab.key_target().grab_focus();
 
         // The Order row moves a cell past one sibling or past them all, Forward and Backward
         // for one cell alone, as draw.io offers them, each one step.

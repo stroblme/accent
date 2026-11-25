@@ -7,7 +7,9 @@ use accent_drawio::CellId;
 use adw::prelude::*;
 use gtk::glib;
 
-use super::{Change, Clip, Placed, Seen, Styles, Target, effects, ends, number};
+use super::{
+    Change, Clip, Placed, Placement, Read, Seen, Styles, Target, effects, ends, given, number,
+};
 use crate::diagram::view::Edit;
 use crate::diagram::{DiagramTab, Tool};
 
@@ -44,11 +46,21 @@ impl DiagramTab {
             let cells: Vec<&accent_drawio::Cell> =
                 selection.iter().filter_map(|id| page.cell(id)).collect();
             let pinned = |id: &str| self.view.sheet().is_some_and(|s| s.is_pinned(id));
-            let geometry = match cells.as_slice() {
-                [cell] if cell.vertex => cell.geometry.as_ref().filter(|g| !g.relative),
-                _ => None,
-            };
-            let geometry = geometry.map(|g| (g.rect(), pinned(&cells[0].id)));
+            // While every cell selected is a shape placed in its parent, as draw.io shows its
+            // Position and Size for vertices alone (`ArrangePanel.addGeometry`).
+            let frames: Option<Vec<accent_drawio::Rect>> = (cells.iter())
+                .map(|c| (c.geometry.as_ref()).filter(|g| c.vertex && !g.relative))
+                .map(|g| g.map(|g| g.rect()))
+                .collect();
+            let geometry = frames.filter(|f| !f.is_empty()).map(|frames| {
+                let read = |side: fn(&accent_drawio::Rect) -> f64| {
+                    Read::of(frames.iter().map(side)).unwrap_or_default()
+                };
+                Placement {
+                    frame: [read(|r| r.x), read(|r| r.y), read(|r| r.w), read(|r| r.h)],
+                    pinned: cells.iter().any(|c| pinned(&c.id)),
+                }
+            });
             let default_tool = match cells.as_slice() {
                 [cell] => Tool::of(cell).map(|tool| {
                     let key = tool.default_attr().expect("a creation tool");
@@ -153,11 +165,7 @@ impl DiagramTab {
             Change::PageName(name) if !name.trim().is_empty() => {
                 self.rename_page(name.trim());
             }
-            Change::Geometry(rect) => {
-                if let [id] = ids.as_slice() {
-                    self.set_geometry(id, rect);
-                }
-            }
+            Change::Geometry(frame, aspect) => self.set_geometry(&ids, frame, aspect),
             Change::End(source, at) => self.place_end(source, at),
             Change::Fixed(what, on) if !ids.is_empty() => {
                 self.edit(|e, page| e.fix(page, &ids, what, on))
@@ -299,14 +307,6 @@ impl DiagramTab {
         self.view.held().map(|edit| format!("{edit:?}"))
     }
 
-    /// Give shape `id` the place and size `rect` in its parent, as the file has them.
-    fn set_geometry(self: &Rc<Self>, id: &str, rect: accent_drawio::Rect) {
-        self.edit(|e, page| {
-            let o = e.page(page)?.origin_of(id);
-            e.resize(page, id, rect.translate(o.x, o.y), false)
-        });
-    }
-
     /// The one selected shape's position (`x, y`) or size (`w, h`), or the one selected cell's
     /// style string, onto the clipboard, as plain text with its kind beside it ([`Clip::held`]).
     pub(in crate::diagram) fn copy_property(self: &Rc<Self>, clip: Clip) {
@@ -365,9 +365,11 @@ impl DiagramTab {
             let text = text.as_deref().map(str::trim).unwrap_or_default();
             let ids = tab.selection();
             match (clip, pair(text)) {
-                (Clip::Position, Some(at)) => tab.paste_geometry(&ids, clip, at),
-                (Clip::Size, Some(size)) if size.0 >= 0.0 && size.1 >= 0.0 => {
-                    tab.paste_geometry(&ids, clip, size)
+                (Clip::Position, Some((x, y))) => {
+                    tab.set_geometry(&ids, [Some(x), Some(y), None, None], false)
+                }
+                (Clip::Size, Some((w, h))) if w >= 0.0 && h >= 0.0 => {
+                    tab.set_geometry(&ids, [None, None, Some(w), Some(h)], false)
                 }
                 (Clip::Style, _) if text.contains('=') && !text.contains('\n') => {
                     let style = accent_drawio::Style::parse(text);
@@ -396,10 +398,13 @@ impl DiagramTab {
         ids.iter().filter(placed).cloned().collect()
     }
 
-    /// Give each of `ids` that takes it ([`DiagramTab::placeable`]) the position `x, y` in its
-    /// parent or the size `w, h` that `clip` says, the other kept, as one step, as draw.io's
-    /// Paste Size gives each selected shape its size (`Actions.js` `pasteSize`).
-    fn paste_geometry(self: &Rc<Self>, ids: &[CellId], clip: Clip, (a, b): (f64, f64)) {
+    /// Give each of `ids` that takes it ([`DiagramTab::placeable`]) what `frame` gives, x, y,
+    /// width and height in its parent, each `None` left as the shape has it, as one step: a value
+    /// typed into a geometry row, as draw.io's Arrange panel gives it every shape selected
+    /// (`ArrangePanel.addGeometryHandler`), or a pasted position or size, as its Paste Size gives
+    /// each shape its size (`Actions.js` `pasteSize`). With `aspect`, Constrain Proportions, a
+    /// side left out follows the one given by each shape's own proportions.
+    fn set_geometry(self: &Rc<Self>, ids: &[CellId], frame: [Option<f64>; 4], aspect: bool) {
         let ids = self.placeable(ids);
         if ids.is_empty() {
             return;
@@ -413,11 +418,7 @@ impl DiagramTab {
                         let Some(g) = g.map(|g| g.rect()) else {
                             continue;
                         };
-                        let rect = match clip {
-                            Clip::Position => accent_drawio::Rect::new(a, b, g.w, g.h),
-                            _ => accent_drawio::Rect::new(g.x, g.y, a, b),
-                        };
-                        (rect, p.origin_of(id))
+                        (given(g, frame, aspect), p.origin_of(id))
                     };
                     e.resize(page, id, rect.translate(o.x, o.y), false)?;
                 }
