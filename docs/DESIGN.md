@@ -157,6 +157,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A server whose index is slow to open, on a slow disk or with a large WAL to recover, says so every second, which keeps the window's `hello` waiting and its banner saying "Opening the index…", and it ends at the first word nobody reads, so a Reconnect never meets it still opening the index beside the server it starts.
   The close runs on a thread of its own, which the app waits for on its way out: it is a second's wait for a wedged server and an ssh run per forward, which a window closing would otherwise hold the main loop for.
 - **Remote requests are bounded on the host**: a request line holds 64 MiB at most, four times the longest note a tab opens, and the window measures each request before sending it, so one that is too long fails alone with its own error while the host reads past any such line.
+  A save longer than that goes in parts, each appended to a temporary beside the file on the host and landed by a commit as one save lands, so a save cut short leaves the file as it was, and a temporary that never lands goes when its server ends (user decision 2026-11-25).
   At most 64 requests run at once and 1024 more wait in the order they came, and one beyond that is answered at once that the host is busy.
   One writer thread takes every answer and event, so a link that stops taking bytes holds up the workers but never the reading, and pings and cancels still get through, a cancel dropping a request that has not started.
 - **A remote call waits as long as the link is talking** (user decision 2026-11-07): its deadline, 10 s or a host bound and a round trip, counts from the last byte either side read rather than from the request, so a 16 MiB note crossing a slow link for minutes as one line is a busy link and not a lost one.
@@ -820,6 +821,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 
 - An `AdwStatusPage` in the tab itself, not a dialog or a toast: `dialog-warning-symbolic`, Binary File or File Too Large, the size, and one Show in Files button (Download… on a remote vault).
   File Too Large offers Open Anyway in its place, which reads the file whole into the same tab and keeps reading it whole while the window is open (user decision 2026-11-25).
+  Its Compare reads the file whole as well, and so does the name Save As gives it.
   A text file is too large past Preferences → File Size Limit, 16 MiB unless set and -1 for any size, and a diagram only past its reader's budget of 64 MiB inflated and a million elements, since a diagram's bytes say little of what it costs to draw.
   The tab keeps the warning icon, so the bar says which open file would not open.
 

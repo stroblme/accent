@@ -862,7 +862,8 @@ impl Remote {
             let landing = Some((host, copy));
             let _ = stamp.set(&Stamped { landing, ..stamped });
         }
-        match self.call("commit", json!([rel, staged, current, same_text])) {
+        let gate = accent_core::fs::Gate::Etag(Some(current));
+        match self.call("commit", json!([rel, staged, gate, same_text])) {
             Ok(host) => {
                 let _ = stamp.set(&Stamped {
                     host,

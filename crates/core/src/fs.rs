@@ -244,7 +244,8 @@ pub fn write_appended(
 }
 
 /// What an atomic save may land on: the file an etag names, any with `None`, or a free name.
-enum Gate {
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Gate {
     Etag(Option<Etag>),
     Free,
 }
@@ -273,33 +274,36 @@ fn write_with(
         keep_owner(tmp.path(), m, &canonical);
     }
 
-    let _turn = turn(&canonical);
+    // A temporary that does not land is removed as `temp` drops.
+    let (file, temp) = tmp.into_parts();
+    land(&temp, &canonical, path, gate)?;
+    let _ = temp.keep();
+    Ok(Etag::from_meta(&file.metadata().map_err(failed)?))
+}
+
+/// Rename `tmp`, a synced temporary beside `canonical`, over it where `gate` lets it land, the
+/// check and the rename under one [`turn`]. Errors name `path`.
+fn land(tmp: &Path, canonical: &Path, path: &Path, gate: Gate) -> Result<()> {
+    let _turn = turn(canonical);
     // ponytail: no directory fsync after the rename. The rename itself is atomic, so a crash can
     // only lose the whole save, never half of it. Add `File::open(parent)?.sync_all()` here if
     // crash-consistency (as opposed to torn-write safety) ever matters.
     let landed = match gate {
         Gate::Etag(expected) => {
             if let Some(exp) = expected {
-                unchanged(&canonical, path, exp)?;
+                unchanged(canonical, path, exp)?;
             }
-            tmp.persist(&canonical).map_err(|e| e.error)
+            std::fs::rename(tmp, canonical)
         }
-        Gate::Free => {
-            let (file, temp) = tmp.into_parts();
-            rename_new(&temp, &canonical).map(|()| {
-                let _ = temp.keep();
-                file
-            })
-        }
+        Gate::Free => rename_new(tmp, canonical),
     };
     // A free name taken meanwhile is a change on disk, as a moved etag is.
-    let file = landed.map_err(|e| match std::fs::metadata(&canonical) {
+    landed.map_err(|e| match std::fs::metadata(canonical) {
         Ok(m) if e.kind() == io::ErrorKind::AlreadyExists => Error::ChangedOnDisk {
             current: Etag::from_meta(&m),
         },
-        _ => failed(e),
-    })?;
-    Ok(Etag::from_meta(&file.metadata().map_err(failed)?))
+        _ => Error::io(path.display(), e),
+    })
 }
 
 /// The first `len` bytes of `from` written at `to`'s position: in the kernel where it can,
@@ -355,10 +359,11 @@ fn copy_by_reads(from: &std::fs::File, to: &mut std::fs::File, len: u64) -> io::
     Ok(())
 }
 
-/// Land `staged`, an upload streamed into an `.accent-` file beside `path`'s target, over that
-/// target if it still has `expected`'s etag, as [`write_bytes`] lands a save: an upload checked
-/// when it lands, not when it starts. `staged` is removed whatever the answer.
-pub fn commit(path: &Path, staged: &str, expected: Etag) -> Result<Etag> {
+/// Land `staged`, an upload streamed into an `.accent-` file beside `path`'s target or a save sent
+/// in parts ([`stage`]), on that target where `gate` lets it, as [`write_bytes`] or [`write_new`]
+/// lands a save: an upload checked when it lands, not when it starts. `staged` is removed
+/// whatever the answer.
+pub fn commit(path: &Path, staged: &str, gate: Gate) -> Result<Etag> {
     // A bare name of our own temporaries: nothing else is ever renamed or removed.
     if !staged.starts_with(".accent-") || staged.contains('/') {
         return Err(Error::Invalid(format!("{staged} is not a staged upload")));
@@ -372,15 +377,53 @@ pub fn commit(path: &Path, staged: &str, expected: Etag) -> Result<Etag> {
         if let Ok(m) = std::fs::metadata(&canonical) {
             keep_owner(&tmp, &m, &canonical);
         }
-        let _turn = turn(&canonical);
-        unchanged(&canonical, path, expected)?;
-        std::fs::rename(&tmp, &canonical).map_err(failed)?;
+        land(&tmp, &canonical, path, gate)?;
         Ok(Etag::from_meta(&file.metadata().map_err(failed)?))
     })();
     if landed.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     landed
+}
+
+/// Append `text` to `staged`, a save sent in parts beside `path`'s target that holds `at` bytes so
+/// far, or start one where `staged` is `None`, for [`commit`] to land: a save too long for one
+/// request to a host. Answers the staged file. A part that does not follow on from the one before,
+/// or cannot be written, removes it.
+pub fn stage(path: &Path, staged: Option<&str>, at: u64, text: &str) -> Result<PathBuf> {
+    let failed = |e| Error::io(path.display(), e);
+    let canonical = canonical_target(path).map_err(failed)?;
+    let (mut file, tmp) = match staged {
+        Some(staged) => {
+            if !staged.starts_with(".accent-") || staged.contains('/') {
+                return Err(Error::Invalid(format!("{staged} is not a staged upload")));
+            }
+            let tmp = canonical.with_file_name(staged);
+            let file = std::fs::OpenOptions::new().append(true).open(&tmp);
+            (file.map_err(failed)?, tmp)
+        }
+        // With the mode a save's temporary has, which a new file keeps.
+        None => {
+            let parent = canonical
+                .parent()
+                .ok_or_else(|| Error::Invalid(format!("{} has no parent", path.display())))?;
+            let existing = std::fs::metadata(&canonical).ok();
+            let tmp = temp_file(parent, existing.as_ref()).map_err(failed)?;
+            tmp.keep().map_err(|e| failed(e.error))?
+        }
+    };
+    let appended = file.metadata().and_then(|m| match m.len() == at {
+        true => file.write_all(text.as_bytes()),
+        false => Err(io::Error::other(format!(
+            "a part of a save at byte {at} came to a file of {} bytes",
+            m.len()
+        ))),
+    });
+    if let Err(e) = appended {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(failed(e));
+    }
+    Ok(tmp)
 }
 
 /// Put the first `len` bytes of `path`'s target before `staged`, an upload streamed beside it,
@@ -847,7 +890,7 @@ mod tests {
         let sent_for = Etag::of(&real).unwrap();
 
         stage(".accent-up-1", "new");
-        let landed = commit(&link, ".accent-up-1", sent_for).unwrap();
+        let landed = commit(&link, ".accent-up-1", Gate::Etag(Some(sent_for))).unwrap();
         assert_eq!(landed, Etag::of(&real).unwrap());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
         assert!(link.is_symlink());
@@ -856,17 +899,21 @@ mod tests {
 
         stage(".accent-up-2", "mine");
         assert!(matches!(
-            commit(&link, ".accent-up-2", sent_for),
+            commit(&link, ".accent-up-2", Gate::Etag(Some(sent_for))),
             Err(Error::ChangedOnDisk { current }) if current == landed
         ));
         stage(".accent-up-3", "mine");
         assert!(matches!(
-            commit(&dir.path().join("gone.pdf"), ".accent-up-3", landed),
+            commit(
+                &dir.path().join("gone.pdf"),
+                ".accent-up-3",
+                Gate::Etag(Some(landed))
+            ),
             Err(Error::NotFound(_))
         ));
         for name in ["link.pdf", "../real.pdf", ".accent-/../link.pdf"] {
             assert!(matches!(
-                commit(&real, name, landed),
+                commit(&real, name, Gate::Etag(Some(landed))),
                 Err(Error::Invalid(_))
             ));
         }
@@ -907,7 +954,7 @@ mod tests {
         stage(".accent-up-3");
         let staged = prefix_staged(&link, ".accent-up-3", sent_for, 5, &base).unwrap();
         assert_eq!(staged, Etag::of(&dir.path().join(".accent-up-3")).ok());
-        let landed = commit(&link, ".accent-up-3", sent_for).unwrap();
+        let landed = commit(&link, ".accent-up-3", Gate::Etag(Some(sent_for))).unwrap();
         assert_eq!(Some(landed), staged);
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "base|new section");
     }

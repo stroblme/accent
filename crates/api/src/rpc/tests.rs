@@ -590,6 +590,88 @@ fn a_request_too_long_for_the_host_is_refused_before_it_is_sent() {
         .unwrap();
 }
 
+/// A text is cut where each part fits written as JSON, a control character taking six bytes and
+/// a quote two, never inside a character, and its parts join up to it again.
+#[test]
+fn a_text_is_cut_into_parts_that_each_fit_as_json() {
+    let controls = "\u{1}".repeat(9);
+    for text in ["", "abc", "a\"b\\c\nd\te", &controls, "aé€😀b😀\u{7f}"] {
+        for most in [6, 7, 13] {
+            let cut = parts(text, most);
+            assert_eq!(cut.concat(), text);
+            for part in cut {
+                assert!(
+                    serde_json::to_string(part).unwrap().len() - 2 <= most,
+                    "{part:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(parts("aé€😀", 4), ["aé", "€", "😀"]);
+    assert_eq!(parts("\u{1}\u{1}\u{1}", 12), ["\u{1}\u{1}", "\u{1}"]);
+    assert_eq!(parts("abc", PART), ["abc"]);
+}
+
+/// A save too long for one request goes in parts and lands whole at the etag it was asked at,
+/// nothing left staged beside the file, and what it wrote reads back whole, its answer longer
+/// than the line a host reads too.
+#[test]
+fn a_save_past_the_line_a_host_reads_lands_in_parts_and_reads_back_whole() {
+    let w = Wired::open();
+    let call = |method: &str, params: Value| w.client.call::<Value>(method, params);
+    let (_, etag): (String, Etag) = w.client.call("read", json!(["a.md"])).unwrap();
+    // Quotes, which JSON writes twice as long: past the line, at half of it in bytes.
+    let text = "\"".repeat(MAX_LINE / 2 + 1);
+    let gate = accent_core::fs::Gate::Etag(Some(etag));
+    let fresh = save(&call, "a.md", &text, gate).unwrap();
+    let read: crate::Read = w
+        .client
+        .call("read_text_within", json!(["a.md", null]))
+        .unwrap();
+    assert!(matches!(&read, crate::Read::Text(t) if t.text == text && t.etag == fresh));
+    assert_eq!(staged(w._root.path()), 0);
+}
+
+/// A save in parts that does not land leaves the file as it was and nothing beside it: its staged
+/// file goes at once where a part does not follow on from the one before or the commit is
+/// refused, and with the server where the window went before the commit.
+#[test]
+fn a_save_in_parts_that_does_not_land_leaves_nothing_behind() {
+    let mut w = Wired::open();
+    let part = |staged: Option<&str>, at: u64| {
+        w.client
+            .call::<String>("save_part", json!(["a.md", staged, at, "half"]))
+    };
+    let staged_a = part(None, 0).unwrap();
+    assert!(part(Some(&staged_a), 3).is_err());
+    let staged_b = part(None, 0).unwrap();
+    let free = accent_core::fs::Gate::Free;
+    let refused = w
+        .client
+        .call::<Etag>("commit", json!(["a.md", staged_b, free, false]))
+        .unwrap_err();
+    assert!(matches!(refused, Error::Core(Core::ChangedOnDisk { .. })));
+    let staged_c = part(None, 0).unwrap();
+    part(Some(&staged_c), 4).unwrap();
+    assert_eq!(staged(w._root.path()), 1);
+
+    w.client.shutdown();
+    w.server.take().unwrap().join().unwrap();
+    assert_eq!(staged(w._root.path()), 0);
+    let file = w._root.path().join("a.md");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "hello [[b]]\n");
+}
+
+/// How many of the files in `dir` are our own temporaries, a save's or a staged upload's.
+fn staged(dir: &std::path::Path) -> usize {
+    let names = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name());
+    names
+        .filter(|n| n.to_string_lossy().starts_with(".accent-"))
+        .count()
+}
+
 /// A method the host does not have is JSON-RPC's own -32601, never read as an empty answer:
 /// what an `accent-cli` older than the window answers.
 #[test]

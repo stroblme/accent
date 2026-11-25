@@ -736,22 +736,28 @@ impl App {
     /// The unsaved buffer against the file underneath it, in the tab itself: the editor is the
     /// Mine pane, so a merge is typed straight into the note.
     ///
-    /// The file is read on a worker, being a round trip on a remote vault.
+    /// The file is read on a worker, being a round trip on a remote vault, and within what the tab
+    /// reads ([`App::read_cap`]), whole for one opened anyway.
     pub fn compare_with_disk(self: &Rc<Self>, tab: &Rc<Tab>) {
         let vault = self
             .vault()
             .filter(|_| !doc::is_loose_key(&tab.rel()))
             .cloned();
         let (rel, path) = (tab.rel(), tab.path());
+        let cap = self.read_cap(&rel);
         let (app, asked) = (Rc::downgrade(self), Rc::downgrade(tab));
         glib::spawn_future_local(async move {
             let read = crate::work::off_thread("reader", move || match vault {
-                Some(vault) => vault.read(&rel),
-                None => accent_core::fs::read_note(&path).map_err(Into::into),
+                Some(vault) => vault.read_text_within(&rel, cap),
+                None => accent_core::fs::read_text_within(&path, cap).map_err(Into::into),
             })
             .await;
+            let read = match read.and_then(Result::ok) {
+                Some(accent_core::fs::Read::Text(text)) => Some((text.text, text.etag)),
+                _ => None,
+            };
             if let (Some(app), Some(tab)) = (app.upgrade(), asked.upgrade()) {
-                app.compare_with(&tab, read.and_then(Result::ok));
+                app.compare_with(&tab, read);
             }
         });
     }
@@ -1113,6 +1119,10 @@ impl App {
             // What it held is in the new file, and the original keeps what it had.
             self.close_unsaved(&doc);
             return self.open_path(to);
+        }
+        // A file opened anyway stays so under its new name, as one renamed does.
+        if self.opened_whole(&doc.key()) {
+            self.whole.borrow_mut().insert(to.to_string());
         }
         doc.retarget(&self.root(), to);
         match (&doc, wrote) {

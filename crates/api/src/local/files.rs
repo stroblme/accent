@@ -91,19 +91,45 @@ impl Local {
         Ok(())
     }
 
-    /// Land the upload staged beside `rel` ([`crate::ssh::stage_cmd`]) if `rel` still has the
-    /// etag the window sent it for ([`fs::commit`]), the commit of a remote write-back, and tell
-    /// the worker as [`saved`](Self::saved) does: the host's watcher echo is then the vault's
-    /// own, no news for the window, and with `same_text`, ink drawn and no page edited, the index
-    /// keeps the text it read of it.
-    pub fn commit(&self, rel: &str, staged: &str, expected: Etag, same_text: bool) -> Result<Etag> {
-        let etag = fs::commit(&self.resolve(rel)?, staged, expected).map_err(named(rel))?;
+    /// Land the upload staged beside `rel` ([`crate::ssh::stage_cmd`]) or the save sent in parts
+    /// ([`save_part`](Self::save_part)) where `gate` lets it ([`fs::commit`]), the commit of a
+    /// remote write-back or save, and tell the worker as [`saved`](Self::saved) does: the host's
+    /// watcher echo is then the vault's own, no news for the window, and with `same_text`, ink
+    /// drawn and no page edited, the index keeps the text it read of it.
+    pub fn commit(&self, rel: &str, staged: &str, gate: fs::Gate, same_text: bool) -> Result<Etag> {
+        let landed = fs::commit(&self.resolve(rel)?, staged, gate);
+        // Gone whatever the answer, as `fs::commit` leaves it.
+        locked(&self.staged).retain(|tmp| tmp.file_name() != Some(std::ffi::OsStr::new(staged)));
+        let etag = landed.map_err(named(rel))?;
         self.post(Msg::Saved {
             rel: rel.to_string(),
             etag,
             same_text,
         });
         Ok(etag)
+    }
+
+    /// Append `text` to the save staged beside `rel` as `staged`, which holds `at` bytes of it, or
+    /// start one where `staged` is `None` ([`fs::stage`]), and answer its name for the next part
+    /// and the [`commit`](Self::commit) that lands it: a remote save too long for one request
+    /// ([`crate::rpc::save`]). One that never lands is removed with the vault.
+    pub fn save_part(
+        &self,
+        rel: &str,
+        staged: Option<&str>,
+        at: u64,
+        text: &str,
+    ) -> Result<String> {
+        let tmp = fs::stage(&self.resolve(rel)?, staged, at, text).map_err(named(rel))?;
+        let name = tmp
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if staged.is_none() {
+            locked(&self.staged).push(tmp);
+        }
+        Ok(name)
     }
 
     /// Put the first `len` bytes of `rel` before the upload staged beside it, where they have the

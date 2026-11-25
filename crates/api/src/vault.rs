@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use accent_core::code::Lang;
+use accent_core::fs::Gate;
 use accent_core::graph::{Part, Shown};
 use accent_core::order::Order;
 use accent_core::path::linked_path;
@@ -416,9 +417,6 @@ methods! {
     /// absolute path there, or `None` for a folder or nothing: a host's home is the host's to say.
     shell_file(path: ref str) -> Option<String>;
     stat(rel: ref str) -> Option<Etag>;
-    /// Write a note where nothing is, as a Save over a note deleted under its tab writes it back:
-    /// a file made at `rel` meanwhile refuses the write with `ChangedOnDisk`.
-    save_new(rel: ref str, text: ref str) -> Etag;
     /// Permanently delete a remote file or directory after UI confirmation.
     /// Local deletion uses the desktop system trash.
     delete(rel: ref str) -> ();
@@ -633,7 +631,16 @@ impl Vault {
     pub fn save(&self, rel: &str, text: &str, expected: Option<Etag>) -> Result<Etag> {
         match &self.backend {
             Backend::Local(v) => v.save(rel, text, expected),
-            Backend::Remote(r) => r.call("save", json!([rel, text, expected])),
+            Backend::Remote(r) => rpc::save(&|m, p| r.call(m, p), rel, text, Gate::Etag(expected)),
+        }
+    }
+
+    /// Write a note where nothing is, as a Save over a note deleted under its tab writes it back:
+    /// a file made at `rel` meanwhile refuses the write with `ChangedOnDisk`.
+    pub fn save_new(&self, rel: &str, text: &str) -> Result<Etag> {
+        match &self.backend {
+            Backend::Local(v) => v.save_new(rel, text),
+            Backend::Remote(r) => rpc::save(&|m, p| r.call(m, p), rel, text, Gate::Free),
         }
     }
 

@@ -1509,6 +1509,7 @@ mod tests {
     /// nothing beside the file.
     #[test]
     fn a_staged_upload_never_lands_over_an_edit_made_while_it_streamed() {
+        use crate::fs::Gate;
         use std::io::Write;
         use std::process::{Command, Stdio};
         let dir = tempfile::tempdir().unwrap();
@@ -1538,14 +1539,14 @@ mod tests {
         let edit = || std::fs::write(&file, "host edit").unwrap();
         assert!(stage(".accent-up-a", mine, mine.len(), &edit));
         assert!(matches!(
-            crate::fs::commit(&file, ".accent-up-a", sent_for),
+            crate::fs::commit(&file, ".accent-up-a", Gate::Etag(Some(sent_for))),
             Err(accent_core::Error::ChangedOnDisk { .. })
         ));
         assert_eq!(read(), "host edit");
 
         let now = crate::Etag::of(&file).unwrap();
         assert!(stage(".accent-up-b", mine, mine.len(), &|| ()));
-        crate::fs::commit(&file, ".accent-up-b", now).unwrap();
+        crate::fs::commit(&file, ".accent-up-b", Gate::Etag(Some(now))).unwrap();
         assert_eq!(read().as_bytes(), mine);
 
         let theirs = dir.path().join(".accent-up-c");

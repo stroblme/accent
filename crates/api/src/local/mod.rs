@@ -64,6 +64,9 @@ pub(crate) struct Local {
     /// The files a shell's output named that [`Local::shell_file`] found, by the absolute path it
     /// answered, which [`Local::read_named`] then reads.
     shell_files: Mutex<HashSet<String>>,
+    /// The saves sent in parts ([`Local::save_part`]) that no commit has landed yet, removed with
+    /// the vault: what a window that went mid-save leaves.
+    staged: Mutex<Vec<PathBuf>>,
 }
 
 // ---------------------------------------------------------------------- open
@@ -163,6 +166,7 @@ impl Local {
                 pdf_text,
                 undo: Mutex::new(None),
                 shell_files: Mutex::default(),
+                staged: Mutex::default(),
             },
             event_rx,
         ))
@@ -372,6 +376,9 @@ impl Drop for Local {
         let _ = self.tx.send(Msg::Shutdown);
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
+        }
+        for tmp in locked(&self.staged).drain(..) {
+            let _ = std::fs::remove_file(tmp);
         }
     }
 }

@@ -40,8 +40,12 @@ const ARRIVING: Duration = Duration::from_secs(1);
 /// The longest line a host reads, its newline included: four times the longest note a tab opens,
 /// which leaves room for JSON's escapes in a save's text (two bytes for a newline or a quote). A
 /// client refuses a longer request before sending it, since a host skips such a line without
-/// learning which request it was.
+/// learning which request it was. A longer save goes in parts ([`save`]).
 const MAX_LINE: usize = 4 * accent_core::fs::MAX_TEXT as usize;
+
+/// The most a save's text takes in one request, written as JSON: [`MAX_LINE`] less a mebibyte for
+/// the rest of the request, a path among it.
+const PART: usize = MAX_LINE - (1 << 20);
 
 /// The requests a host runs at once, each on a thread that takes the next waiting one when done.
 const WORKERS: usize = 64;
@@ -100,6 +104,60 @@ pub struct Hello {
     /// spelling for git and displayed paths.
     pub root: std::path::PathBuf,
     pub version: String,
+}
+
+/// Write `text` at `rel` on the host through `call`, landing where `gate` lets it: one `save` or
+/// `save_new`, or, for a text longer than one request carries ([`PART`]), its parts appended to a
+/// file staged beside `rel` (`save_part`) that a `commit` lands as one save would, so a save cut
+/// short leaves the file as it was.
+pub(crate) fn save(
+    call: &dyn Fn(&str, Value) -> Result<Value>,
+    rel: &str,
+    text: &str,
+    gate: accent_core::fs::Gate,
+) -> Result<crate::Etag> {
+    use accent_core::fs::Gate;
+    fn ask<T: DeserializeOwned>(
+        call: &dyn Fn(&str, Value) -> Result<Value>,
+        method: &str,
+        params: Value,
+    ) -> Result<T> {
+        serde_json::from_value(call(method, params)?)
+            .map_err(|e| Error::Protocol(format!("{method} answered something unreadable: {e}")))
+    }
+    let parts = parts(text, PART);
+    if let [whole] = parts[..] {
+        return match gate {
+            Gate::Etag(expected) => ask(call, "save", json!([rel, whole, expected])),
+            Gate::Free => ask(call, "save_new", json!([rel, whole])),
+        };
+    }
+    let (mut staged, mut at) = (None::<String>, 0);
+    for part in parts {
+        staged = Some(ask(call, "save_part", json!([rel, staged, at, part]))?);
+        at += part.len() as u64;
+    }
+    ask(call, "commit", json!([rel, staged, gate, false]))
+}
+
+/// `text` cut on character boundaries into the fewest parts that each take at most `most` bytes
+/// as a JSON string: two for a quote, a backslash or a newline, six for another control character.
+fn parts(text: &str, most: usize) -> Vec<&str> {
+    let (mut parts, mut start, mut len) = (Vec::new(), 0, 0);
+    for (at, c) in text.char_indices() {
+        let escaped = match c {
+            '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+            '\0'..='\u{1f}' => 6,
+            c => c.len_utf8(),
+        };
+        if len + escaped > most && at > start {
+            parts.push(&text[start..at]);
+            (start, len) = (at, 0);
+        }
+        len += escaped;
+    }
+    parts.push(&text[start..]);
+    parts
 }
 
 // ------------------------------------------------------------------- client
@@ -843,6 +901,13 @@ fn dispatch(vault: &Local, method: &str, p: &Value) -> Result<Value> {
         }
 
         "save" => answer(vault.save(&arg::<String>(p, 0)?, &arg::<String>(p, 1)?, arg(p, 2)?)),
+        "save_new" => answer(vault.save_new(&arg::<String>(p, 0)?, &arg::<String>(p, 1)?)),
+        "save_part" => answer(vault.save_part(
+            &arg::<String>(p, 0)?,
+            arg::<Option<String>>(p, 1)?.as_deref(),
+            arg(p, 2)?,
+            &arg::<String>(p, 3)?,
+        )),
         "commit" => answer(vault.commit(
             &arg::<String>(p, 0)?,
             &arg::<String>(p, 1)?,
