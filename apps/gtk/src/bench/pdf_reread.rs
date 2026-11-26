@@ -6,6 +6,8 @@ use super::pdf::{opened, settled};
 use super::*;
 
 const NAME: &str = "reread-drill.pdf";
+/// A second path to the file in the vault, a symlink, which opens in a tab of its own.
+const ALIAS: &str = "reread-alias.pdf";
 /// Pages of the drill's document, lines of text on each, and points of the plot under them.
 const PAGES: usize = 4;
 const LINES: usize = 60;
@@ -13,21 +15,28 @@ const PLOT: u32 = 30_000;
 /// A stroke near a page's top left corner, above the text: inside its first tile at 100 %.
 const STROKE: [(f32, f32); 3] = [(60.0, 60.0), (100.0, 80.0), (140.0, 60.0)];
 
-/// Write a few pages of text into the vault, open them, and open them again in a window of their
-/// own as Open in New Window does, at 100 % there with its Outline pane's strip up and every page
-/// rendered once. Then draw a stroke on the first page in the vault window's tab and follow every
+/// Write a few pages of text into the vault, and an alias of them, open both, and open the file
+/// again in a window of its own as Open in New Window does, at 100 % there with its Outline pane's
+/// strip up and every page rendered once. Then draw a stroke on the first page in the vault window's tab and follow every
 /// frame of the other's until it has read the file again and painted all it wants; then a stroke
 /// on the last page, which the other holds out of reach, zoom in and back there, and go to that
 /// page. Prints for each read how many frames after it showed a tile of the reading view or a page
 /// of the strip other than sharp and which tiles and stand-ins came out different from before
 /// (the stroke's alone), then which of the last page's tiles differ once it is gone to, and how
-/// long each part took. Takes the file away again.
+/// long each part took, and whether the alias's tab read the file again after the first stroke.
+/// Takes both away again.
 pub(super) fn bench_pdf_reread(app: &Rc<App>) {
     // The window Open in New Window builds runs the hooks too.
     if app.vault().is_none() {
         return;
     }
-    if let Err(e) = write(&app.root().join(NAME)) {
+    let root = app.root();
+    let made = write(&root.join(NAME))
+        .map_err(anyhow::Error::from)
+        .and_then(|()| {
+            std::os::unix::fs::symlink(NAME, root.join(ALIAS)).map_err(anyhow::Error::from)
+        });
+    if let Err(e) = made {
         println!("bench pdf reread written=false {e}");
         return quit(app);
     }
@@ -35,6 +44,10 @@ pub(super) fn bench_pdf_reread(app: &Rc<App>) {
     glib::spawn_future_local(async move {
         let Some(a) = opened(&app, NAME).await else {
             println!("bench pdf reread opened=false");
+            return quit(&app);
+        };
+        let Some(alias) = opened(&app, ALIAS).await.filter(|c| !Rc::ptr_eq(c, &a)) else {
+            println!("bench pdf reread alias_opened=false");
             return quit(&app);
         };
         let key = app.root().join(NAME).to_string_lossy().into_owned();
@@ -72,7 +85,12 @@ pub(super) fn bench_pdf_reread(app: &Rc<App>) {
             println!("bench pdf reread clock=false");
             return quit(&app);
         };
+        let alias_opens = alias.waiting().1;
         let first = reread(&a, &b, &clock, 0, "first").await;
+        let read = until("pdf reread", "alias", 5000, || {
+            alias.waiting().1 > alias_opens
+        });
+        println!("bench pdf reread alias read={}", read.await.is_some());
         reread(&a, &b, &clock, PAGES - 1, "last").await;
         b.set_zoom(pdfview::PdfZoom::Scale(2.0));
         glib::timeout_future(Duration::from_millis(300)).await;
@@ -204,6 +222,8 @@ fn write(path: &Path) -> Result<(), cairo::Error> {
 }
 
 fn quit(app: &Rc<App>) {
-    let _ = std::fs::remove_file(app.root().join(NAME));
+    for rel in [ALIAS, NAME] {
+        let _ = std::fs::remove_file(app.root().join(rel));
+    }
     bench_quit(app);
 }

@@ -312,8 +312,9 @@ use user_commands::bench_commands;
 ///   `ACCENT_BENCH_SHOTS=<dir>`; writes and removes `form-drill.pdf`),
 ///   `reread` (a stroke drawn in one tab while the file is open in a window of its own too, as
 ///   Open in New Window opens it: the frames that tab showed not sharp while it read the file
-///   again, which renders changed, and a page it held out of reach drawn afresh after a zoom;
-///   writes and removes `reread-drill.pdf`),
+///   again, which renders changed, and a page it held out of reach drawn afresh after a zoom,
+///   and a tab on an alias of the file reading it again; writes and removes `reread-drill.pdf`
+///   and `reread-alias.pdf`),
 ///   `scroll:<rel_path>` (wheel input and continuous PDF frame pacing, then Alt+wheel paging, `n`
 ///   at the end and Ctrl+wheel zoom),
 ///   `broken:<rel_path or absolute path>` (truncation/recovery; scratch file),

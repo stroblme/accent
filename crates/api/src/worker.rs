@@ -492,12 +492,13 @@ impl Worker {
                     }
                     self.posted(from, true, &mut batched);
                 }
-                Msg::Saved {
-                    rel,
-                    same_text: true,
-                    ..
-                } => self.restat(&rel, &mut batched),
-                Msg::Saved { rel, .. } => self.update(&rel, true, &mut batched),
+                Msg::Saved { rel, same_text, .. } => {
+                    match same_text {
+                        true => self.restat(&rel, &mut batched),
+                        false => self.update(&rel, true, &mut batched),
+                    }
+                    self.saved_elsewhere(&rel);
+                }
                 Msg::Fs(ev) => self.apply_linked(ev, &mut batched),
                 #[cfg(test)]
                 Msg::Panic => panic!("the test's own panic"),
@@ -1148,6 +1149,22 @@ impl Worker {
     fn changed(&mut self, rel: &str) {
         let aliases = self.aliases();
         self.emit_changed(rel.to_string(), &aliases);
+    }
+
+    /// Tell the window a save through `rel` changed the file at its other paths, the row's and
+    /// every alias's but `rel`: their tabs did not write it, and the watcher's echo is the
+    /// save's own ([`mine`](Self::mine)), which tells nobody.
+    fn saved_elsewhere(&mut self, rel: &str) {
+        let row = self.row_of(rel).unwrap_or_else(|| rel.to_string());
+        let aliases = self.aliases();
+        let others = (aliases.iter())
+            .filter(|(of, _)| *of == row)
+            .map(|(_, alias)| alias)
+            .chain(Some(&row))
+            .filter(|other| *other != rel);
+        for other in others {
+            self.emit(Event::FileChanged(other.clone()));
+        }
     }
 
     /// [`changed`](Self::changed) with the vault's aliases in hand, for a walk's many rows.

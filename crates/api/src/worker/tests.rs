@@ -1007,6 +1007,44 @@ fn a_write_told_as_saved_does_not_come_back_as_changed() {
     );
 }
 
+/// Ink saved through one path to a PDF is news for its other paths, which other tabs show, and
+/// for none other: the row's save tells its alias, the alias's save tells the row, and neither
+/// hears of its own. Depends on real inotify events.
+#[test]
+fn a_save_through_one_path_is_news_for_the_others() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("paper.pdf"), "%PDF-1.4 before").unwrap();
+    std::fs::create_dir(root.path().join("d")).unwrap();
+    std::os::unix::fs::symlink("../paper.pdf", root.path().join("d/link.pdf")).unwrap();
+    let f = Fixture::open_dir(root, VaultConfig::default());
+    // Every path heard changed over a second and a half, well past the watcher's 300 ms
+    // debounce, so the echo of the write has come and gone.
+    let told = || {
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        let mut told = BTreeSet::new();
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match f.events.recv_timeout(left) {
+                Ok(Event::FileChanged(p)) => {
+                    told.insert(p);
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        told
+    };
+    for (written, other) in [("paper.pdf", "d/link.pdf"), ("d/link.pdf", "paper.pdf")] {
+        let path = f.vault.root().join(written);
+        let etag = fs::write_bytes(&path, format!("%PDF-1.4 {written}").as_bytes(), None).unwrap();
+        f.vault.saved(written, etag, true).unwrap();
+        assert_eq!(
+            told(),
+            BTreeSet::from([other.to_string()]),
+            "{written} saved"
+        );
+    }
+}
+
 /// Verify two workers sharing an index still report each other's writes
 /// when rows are already current, while own saves stay quiet. Save different
 /// notes to avoid late echoes being mistaken for own writes. Requires inotify.

@@ -247,13 +247,14 @@ drill_pdf_loupe() {
 # A PDF drawn on in one tab while it is open in a window of its own too: that window's tab reads the
 # file again without a frame of its pages or its thumbnail strip other than sharp, only the stroke's
 # tile and its page's stand-in come out different, and a page it held out of reach is drawn afresh
-# once it is gone to after a zoom (DESIGN.md, PDF).
+# once it is gone to after a zoom; a tab on an alias of the file reads it again too (DESIGN.md, PDF).
 drill_pdf_reread() {
 	test -e "$pdfium" || { echo "SKIPPED the PDF reread drill: no libpdfium"; return 0; }
 	launch 90 ACCENT_BENCH_PDF=reread >"$dir/reread"
 	has "$dir/reread" \
 		'bench pdf reread first read=true view_unsharp_frames=0 strip_unsharp_frames=0' \
 		'bench pdf reread first changed tiles=["0:0,0"] stand_ins=[0]' \
+		'bench pdf reread alias read=true' \
 		'bench pdf reread last read=true view_unsharp_frames=0 strip_unsharp_frames=0' \
 		'bench pdf reread last changed tiles=[] stand_ins=[3]' \
 		'bench pdf reread gone_to changed tiles=["3:0,0"]'
