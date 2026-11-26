@@ -527,7 +527,8 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
         }
         tab.key_target().grab_focus();
         // With Offset Copies off (Preferences → Diagrams) a paste and a Duplicate land on what
-        // they copy (user decision 2026-11-25).
+        // they copy, and on, a Duplicate a grid step of the page off, as draw.io's (user
+        // decisions 2026-11-25).
         let offset = |on: bool| {
             let options = tab.options();
             tab.set_options(accent_core::config::DiagramConfig {
@@ -553,6 +554,17 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
         tab.undo();
         tab.undo();
         offset(true);
+        tab.edit(|e, page| e.set_page_attr(page, "gridSize", Some("20")));
+        tab.select(vec!["a".to_string()]);
+        tab.duplicate();
+        glib::timeout_future(Duration::from_millis(300)).await;
+        println!(
+            "bench diagram props offset on grid=20 a={:?} duplicated={:?}",
+            tab.frame_of("a"),
+            first()
+        );
+        tab.undo();
+        tab.undo();
 
         // The Order row moves a cell past one sibling or past them all, Forward and Backward
         // for one cell alone, as draw.io offers them, each one step.

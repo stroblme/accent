@@ -713,7 +713,14 @@ fn duplicate_remaps_terminals_and_offsets() {
         (Some("a"), Some("b")),
         "an edge copied alone keeps its ends"
     );
-    // Without the offset (Preferences → Diagrams), a copy lands on its original.
+    // A grid step of the page off, and without the offset (Preferences → Diagrams) on its
+    // original.
+    e.set_page_attr(0, "gridSize", Some("25")).unwrap();
+    let stepped = e.duplicate(0, &list(&["a"]), true).unwrap();
+    assert_eq!(
+        geometry(&e, &stepped[0]).rect(),
+        Rect::new(25.0, 25.0, 40.0, 40.0)
+    );
     let on = e.duplicate(0, &list(&["a"]), false).unwrap();
     assert_eq!(geometry(&e, &on[0]).rect(), geometry(&e, "a").rect());
 }

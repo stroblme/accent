@@ -380,8 +380,8 @@ pub struct DiagramConfig {
     /// The canvas shows the page's grid at all times, not only while something is placed
     /// (Show Grid).
     pub grid: bool,
-    /// Paste and Duplicate put a copy a step right and down of what it copies, as draw.io does;
-    /// off, the copy lands on it.
+    /// Paste and Duplicate put a copy a grid step right and down of what it copies, as draw.io
+    /// does; off, the copy lands on it.
     pub paste_offset: bool,
 }
 

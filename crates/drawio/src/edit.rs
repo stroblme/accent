@@ -395,9 +395,9 @@ impl Editor {
         self.edit(page, |p, _| ungroup(p, ids))
     }
 
-    /// Copies of cells and their subtrees, with `offset` 10 units down and right and otherwise on
-    /// the originals, edges between copied cells reconnected to the copies. Returns the new
-    /// top-level ids.
+    /// Copies of cells and their subtrees, with `offset` a grid step of the page down and right,
+    /// as draw.io's Duplicate puts them (`Graph.duplicateCells`), and otherwise on the originals,
+    /// edges between copied cells reconnected to the copies. Returns the new top-level ids.
     pub fn duplicate(
         &mut self,
         page: usize,
@@ -429,8 +429,9 @@ impl Editor {
                 p.cells.splice(end..end, block);
             }
             let copies: Vec<CellId> = top.iter().map(|id| fresh[id].clone()).collect();
+            let step = p.grid_size();
             for copy in copies.iter().filter(|_| offset) {
-                shift(p, copy, 10.0, 10.0);
+                shift(p, copy, step, step);
             }
             Ok(copies)
         })
