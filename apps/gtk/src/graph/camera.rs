@@ -104,6 +104,19 @@ impl Camera {
     /// Showing every point of `points` on a canvas of `size` with [`MARGIN`] round them, never
     /// above 100 %, and still fitting: a single node or none at 100 % in the middle.
     pub fn fit(points: impl IntoIterator<Item = [f32; 2]>, size: [f64; 2]) -> Camera {
+        Camera::fit_named(points, [], size)
+    }
+
+    /// [`Camera::fit`] with names: each of `reaches` a name reaching that many pixels right of
+    /// its world point, which may reach the canvas's right edge but not past it, as long as that
+    /// leaves at least half the zoom of the points alone (user decision 2026-11-25). The points
+    /// and the names are centred across, or where they are wider than the canvas the points keep
+    /// their margin at its left and the names are cut at its right.
+    pub fn fit_named(
+        points: impl IntoIterator<Item = [f32; 2]>,
+        reaches: impl IntoIterator<Item = ([f32; 2], f64)>,
+        size: [f64; 2],
+    ) -> Camera {
         let mut camera = Camera::default();
         let mut points = points.into_iter();
         let Some(first) = points.next() else {
@@ -117,8 +130,27 @@ impl Camera {
         }
         let room = |axis: usize| (size[axis] - 2.0 * MARGIN).max(1.0);
         let span = |axis: usize| f64::from(max[axis] - min[axis]).max(1.0);
-        camera.zoom = (room(0) / span(0)).min(room(1) / span(1)).min(1.0);
-        camera.centre([(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0], size);
+        let alone = (room(0) / span(0)).min(room(1) / span(1)).min(1.0);
+        // Each name as how far right of the leftmost point it starts, in world units, and how
+        // far it reaches from there: it ends on the canvas while `from · zoom + reach` leaves
+        // the left margin room.
+        let reaches: Vec<(f64, f64)> = (reaches.into_iter())
+            .map(|(p, reach)| (f64::from(p[0] - min[0]), reach))
+            .collect();
+        let zoom = (reaches.iter())
+            .filter(|&&(from, _)| from > 0.0)
+            .fold(alone, |zoom, &(from, reach)| {
+                zoom.min((size[0] - MARGIN - reach) / from)
+            });
+        camera.zoom = zoom.max(alone / 2.0);
+        let left = f64::from(min[0]) * camera.zoom - MARGIN;
+        let right = (reaches.iter())
+            .map(|&(from, reach)| (f64::from(min[0]) + from) * camera.zoom + reach)
+            .fold(f64::from(max[0]) * camera.zoom + MARGIN, f64::max);
+        camera.offset = [
+            (size[0] / 2.0 - (left + right) / 2.0).max(-left),
+            size[1] / 2.0 - f64::from((min[1] + max[1]) / 2.0) * camera.zoom,
+        ];
         camera
     }
 
@@ -163,6 +195,25 @@ pub(super) fn shown<'a>(
     shown: &'a [bool],
 ) -> impl Iterator<Item = [f32; 2]> + 'a {
     at.iter().zip(shown).filter(|(_, s)| **s).map(|(p, _)| *p)
+}
+
+/// The reaches [`Camera::fit_named`] takes for `names` in `at`, each a node and how many pixels
+/// its name reaches past its disc: from the disc's right edge, `radius(node)` world units from its
+/// middle, and from [`MIN_RADIUS`] pixels past its middle, where a disc zoomed far out is drawn.
+/// A name of a node `shown` hides is left out.
+pub(super) fn reaches<'a>(
+    at: &'a [[f32; 2]],
+    shown: &'a [bool],
+    names: &'a [(usize, f64)],
+    radius: impl Fn(usize) -> f32 + 'a,
+) -> impl Iterator<Item = ([f32; 2], f64)> + 'a {
+    (names.iter())
+        .filter(|&&(i, _)| shown.get(i) == Some(&true))
+        .filter_map(move |&(i, reach)| {
+            let p = *at.get(i)?;
+            Some([([p[0] + radius(i), p[1]], reach), (p, reach + MIN_RADIUS)])
+        })
+        .flatten()
 }
 
 /// Of `candidates`, the nearest to `from` within 45° either side of `arrow`, the lower index
@@ -291,6 +342,30 @@ mod tests {
         assert_eq!(near.zoom, 1.0);
         assert_eq!(near.to_screen([15.0, 0.0]), [400.0, 300.0]);
         assert_eq!(Camera::fit([], size).to_screen([0.0; 2]), [400.0, 300.0]);
+    }
+
+    /// A name right of a node near the right edge shrinks the fit until it ends at the canvas's
+    /// edge, a hidden node's name counting for nothing, and one too long for that leaves half the
+    /// zoom of the nodes alone, the nodes at the left margin and the name cut.
+    #[test]
+    fn a_fit_keeps_names_on_the_canvas_at_half_its_zoom_at_least() {
+        let size = [400.0, 600.0];
+        let at = [[0.0, 0.0], [300.0, 0.0], [150.0, 0.0]];
+        let shown = [true, true, false];
+        let fit = |names: &[(usize, f64)]| {
+            let reaches = reaches(&at, &shown, names, |_| 0.0);
+            Camera::fit_named(super::shown(&at, &shown), reaches, size)
+        };
+        assert_eq!(Camera::fit(super::shown(&at, &shown), size).zoom, 1.0);
+        let named = fit(&[(1, 100.0), (2, 1000.0)]);
+        let end = named.to_screen([300.0, 0.0])[0] + 100.0 + MIN_RADIUS;
+        assert!((end - size[0]).abs() < 1e-6, "ends at {end}");
+        assert!((named.to_screen([0.0, 0.0])[0] - MARGIN).abs() < 1e-6);
+        assert!(named.zoom > 0.5 && named.fitting);
+        let long = fit(&[(1, 300.0)]);
+        assert_eq!(long.zoom, 0.5);
+        assert_eq!(long.to_screen([0.0, 0.0])[0], MARGIN);
+        assert!(long.to_screen([300.0, 0.0])[0] + 300.0 > size[0]);
     }
 
     /// A Fit stays put whatever picture lands next: a fitting canvas takes a fitted picture's

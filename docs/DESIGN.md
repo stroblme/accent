@@ -1795,6 +1795,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - Dragging the background or with the middle button pans, and so do the wheel and the touchpad, while `Ctrl+scroll`, a pinch and the zoom chords zoom as over a diagram (Zoom).
   Until the reader pans or zooms, the graph is kept fitted as it settles, never past 100 %, and the readout says Fit as an image's does.
   `Ctrl+0` fits it again at once.
+  A fit keeps on the canvas the names the graph would show with nothing lit, so a name right of a node near the right edge reaches the canvas's edge but not past it, as long as the graph keeps at least half the zoom its nodes alone would fit at, and past that the nodes keep to the left and those names are cut at the right (user decision 2026-11-25).
+  Which names those are follows only the graph and the canvas, so the pointer, the keyboard and a change of the file in front leave a fitted graph as it is.
   A fitted graph is fitted again to a canvas of a new size, and one the reader moved keeps what was in its middle in the middle at its zoom, both before the canvas is drawn at that size (user decision 2026-11-25).
   Until the next picture is drawn the last one is moved and scaled, and one drawn for a view the reader moved reaches an eighth of the canvas past each edge, so the edges stay filled through a pan of that much and through a zoom step out from 90 % up, or from 50 % up round the middle.
   A picture of the settled graph at another zoom crossfades in over the scaled one, as a newly lit node's does, which softens the edges a larger step leaves empty for a moment.

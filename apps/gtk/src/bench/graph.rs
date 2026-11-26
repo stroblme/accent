@@ -473,7 +473,9 @@ async fn check(app: &Rc<App>, rel: &str) {
 /// wheel notch eases over ends the ease, and the camera stays where the pan left it once the ease
 /// would have ended (`ease`). Last the divider moves right, which keeps the world point in the
 /// middle of the moved view there at its zoom, and after a Fit left again, which fits the view to
-/// the narrower canvas (`resized`).
+/// the narrower canvas (`resized`). There the names shown at rest reach past the nodes' margin,
+/// so the fit differs from the fit of the nodes alone, and it keeps them all on the canvas
+/// (`named`).
 async fn split(app: &Rc<App>, graph: &GraphTab) {
     let canvas = graph.key_target();
     let (w, h) = (f64::from(canvas.width()), f64::from(canvas.height()));
@@ -545,6 +547,14 @@ async fn split(app: &Rc<App>, graph: &GraphTab) {
         graph.at_fit(),
         graph.zoom_label()
     );
+    // The names shown at rest reach past the nodes' margin on the right.
+    until("graph", "named", 5_000, || {
+        let (asked, shown) = graph.serials();
+        asked == shown && graph.at_fit()
+    })
+    .await;
+    let (moved, named) = graph.names_kept();
+    println!("bench graph named moved={moved} kept={named}");
 }
 
 /// The file the Info pane speaks for and the one the Outline pane lists.

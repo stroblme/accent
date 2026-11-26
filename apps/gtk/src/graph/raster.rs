@@ -49,8 +49,9 @@ pub struct Light {
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
     /// Where the world is on the canvas. While it is fitting, the drawer fits it to the places
-    /// it draws.
+    /// it draws and to `names`, each a node and how many pixels its name reaches past its disc.
     pub camera: Camera,
+    pub names: Vec<(usize, f64)>,
     /// The canvas in pixels, and its display's pixels to one of them.
     pub size: [f64; 2],
     pub scale: f64,
@@ -824,6 +825,7 @@ mod tests {
         };
         let view = |lit: Option<usize>, arrows| View {
             camera: Camera::default(),
+            names: Vec::new(),
             size: [90.0, 70.0],
             scale: 2.0,
             lit: lit.map(|node| Light { node, dim: 0.35 }),
@@ -899,6 +901,7 @@ mod tests {
         let inked = |arrows| {
             let view = View {
                 camera: Camera::default(),
+                names: Vec::new(),
                 size: [120.0, 40.0],
                 scale: 1.0,
                 lit: None,

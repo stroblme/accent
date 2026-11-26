@@ -22,7 +22,7 @@ use accent_core::graph::layout::{Layout as Force, Spread};
 use gtk::{gdk, glib};
 
 use super::camera::{self, Camera};
-use super::model::Paint;
+use super::model::{self, Paint};
 use super::raster::{self, Scene, View};
 
 /// The most steps a settle takes, which a cold layout of any size settles well within (300).
@@ -444,7 +444,12 @@ fn draw(shared: &Shared) {
         let picture = view.and_then(|(serial, view)| {
             let shown = camera::shown(&places.at, &places.shape.shown);
             let camera = match (view.camera.fitting, places.held) {
-                (true, false) => Camera::fit(shown, view.size),
+                (true, false) => {
+                    let shape = &places.shape;
+                    let radius = |i: usize| model::radius(shape.near.get(i).map_or(0, Vec::len));
+                    let reaches = camera::reaches(&places.at, &shape.shown, &view.names, radius);
+                    Camera::fit_named(shown, reaches, view.size)
+                }
                 (true, true) => fitted,
                 (false, _) => view.camera,
             };
@@ -544,6 +549,7 @@ mod tests {
     fn view() -> View {
         View {
             camera: Camera::default(),
+            names: Vec::new(),
             size: [40.0, 30.0],
             scale: 2.0,
             lit: None,

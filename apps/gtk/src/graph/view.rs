@@ -44,6 +44,8 @@ const LABEL_WIDTH: i32 = 160;
 /// How far a name's backdrop reaches past its text, across and down, and how round its corners
 /// are, in pixels: less across than the gap before the disc, which it never covers.
 const BACKDROP_PAD: [f32; 2] = [2.0, 0.0];
+/// How far right of its disc a name starts, in pixels.
+const NAME_GAP: f64 = 3.0;
 const BACKDROP_RADIUS: f32 = 4.0;
 /// How far a wheel notch pans, in pixels.
 const NOTCH: f64 = 64.0;
@@ -907,11 +909,39 @@ impl GraphView {
         self.set_camera(self.fitted());
     }
 
-    /// What is shown fitted to the canvas, as the layout's thread fits a fitting view.
+    /// What is shown fitted to the canvas with its names, as the layout's thread fits a fitting
+    /// view.
     fn fitted(&self) -> Camera {
+        let names = self.fit_names();
         let imp = self.imp();
-        let (at, mask) = (imp.at.borrow(), imp.mask.borrow());
-        Camera::fit(camera::shown(&at, &mask), self.size())
+        let (at, mask, graph) = (imp.at.borrow(), imp.mask.borrow(), imp.graph.borrow());
+        let radius = |i: usize| model::radius(graph.adjacency[i].len());
+        let reaches = camera::reaches(&at, &mask, &names, radius);
+        Camera::fit_named(camera::shown(&at, &mask), reaches, self.size())
+    }
+
+    /// The names a fit keeps on the canvas (DESIGN.md, Graph): those placed with nothing lit at
+    /// the fit of the nodes alone, so the fit follows neither the pointer, the keyboard, the file
+    /// in front nor what an earlier frame showed. Each is a node and how many pixels its name
+    /// reaches past its disc.
+    fn fit_names(&self) -> Vec<(usize, f64)> {
+        let imp = self.imp();
+        let graph = imp.graph.borrow();
+        let at = imp.at.borrow();
+        if at.len() != graph.nodes.len() || !imp.placed.get() {
+            return Vec::new();
+        }
+        let alone = Camera::fit(camera::shown(&at, &imp.mask.borrow()), self.size());
+        let screen: Vec<[f64; 2]> = at.iter().map(|&p| alone.to_screen(p)).collect();
+        let radius = |i: usize| {
+            (f64::from(model::radius(graph.adjacency[i].len())) * alone.zoom)
+                .max(camera::MIN_RADIUS)
+        };
+        let pad = f64::from(BACKDROP_PAD[0]);
+        let placed = self.place(&graph, alone, &screen, &radius, None, true);
+        (placed.into_iter())
+            .map(|(i, layout)| (i, NAME_GAP + f64::from(layout.pixel_size().0) + pad))
+            .collect()
     }
 
     /// Zoomed a step in or out round the canvas's middle.
@@ -1190,6 +1220,10 @@ impl GraphView {
         if size[0] < 1.0 || size[1] < 1.0 {
             return;
         }
+        let names = match imp.camera.get().fitting {
+            true => self.fit_names(),
+            false => Vec::new(),
+        };
         let view = {
             let graph = imp.graph.borrow();
             let index = |key: &RefCell<Option<String>>| {
@@ -1197,8 +1231,8 @@ impl GraphView {
                 i.filter(|&i| self.visible(i))
             };
             let camera = imp.camera.get();
-            // The worker fits a fitting camera to what it draws, which then holds all of it, and
-            // draws any other OVERSCAN past each edge.
+            // The worker fits a fitting camera to what it draws and its names, which then holds
+            // all of it, and draws any other OVERSCAN past each edge.
             let (camera, size) = match camera.fitting {
                 true => (Camera::default(), size),
                 false => {
@@ -1212,6 +1246,7 @@ impl GraphView {
             raster::View {
                 camera,
                 size,
+                names,
                 scale: surface.map_or(f64::from(self.scale_factor()), |s| s.scale()),
                 lit: match imp.hover.get() {
                     Some(node) => Some(Light {
@@ -1342,7 +1377,8 @@ impl GraphView {
             let near: HashSet<usize> = lit
                 .map(|l| graph.adjacency[l].iter().copied().chain([l]).collect())
                 .unwrap_or_default();
-            for (i, layout) in self.place(graph, screen, radius, light) {
+            let placed = self.place(graph, self.camera(), screen, radius, light, false);
+            for (i, layout) in placed {
                 let dim = light.filter(|_| !near.contains(&i)).map(|l| l.dim);
                 let alpha = match (dim, graph.nodes[i].kind) {
                     (Some(dim), _) => dim,
@@ -1370,7 +1406,7 @@ impl GraphView {
         for (i, layout, alpha) in names {
             let (width, height) = layout.pixel_size();
             let at = graphene::Point::new(
-                (screen[i][0] + radius(i) + 3.0) as f32,
+                (screen[i][0] + radius(i) + NAME_GAP) as f32,
                 (screen[i][1] - f64::from(height) / 2.0) as f32,
             );
             let room = graphene::Rect::new(
@@ -1404,31 +1440,39 @@ impl GraphView {
     /// best-linked first, each where its box meets none placed before, [`LABELS_MAX`] in all
     /// (user decisions 2026-11-22). The pointer's light, which dims the most, puts its node's
     /// neighbours before the last frame's names, so they show at once. A name's box is guessed
-    /// before it is laid out, so one that does not fit costs no layout.
+    /// before it is laid out, so one that does not fit costs no layout. `screen` and `radius` are
+    /// at `camera`. The names at `rest` leave out the file in front, the node the keyboard is on
+    /// and the last frame's, so they follow only the graph and the canvas.
     fn place(
         &self,
         graph: &Graph,
+        camera: Camera,
         screen: &[[f64; 2]],
         radius: &dyn Fn(usize) -> f64,
         light: Option<Light>,
+        rest: bool,
     ) -> Vec<(usize, pango::Layout)> {
         let imp = self.imp();
         let lit = light.map(|l| l.node);
         let index = |key: &RefCell<Option<String>>| {
             (key.borrow().as_deref()).and_then(|k| graph.index_of(k))
         };
-        let always = [index(&imp.front), index(&imp.current), lit];
+        let [front, current] = [&imp.front, &imp.current].map(|key| index(key).filter(|_| !rest));
+        let always = [front, current, lit];
         let mut near = lit.map_or_else(Vec::new, |l| graph.adjacency[l].clone());
         near.sort_by_key(|&j| std::cmp::Reverse(graph.adjacency[j].len()));
         let by_degree = self.by_degree(graph);
         let [char_width, line] = self.metrics();
         let frame = imp.frame.get();
         let mut labels = imp.labels.borrow_mut();
-        let mut taken = camera::Occupied::new(self.size(), imp.camera.get().offset);
+        let mut taken = camera::Occupied::new(self.size(), camera.offset);
         let mut placed: Vec<(usize, pango::Layout)> = Vec::new();
-        let shown: Vec<usize> = (imp.shown.borrow().iter())
-            .filter_map(|key| graph.index_of(key))
-            .collect();
+        let shown: Vec<usize> = match rest {
+            true => Vec::new(),
+            false => (imp.shown.borrow().iter())
+                .filter_map(|key| graph.index_of(key))
+                .collect(),
+        };
         let (first, then) = match light.is_some_and(|l| l.dim == theme::GRAPH_DIM_ALPHA) {
             true => (near, shown),
             false => (shown, near),
@@ -1446,7 +1490,10 @@ impl GraphView {
                 continue;
             }
             let room = |[width, height]: [f64; 2]| {
-                let (x, y) = (screen[i][0] + radius(i) + 3.0, screen[i][1] - height / 2.0);
+                let (x, y) = (
+                    screen[i][0] + radius(i) + NAME_GAP,
+                    screen[i][1] - height / 2.0,
+                );
                 [x, y, x + width, y + height]
             };
             let fits = |b: [f64; 4]| match must {
@@ -1692,6 +1739,27 @@ impl GraphView {
     /// Whether the view is what is shown fitted to the canvas as it is now.
     pub fn at_fit(&self) -> bool {
         self.camera() == self.fitted()
+    }
+
+    /// Whether the view differs from the fit of the nodes alone, and whether every name the fit
+    /// keeps ends on the canvas at the view, unless the view is at half the zoom of the nodes
+    /// alone, where names may be cut.
+    pub fn names_kept(&self) -> (bool, bool) {
+        let names = self.fit_names();
+        let imp = self.imp();
+        let (at, mask, graph) = (imp.at.borrow(), imp.mask.borrow(), imp.graph.borrow());
+        let size = self.size();
+        let alone = Camera::fit(camera::shown(&at, &mask), size);
+        let end = |camera: Camera| {
+            let ends = names.iter().map(|&(i, reach)| {
+                let r = f64::from(model::radius(graph.adjacency[i].len())) * camera.zoom;
+                camera.to_screen(at[i])[0] + r.max(camera::MIN_RADIUS) + reach
+            });
+            ends.fold(f64::MIN, f64::max)
+        };
+        let camera = self.camera();
+        let floor = camera.zoom <= alone.zoom / 2.0 + 1e-9;
+        (camera != alone, end(camera) <= size[0] + 1e-6 || floor)
     }
 }
 

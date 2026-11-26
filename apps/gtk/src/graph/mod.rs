@@ -476,6 +476,12 @@ impl GraphTab {
         self.view.at_fit()
     }
 
+    /// Whether the view differs from the fit of the nodes alone, and whether it keeps every name
+    /// the fit keeps on the canvas.
+    pub fn names_kept(&self) -> (bool, bool) {
+        self.view.names_kept()
+    }
+
     /// Whether it shows the vault's last answer.
     pub fn landed(&self) -> bool {
         loading::shown(&self.holder) && self.answered.get() == self.asked.get()
