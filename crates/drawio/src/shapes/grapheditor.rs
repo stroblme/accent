@@ -787,6 +787,121 @@ pub(super) fn partial_rectangle(b: Rect, style: &Resolved) -> Vec<Part> {
     ]
 }
 
+/// How `mxgraph.basic.rect` cuts a corner.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cut {
+    Square,
+    Rounded,
+    Snip,
+    InvRound,
+    Fold,
+}
+
+impl Cut {
+    /// The corner's own style `key`, or `rectStyle` where it says `default`.
+    fn of(style: &Resolved, key: &str) -> Cut {
+        let name = match style.get(key) {
+            None | Some("default") => style.get("rectStyle"),
+            own => own,
+        };
+        match name {
+            Some("rounded") => Cut::Rounded,
+            Some("snip") => Cut::Snip,
+            Some("invRound") => Cut::InvRound,
+            Some("fold") => Cut::Fold,
+            _ => Cut::Square,
+        }
+    }
+}
+
+/// `mxgraph.basic.rect`: a box whose corners are each square, rounded, snipped, rounded inwards
+/// or folded `size` deep, as `rectStyle` or the corner's own `topLeftStyle`, `topRightStyle`,
+/// `bottomRightStyle` or `bottomLeftStyle` says, stroked only along the sides `top`, `right`,
+/// `bottom` and `left` leave on (`mxShapeBasicRect2`, Shapes.js 4770-6261). A corner beside a
+/// side left off stays square, so each run of sides is one line joined through its corners.
+// ponytail: the second outline `indent` inside the first is not drawn (`rectOutline=double` and
+// `frame`, and the inside fill `fillColor2`), so such a box draws as `rectOutline=single`.
+pub(super) fn basic_rect(b: Rect, style: &Resolved) -> Vec<Part> {
+    let (w, h) = (b.w, b.h);
+    let size = super::basic::within(style, "size", 10.0, w);
+    let size = match style.flag("absoluteCornerSize", true) {
+        true => size.min(w.min(h) * 0.5),
+        false => size.min(50.0) * w.min(h) / 100.0,
+    };
+    let on = ["top", "right", "bottom", "left"].map(|side| style.flag(side, true));
+    if !on.contains(&true) {
+        return Vec::new();
+    }
+    // Corner `k` (top-left, then clockwise) joins side `k - 1` to side `k`.
+    let keys = [
+        "topLeftStyle",
+        "topRightStyle",
+        "bottomRightStyle",
+        "bottomLeftStyle",
+    ];
+    let cut: [Cut; 4] = std::array::from_fn(|k| match on[(k + 3) % 4] && on[k] {
+        true => Cut::of(style, keys[k]),
+        false => Cut::Square,
+    });
+    // The point `a` along the side leaving corner `k` and `d` back along the side reaching it.
+    let at = |k: usize, a: f64, d: f64| match k {
+        0 => Point::new(b.x + a, b.y + d),
+        1 => Point::new(b.right() - d, b.y + a),
+        2 => Point::new(b.right() - a, b.bottom() - d),
+        _ => Point::new(b.x + d, b.bottom() - a),
+    };
+    let start = |k: usize| match cut[k] {
+        Cut::Square => at(k, 0.0, 0.0),
+        _ => at(k, 0.0, size),
+    };
+    let turn = |k: usize| {
+        let (from, to) = (at(k, 0.0, size), at(k, size, 0.0));
+        match cut[k] {
+            Cut::Square => None,
+            Cut::Rounded => Some(quarter(from, at(k, 0.0, 0.0), to)),
+            Cut::InvRound => Some(quarter(from, at(k, size, size), to)),
+            Cut::Snip | Cut::Fold => Some(PathCmd::LineTo(to)),
+        }
+    };
+    let mut outline = vec![PathCmd::MoveTo(start(0))];
+    for k in 0..4 {
+        outline.extend(turn(k));
+        outline.push(PathCmd::LineTo(start((k + 1) % 4)));
+    }
+    outline.push(PathCmd::Close);
+    let mut parts = match on {
+        [true, true, true, true] => vec![Part::body(outline)],
+        _ => {
+            // Each run of sides on starts at the corner after one left off.
+            let mut runs = Vec::new();
+            for k in (0..4).filter(|&k| !on[(k + 3) % 4] && on[k]) {
+                runs.push(PathCmd::MoveTo(start(k)));
+                let mut j = k;
+                while on[j] {
+                    j = (j + 1) % 4;
+                    runs.push(PathCmd::LineTo(start(j)));
+                    runs.extend(turn(j));
+                }
+            }
+            vec![Part::filled(outline, Fill::Cell), Part::line(runs)]
+        }
+    };
+    let folds: Vec<PathCmd> = (0..4)
+        .filter(|&k| cut[k] == Cut::Fold)
+        .flat_map(|k| {
+            [
+                PathCmd::MoveTo(at(k, 0.0, size)),
+                PathCmd::LineTo(at(k, size, size)),
+                PathCmd::LineTo(at(k, size, 0.0)),
+            ]
+        })
+        .collect();
+    if !folds.is_empty() {
+        parts.push(Part::line(folds));
+    }
+    parts
+}
+
 /// `folder`: a box with a tab `tabWidth` by `tabHeight` on its top, at the right unless
 /// `tabPosition=left`, and a small triangle under the tab with `folderSymbol=triangle`
 /// (`FolderShape`, Shapes.js 1006-1107). Rounded, its corners are `arcSize` of the shorter side
@@ -1285,6 +1400,64 @@ mod tests {
             parts[1].pen.cap,
             Cap::Square,
             "the sides meet on full corners"
+        );
+    }
+
+    #[test]
+    fn a_basic_rect_cuts_each_corner_as_it_says() {
+        let s = style(
+            "shape=mxgraph.basic.rect;rectStyle=rounded;topLeftStyle=square;\
+             bottomLeftStyle=square;size=15;",
+            false,
+        );
+        let parts = vertex("mxgraph.basic.rect", Rect::new(0.0, 0.0, 320.0, 340.0), &s);
+        let p = Point::new;
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].fill == Fill::Cell && parts[0].stroke);
+        assert_eq!(
+            parts[0].path,
+            [
+                PathCmd::MoveTo(p(0.0, 0.0)),
+                PathCmd::LineTo(p(305.0, 0.0)),
+                quarter(p(305.0, 0.0), p(320.0, 0.0), p(320.0, 15.0)),
+                PathCmd::LineTo(p(320.0, 325.0)),
+                quarter(p(320.0, 325.0), p(320.0, 340.0), p(305.0, 340.0)),
+                PathCmd::LineTo(p(0.0, 340.0)),
+                PathCmd::LineTo(p(0.0, 0.0)),
+                PathCmd::Close,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_basic_rect_strokes_its_sides_on_as_one_line_through_their_corners() {
+        let s = style("shape=mxgraph.basic.rect;rectStyle=fold;bottom=0;", false);
+        let parts = vertex("mxgraph.basic.rect", R, &s);
+        let p = Point::new;
+        assert_eq!(parts.len(), 3, "fill, sides and folds");
+        assert!(parts[0].fill == Fill::Cell && !parts[0].stroke);
+        // The corners beside the bottom stay square, the top ones folded 10 deep.
+        assert_eq!(
+            parts[1].path,
+            [
+                PathCmd::MoveTo(p(0.0, 50.0)),
+                PathCmd::LineTo(p(0.0, 10.0)),
+                PathCmd::LineTo(p(10.0, 0.0)),
+                PathCmd::LineTo(p(90.0, 0.0)),
+                PathCmd::LineTo(p(100.0, 10.0)),
+                PathCmd::LineTo(p(100.0, 50.0)),
+            ]
+        );
+        assert_eq!(
+            parts[2].path,
+            [
+                PathCmd::MoveTo(p(0.0, 10.0)),
+                PathCmd::LineTo(p(10.0, 10.0)),
+                PathCmd::LineTo(p(10.0, 0.0)),
+                PathCmd::MoveTo(p(90.0, 0.0)),
+                PathCmd::LineTo(p(90.0, 10.0)),
+                PathCmd::LineTo(p(100.0, 10.0)),
+            ]
         );
     }
 

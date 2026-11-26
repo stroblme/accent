@@ -66,7 +66,10 @@ pub fn constraints(shape: &str, style: &Resolved, w: f64, h: f64, page: &Page) -
         "mxgraph.basic.three_corner_round_rect" => &THREE_CORNER_ROUND_RECT,
         "mxgraph.basic.plaque" => &SIDE_MIDDLES,
         // Neither `constraints` nor `getConstraints`: an edge only meets the outline.
-        "mxgraph.basic.cross2" | "mxgraph.basic.drop" | "mxgraph.basic.donut" => &[],
+        "mxgraph.basic.rect"
+        | "mxgraph.basic.cross2"
+        | "mxgraph.basic.drop"
+        | "mxgraph.basic.donut" => &[],
         "mxgraph.basic.diag_snip_rect" => return diag_snip_rect(style, w, h),
         "mxgraph.basic.frame" => return frame(style, w, h),
         "mxgraph.basic.rounded_frame" | "mxgraph.basic.plaque_frame" => {
