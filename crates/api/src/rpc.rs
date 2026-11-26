@@ -37,6 +37,10 @@ pub const SILENCE: Duration = Duration::from_secs(90);
 /// Also how often a host says its index is still opening ([`opening`]).
 const ARRIVING: Duration = Duration::from_secs(1);
 
+/// How often a host keeps the saves in parts it holds fresh, well within the hour a sweep of
+/// those a commit never reached waits ([`accent_core::fs::STALE`]).
+const FRESHEN: Duration = Duration::from_secs(accent_core::fs::STALE.as_secs() / 6);
+
 /// The longest line a host reads, its newline included: four times the longest note a tab opens,
 /// which leaves room for JSON's escapes in a save's text (two bytes for a newline or a quote). A
 /// client refuses a longer request before sending it, since a host skips such a line without
@@ -540,6 +544,18 @@ pub(crate) fn serve_local(
     silence: Duration,
 ) {
     let vault = Arc::new(vault);
+    // The saves in parts this server holds stay fresh while it lives, however slowly a part
+    // crosses, so that a sweep only ever takes one whose server has gone.
+    let keeper = Arc::downgrade(&vault);
+    let _ = std::thread::Builder::new()
+        .name("accent-staged".to_string())
+        .spawn(move || {
+            while let Some(vault) = keeper.upgrade() {
+                vault.freshen_staged();
+                drop(vault);
+                std::thread::sleep(FRESHEN);
+            }
+        });
     let (out, unwritten) = sync_channel::<Vec<u8>>(UNWRITTEN);
     let writer = std::thread::Builder::new()
         .name("accent-out".to_string())

@@ -266,7 +266,7 @@ fn write_with(
         .ok_or_else(|| Error::Invalid(format!("{} has no parent", path.display())))?;
 
     let existing = std::fs::metadata(&canonical).ok();
-    let mut tmp = temp_file(parent, existing.as_ref()).map_err(failed)?;
+    let mut tmp = temp_file(parent, existing.as_ref(), ".accent-").map_err(failed)?;
     fill(tmp.as_file_mut()).map_err(failed)?;
     tmp.as_file().sync_all().map_err(failed)?;
 
@@ -389,7 +389,8 @@ pub fn commit(path: &Path, staged: &str, gate: Gate) -> Result<Etag> {
 /// Append `text` to `staged`, a save sent in parts beside `path`'s target that holds `at` bytes so
 /// far, or start one where `staged` is `None`, for [`commit`] to land: a save too long for one
 /// request to a host. Answers the staged file. A part that does not follow on from the one before,
-/// or cannot be written, removes it.
+/// or cannot be written, removes it, and starting one sweeps the folder of the staged files a
+/// commit never reached ([`STALE`]).
 pub fn stage(path: &Path, staged: Option<&str>, at: u64, text: &str) -> Result<PathBuf> {
     let failed = |e| Error::io(path.display(), e);
     let canonical = canonical_target(path).map_err(failed)?;
@@ -402,14 +403,17 @@ pub fn stage(path: &Path, staged: Option<&str>, at: u64, text: &str) -> Result<P
             let file = std::fs::OpenOptions::new().append(true).open(&tmp);
             (file.map_err(failed)?, tmp)
         }
-        // With the mode a save's temporary has, which a new file keeps.
+        // With the mode a save's temporary has, which a new file keeps, and named as a staged
+        // upload is, so that the sweep of those a commit never reached takes it too.
         None => {
             let parent = canonical
                 .parent()
                 .ok_or_else(|| Error::Invalid(format!("{} has no parent", path.display())))?;
             let existing = std::fs::metadata(&canonical).ok();
-            let tmp = temp_file(parent, existing.as_ref()).map_err(failed)?;
-            tmp.keep().map_err(|e| failed(e.error))?
+            let tmp = temp_file(parent, existing.as_ref(), STAGED).map_err(failed)?;
+            let (file, tmp) = tmp.keep().map_err(|e| failed(e.error))?;
+            sweep_staged(parent, file.metadata().map_err(failed)?.uid());
+            (file, tmp)
         }
     };
     let appended = file.metadata().and_then(|m| match m.len() == at {
@@ -424,6 +428,43 @@ pub fn stage(path: &Path, staged: Option<&str>, at: u64, text: &str) -> Result<P
         return Err(failed(e));
     }
     Ok(tmp)
+}
+
+/// What a staged upload's or a save in parts' file is named from, which the sweep of those a
+/// commit never reached looks for.
+const STAGED: &str = ".accent-up-";
+
+/// How long a staged file goes unwritten before a sweep takes it for one whose commit never came,
+/// its link or its server lost. No live one does: `cat` writes an upload as it arrives, and the
+/// server of a save in parts keeps it fresh ([`freshen`]). The host's shell sweeps after the same
+/// hour (`ssh::stage_cmd`).
+pub const STALE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Remove the files in `dir` that [`STAGED`] names and `uid` owns, regular ones only and links not
+/// followed, last written more than [`STALE`] ago: what a commit never reached.
+fn sweep_staged(dir: &Path, uid: u32) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(STAGED) {
+            continue;
+        }
+        let stale = entry.metadata().is_ok_and(|m| {
+            let age = m.modified().ok().and_then(|t| t.elapsed().ok());
+            m.is_file() && m.uid() == uid && age.is_some_and(|age| age > STALE)
+        });
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Mark the staged file at `path` written now, so that no sweep takes it: what the server of a
+/// save in parts does while it holds one.
+pub fn freshen(path: &Path) {
+    let file = std::fs::OpenOptions::new().append(true).open(path);
+    let _ = file.and_then(|f| f.set_modified(std::time::SystemTime::now()));
 }
 
 /// Put the first `len` bytes of `path`'s target before `staged`, an upload streamed beside it,
@@ -458,7 +499,7 @@ pub fn prefix_staged(
             return Ok(None);
         }
         let parent = canonical.parent().unwrap_or(Path::new("."));
-        let mut whole = temp_file(parent, Some(&meta)).map_err(failed)?;
+        let mut whole = temp_file(parent, Some(&meta), ".accent-").map_err(failed)?;
         copy_range(&file, whole.as_file_mut(), len).map_err(failed)?;
         let mut section = std::fs::File::open(&tmp).map_err(failed)?;
         io::copy(&mut section, whole.as_file_mut()).map_err(failed)?;
@@ -496,16 +537,18 @@ fn unchanged(canonical: &Path, path: &Path, expected: Etag) -> Result<()> {
     }
 }
 
-/// Create a save temporary in `parent` with `existing`'s mode, or 0666 for a new file, subject
-/// to umask. This keeps private content private while allowing new files to inherit normal
-/// shared-vault permissions. Existing permissions removed by umask are restored before rename.
+/// Create a save temporary named from `prefix` in `parent` with `existing`'s mode, or 0666 for a
+/// new file, subject to umask. This keeps private content private while allowing new files to
+/// inherit normal shared-vault permissions. Existing permissions removed by umask are restored
+/// before rename.
 fn temp_file(
     parent: &Path,
     existing: Option<&std::fs::Metadata>,
+    prefix: &str,
 ) -> io::Result<tempfile::NamedTempFile> {
     let mode = existing.map_or(0o666, |m| m.mode() & 0o777);
     tempfile::Builder::new()
-        .prefix(".accent-")
+        .prefix(prefix)
         .permissions(std::fs::Permissions::from_mode(mode))
         .tempfile_in(parent)
 }
@@ -1000,7 +1043,12 @@ mod tests {
         std::fs::write(&note, "one").unwrap();
         std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
 
-        let tmp = temp_file(dir.path(), Some(&std::fs::metadata(&note).unwrap())).unwrap();
+        let tmp = temp_file(
+            dir.path(),
+            Some(&std::fs::metadata(&note).unwrap()),
+            ".accent-",
+        )
+        .unwrap();
         let mode = tmp.as_file().metadata().unwrap().permissions().mode();
         assert_eq!(
             mode & 0o077,

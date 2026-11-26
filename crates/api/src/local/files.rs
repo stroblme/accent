@@ -97,10 +97,11 @@ impl Local {
     /// watcher echo is then the vault's own, no news for the window, and with `same_text`, ink
     /// drawn and no page edited, the index keeps the text it read of it.
     pub fn commit(&self, rel: &str, staged: &str, gate: fs::Gate, same_text: bool) -> Result<Etag> {
-        let landed = fs::commit(&self.resolve(rel)?, staged, gate);
-        // Gone whatever the answer, as `fs::commit` leaves it.
+        let path = self.resolve(rel)?;
+        // Let go first, so that keeping it fresh never touches the file once it has landed, and
+        // gone whatever the answer, as `fs::commit` leaves it.
         locked(&self.staged).retain(|tmp| tmp.file_name() != Some(std::ffi::OsStr::new(staged)));
-        let etag = landed.map_err(named(rel))?;
+        let etag = fs::commit(&path, staged, gate).map_err(named(rel))?;
         self.post(Msg::Saved {
             rel: rel.to_string(),
             etag,
@@ -130,6 +131,14 @@ impl Local {
             locked(&self.staged).push(tmp);
         }
         Ok(name)
+    }
+
+    /// Keep the saves in parts not landed yet fresh ([`fs::freshen`]), as their server does while it
+    /// lives (`rpc::serve_local`), so that no sweep of the hour-old ones takes one from under it.
+    pub fn freshen_staged(&self) {
+        for tmp in locked(&self.staged).iter() {
+            fs::freshen(tmp);
+        }
     }
 
     /// Put the first `len` bytes of `rel` before the upload staged beside it, where they have the
@@ -295,6 +304,34 @@ mod tests {
             "static const int x = 1;\n"
         );
         assert!(super::applied(text, &[edit(0, 5, "a"), edit(3, 7, "b")]).is_err());
+    }
+
+    /// A save in parts is named as a staged upload is, and starting one sweeps its folder of those
+    /// a commit never reached, an hour old, while one its server still holds is kept fresh, which
+    /// no sweep takes.
+    #[test]
+    fn a_save_in_parts_is_swept_only_once_its_server_lets_it_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir(&root).unwrap();
+        let db = dir.path().join("index.db");
+        let (vault, _events) = super::Local::open_at(&root, &db, VaultConfig::default()).unwrap();
+        let unwritten_for_hours = |name: &str| {
+            let file = std::fs::File::options().append(true).open(root.join(name));
+            let then = std::time::SystemTime::now() - 2 * fs::STALE;
+            file.unwrap().set_modified(then).unwrap();
+        };
+        let held = vault.save_part("a.md", None, 0, "held").unwrap();
+        assert!(held.starts_with(".accent-up-"), "{held}");
+        std::fs::write(root.join(".accent-up-lost"), "lost").unwrap();
+        unwritten_for_hours(&held);
+        unwritten_for_hours(".accent-up-lost");
+        vault.freshen_staged();
+
+        let next = vault.save_part("a.md", None, 0, "next").unwrap();
+        assert!(root.join(&held).exists());
+        assert!(root.join(&next).exists());
+        assert!(!root.join(".accent-up-lost").exists());
     }
 
     /// A copy stopped a chunk in leaves nothing at a free name, and a file it was replacing as it
