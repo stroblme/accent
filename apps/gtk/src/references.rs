@@ -181,6 +181,10 @@ impl App {
             {
                 return self.launch(&link.target);
             }
+            // One too long for its host's language layer said so as it opened.
+            if tab.lang.doc.too_long() {
+                return;
+            }
             return self.needs_vault("go to a definition");
         };
         // Said once per tab: a file whose server is not installed would otherwise toast on every

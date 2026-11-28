@@ -45,7 +45,7 @@ const FRESHEN: Duration = Duration::from_secs(accent_core::fs::STALE.as_secs() /
 /// which leaves room for JSON's escapes in a save's text (two bytes for a newline or a quote). A
 /// client refuses a longer request before sending it, since a host skips such a line without
 /// learning which request it was. A longer save goes in parts ([`save`]).
-const MAX_LINE: usize = 4 * accent_core::fs::MAX_TEXT as usize;
+pub const MAX_LINE: usize = 4 * accent_core::fs::MAX_TEXT as usize;
 
 /// The most a save's text takes in one request, written as JSON: [`MAX_LINE`] less a mebibyte for
 /// the rest of the request, a path among it.
@@ -145,23 +145,38 @@ pub(crate) fn save(
 }
 
 /// `text` cut on character boundaries into the fewest parts that each take at most `most` bytes
-/// as a JSON string: two for a quote, a backslash or a newline, six for another control character.
+/// as a JSON string ([`escaped`]).
 fn parts(text: &str, most: usize) -> Vec<&str> {
     let (mut parts, mut start, mut len) = (Vec::new(), 0, 0);
     for (at, c) in text.char_indices() {
-        let escaped = match c {
-            '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
-            '\0'..='\u{1f}' => 6,
-            c => c.len_utf8(),
-        };
-        if len + escaped > most && at > start {
+        if len + escaped(c) > most && at > start {
             parts.push(&text[start..at]);
             (start, len) = (at, 0);
         }
-        len += escaped;
+        len += escaped(c);
     }
     parts.push(&text[start..]);
     parts
+}
+
+/// Whether `text` crosses to a host whole in one request, a document's text or a save's: no more
+/// than [`PART`] bytes as a JSON string, as a save that needs no parts.
+pub fn carries(text: &str) -> bool {
+    let mut len = 0;
+    text.chars().all(|c| {
+        len += escaped(c);
+        len <= PART
+    })
+}
+
+/// The bytes `c` takes in a JSON string: two for a quote, a backslash or a newline, six for
+/// another control character.
+fn escaped(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        '\0'..='\u{1f}' => 6,
+        c => c.len_utf8(),
+    }
 }
 
 // ------------------------------------------------------------------- client

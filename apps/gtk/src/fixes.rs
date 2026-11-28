@@ -40,6 +40,10 @@ impl App {
         };
         let doc = editor.document();
         let Some(vault) = doc.vault() else {
+            // One too long for its host's language layer said so as it opened.
+            if doc.too_long() {
+                return;
+            }
             return self.needs_vault(&format!("list {kinds}"));
         };
         if let Some(server) = doc.support().and_then(|s| s.missing.clone()) {

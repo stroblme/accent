@@ -173,9 +173,10 @@ pub(super) fn bench_loading(app: &Rc<App>) {
 
 /// `ACCENT_BENCH_TABS=opening:<rel>,…`, on a remote vault once its first walk is in: each file
 /// opened as a preview, how long its tab took to be up and its document to land or its read to
-/// fail, and what it shows then; for a text file, a line typed at its end and saved, how long the
-/// save took and whether it landed; and the longest the main loop went without a turn. Times
-/// only, waiting up to ten minutes a step, which a 16 MiB note over a slow link takes.
+/// fail, and what it shows then; for a text file, whether it opened on the language layer and the
+/// toasts up then, and a line typed at its end and saved, how long the save took and whether it
+/// landed; and the longest the main loop went without a turn. Times only, waiting up to ten
+/// minutes a step, which a 16 MiB note over a slow link takes.
 pub(super) fn bench_opening(app: &Rc<App>, rels: &str) {
     let app = app.clone();
     let rels: Vec<String> = rels.split(',').map(str::to_string).collect();
@@ -197,13 +198,16 @@ pub(super) fn bench_opening(app: &Rc<App>, rels: &str) {
             let doc = settle(|| landed(&app, rel) || failed()).await;
             let saved = match app.tab_for(rel) {
                 Some(text) => {
+                    let lang = text.lang.doc.vault().is_some();
+                    let toasts = app.toasts.shown();
                     let (asked, said) = (Instant::now(), app.toasted.get());
                     text.buffer.insert(&mut text.buffer.end_iter(), "saved\n");
                     app.save_tab(&text, true);
                     let done =
                         settle(|| !text.save.modified.get() || app.toasted.get() > said).await;
                     let landed = !text.save.modified.get();
-                    format!("save_ms={} saved={landed}", (done - asked).as_millis())
+                    let ms = (done - asked).as_millis();
+                    format!("lang={lang} toasts={toasts:?} save_ms={ms} saved={landed}")
                 }
                 None => String::new(),
             };

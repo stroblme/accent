@@ -1515,6 +1515,22 @@ impl App {
             .then(|| vault.clone())
     }
 
+    /// Whether `vault`'s language layer takes `tab`'s text: on a remote vault, one a single
+    /// request carries to the host ([`accent_api::rpc::carries`]), since a document goes whole as
+    /// it opens and after an edit the host refused. One past that opens on none, as a file outside
+    /// every vault, and the tab says so once (user decision 2026-11-28).
+    fn takes_language(&self, tab: &Tab, vault: &Vault) -> bool {
+        if !vault.is_remote() || accent_api::rpc::carries(&tab.text()) {
+            return true;
+        }
+        tab.lang.doc.set_too_long();
+        self.toast(&format!(
+            "No language server for {} (too long to send to its host in one request)",
+            doc::file_name(&tab.rel())
+        ));
+        false
+    }
+
     pub(crate) fn mark_loose(&self, page: &adw::TabPage, key: &str) {
         if self.vault.is_some() && doc::is_loose_key(key) {
             page.set_indicator_icon(Some(&gio::ThemedIcon::new("document-open-symbolic")));
@@ -1656,9 +1672,10 @@ impl App {
 
         // A file inside the vault gets a document on the language layer; a loose note outlines
         // itself, and loose code joins the server that named it, if one did.
+        let vault = self.language_vault(&tab);
         lang::attach(
             &tab,
-            self.language_vault(&tab),
+            vault.filter(|vault| self.takes_language(&tab, vault)),
             lang::Hooks {
                 on_symbols: Rc::new(glib::clone!(
                     #[weak(rename_to = app)]

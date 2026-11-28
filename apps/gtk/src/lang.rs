@@ -77,6 +77,9 @@ pub struct Document {
     waiting: RefCell<Option<Vec<oneshot::Sender<()>>>>,
     /// The "no language server" toast has been said for this document; it is not said again.
     toasted: Cell<bool>,
+    /// The file was too long for one request to its host as its tab opened, so it opened on no
+    /// language layer, which the tab said then ([`App::takes_language`](crate::App)).
+    too_long: Cell<bool>,
     /// The language server the document waits on to open, by name, once that has taken
     /// [`SLOW_START`]; `None` before and once it answers or fails.
     starting: RefCell<Option<String>>,
@@ -104,6 +107,15 @@ impl Document {
     /// Whether the "no language server" toast still has to be said, marking it said.
     pub fn claim_toast(&self) -> bool {
         !self.toasted.replace(true)
+    }
+
+    /// Whether the file was too long for its host's language layer, said as its tab opened.
+    pub fn too_long(&self) -> bool {
+        self.too_long.get()
+    }
+
+    pub fn set_too_long(&self) {
+        self.too_long.set(true);
     }
 
     /// The text changed: the server's copy is stale until the next [`flush`](Self::flush).

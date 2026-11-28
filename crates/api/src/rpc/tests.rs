@@ -610,6 +610,9 @@ fn a_text_is_cut_into_parts_that_each_fit_as_json() {
     assert_eq!(parts("aé€😀", 4), ["aé", "€", "😀"]);
     assert_eq!(parts("\u{1}\u{1}\u{1}", 12), ["\u{1}\u{1}", "\u{1}"]);
     assert_eq!(parts("abc", PART), ["abc"]);
+    // One request carries a text the save sends whole, and no other.
+    assert!(carries("abc") && carries(&"\"".repeat(PART / 2)));
+    assert!(!carries(&"\"".repeat(PART / 2 + 1)));
 }
 
 /// A save too long for one request goes in parts and lands whole at the etag it was asked at,
