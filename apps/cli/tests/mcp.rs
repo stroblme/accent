@@ -226,6 +226,25 @@ fn jobs_survive_mcp_disconnect_and_offer_paged_output() {
     client.close();
 }
 
+/// A `TMPDIR` that puts a job's stop socket past a unix socket's 107 bytes is named in the error
+/// `start_job` answers, rather than a job that never runs.
+#[test]
+fn a_job_whose_stop_socket_cannot_be_bound_is_refused() {
+    let scratch = Scratch::new("job-long-tmp");
+    let long = scratch.tmp.join("t".repeat(80));
+    std::fs::create_dir_all(&long).unwrap();
+    let env = [("TMPDIR", long.as_os_str())];
+    let mut client = Client::start_with(&scratch, &["--allow-jobs"], &env);
+    client.initialize();
+    let (said, error) = client.call("start_job", json!({"cwd": "", "argv": ["/bin/true"]}));
+    assert!(error, "{said:?}");
+    assert!(
+        said[0].contains("too long") && said[0].contains("TMPDIR"),
+        "{said:?}"
+    );
+    client.close();
+}
+
 #[test]
 fn terminal_survives_mcp_disconnect_and_accepts_input_on_reconnect() {
     let scratch = Scratch::new("terminal");

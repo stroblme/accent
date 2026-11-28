@@ -6,7 +6,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::{
     DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
 };
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -205,6 +205,14 @@ pub fn start(vault: &Path, cwd: &str, argv: &[String]) -> Result<Job> {
     };
     let prepared = (|| -> Result<_> {
         let socket = crate::hold::dir()?.join(format!("job-{id}.sock"));
+        // The supervisor could not bind it, and the job would never run.
+        if SocketAddr::from_pathname(&socket).is_err() {
+            bail!(
+                "the job's stop socket {} is too long for a unix socket: set a shorter TMPDIR than {}",
+                socket.display(),
+                std::env::temp_dir().display()
+            );
+        }
         let meta = Meta {
             id: id.clone(),
             cwd: cwd.to_string(),
