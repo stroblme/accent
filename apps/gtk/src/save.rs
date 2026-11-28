@@ -1207,7 +1207,8 @@ enum Contents {
 }
 
 /// Write text from `from` to `to`, returning its digest and whether note paths were rebased.
-/// Claim free destinations first to preserve normal new-file permissions; remote rebasing runs on the host.
+/// Claim free destinations first to preserve normal new-file permissions. A remote note's paths
+/// are resolved by the host's index, the text staying here, and a long one is written in parts.
 fn write_text(
     vault: &Vault,
     from: &str,

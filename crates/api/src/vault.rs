@@ -2,6 +2,7 @@
 //! Local operations use [`Local`]; remote operations use
 //! `accent-cli serve` over SSH.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
@@ -436,9 +437,9 @@ methods! {
     /// Apply a code action's edits to files no tab holds, each gated on its etag; the files that
     /// failed, and why.
     edit_files(edits: ref [FileEdits]) -> Vec<(String, String)>;
-    /// A note's text as Save As writes it at another path, its relative links pointed back at
-    /// what they named: asked where the index is.
-    relink_copy(from: ref str, to: ref str, text: ref str) -> Option<String>;
+    /// What each of `keys`, paths a note spells, names in the index, for the keys that name a
+    /// file: what [`relink_copy`](Vault::relink_copy) points a copy's links back at.
+    resolve_targets(keys: ref [String]) -> HashMap<String, String>;
     /// The notes' links into a PDF after a page edit, rewritten where the notes are.
     repage_links(rel: ref str, edit: val PageEdit, keep: ref [KeptLink]) -> RepageReport,
         bounded by MOVE_BOUND;
@@ -635,6 +636,17 @@ impl Vault {
             Backend::Local(v) => v.save(rel, text, expected),
             Backend::Remote(r) => rpc::save(&|m, p| r.call(m, p), rel, text, Gate::Etag(expected)),
         }
+    }
+
+    /// A note's text as Save As writes it at `to`, its relative links, reference definitions and
+    /// HTML paths pointed back from there at what they named from `from`, or `None` where no path
+    /// changes. The text is the caller's, unsaved edits and all, and only the paths it spells go
+    /// to the index ([`resolve_targets`](Self::resolve_targets)), so a note longer than one
+    /// request to a host is rebased as any is, and then written in parts ([`save`](Self::save)).
+    pub fn relink_copy(&self, from: &str, to: &str, text: &str) -> Result<Option<String>> {
+        let syntax = accent_core::note::Syntax::of(from);
+        let targets = self.resolve_targets(&syntax.path_link_keys(text, from))?;
+        Ok(syntax.rewrite_moved(text, from, to, &targets, &HashMap::new()))
     }
 
     /// Write a note where nothing is, as a Save over a note deleted under its tab writes it back:

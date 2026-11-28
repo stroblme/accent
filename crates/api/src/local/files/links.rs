@@ -206,23 +206,20 @@ impl Local {
         Ok(true)
     }
 
-    /// Retarget relative links, reference definitions and HTML paths from
-    /// `from` to a Save As copy at `to`. Preserve the original and return `None`
-    /// when no paths change. Resolve caller text, including unsaved edits,
-    /// rather than relying on stale indexed links.
-    pub fn relink_copy(&self, from: &str, to: &str, text: &str) -> Result<Option<String>> {
-        let targets = self.path_targets(from, text)?;
-        Ok(Syntax::of(from).rewrite_moved(text, from, to, &targets, &HashMap::new()))
+    /// What every path `text` spells from the note at `rel` resolves to
+    /// ([`Syntax::path_link_keys`]).
+    fn path_targets(&self, rel: &str, text: &str) -> Result<HashMap<String, String>> {
+        self.resolve_targets(&Syntax::of(rel).path_link_keys(text, rel))
     }
 
-    /// What every path `text` spells from the note at `rel` resolves to
-    /// ([`Syntax::path_link_keys`]), asked of the index one by one.
-    fn path_targets(&self, rel: &str, text: &str) -> Result<HashMap<String, String>> {
+    /// The file each of `keys`, paths a note spells ([`Syntax::path_link_keys`]), resolves to,
+    /// for the keys that resolve, asked of the index one by one.
+    pub fn resolve_targets(&self, keys: &[String]) -> Result<HashMap<String, String>> {
         let index = self.index();
         let mut out = HashMap::new();
-        for key in Syntax::of(rel).path_link_keys(text, rel) {
-            if let Some(file) = index.resolve_target(&key)? {
-                out.insert(key, file);
+        for key in keys {
+            if let Some(file) = index.resolve_target(key)? {
+                out.insert(key.clone(), file);
             }
         }
         Ok(out)

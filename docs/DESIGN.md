@@ -2307,7 +2307,8 @@ The `Ctrl` chords for application and document commands use GTK's `<Primary>` mo
   It is a new window, since the vault and its worker go with the old one; GTK 4 cannot place a window, so where it appears is the compositor's to say.
 - **Save As…** is Rename's dialog with Save as its verb, so it names a path in the vault: the tab's content is written there and the tab follows it, while the original keeps what was last written to it (a PDF's strokes are written first, then the file copied; an image is copied as it is).
   A file already there asks Replace, saying so when a tab has it open, which then closes unsaved; a folder is refused; a new extension reopens the tab as what the file now is.
-  A note's relative paths — markdown links, reference definitions, HTML `src`/`href` — are pointed back at what they named from the copy's folder, where the index is (the host, on a remote vault), in the tab's text, unsaved edits and all, and the tab reloads what was written, as a rename's notes do; a wikilink resolves by name and stays as written.
+  A note's relative paths — markdown links, reference definitions, HTML `src`/`href` — are pointed back at what they named from the copy's folder, in the tab's text, unsaved edits and all, and the tab reloads what was written, as a rename's notes do; a wikilink resolves by name and stays as written.
+  The index says what each path names, on a remote vault the host's, which is sent the paths alone, so a note past the 64 MiB a request holds is rebased as any is and then written in parts (Architecture).
   Over a loose tab, a window without a vault or anything that is no file it does nothing.
 
 ### Palette and find

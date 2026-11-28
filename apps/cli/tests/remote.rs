@@ -618,6 +618,21 @@ fn a_remote_vault_connects_indexes_and_answers() {
             .as_deref(),
         Some("[t](../paper.pdf#page=1) [[paper.pdf]]\n")
     );
+    // So has one of a note past the line a host reads, its paths alone crossing, and the copy
+    // lands in parts where Save As claims it. Quotes, which JSON writes twice as long, put it past
+    // at half the bytes.
+    let long = format!("[t](paper.pdf)\n{}", "\"".repeat(rpc::MAX_LINE / 2));
+    let copy = vault
+        .relink_copy("e.md", "x/long.md", &long)
+        .unwrap()
+        .unwrap();
+    assert!(copy.starts_with("[t](../paper.pdf)\n"));
+    vault.create_dir("x", true).unwrap();
+    vault.create_note("x/long.md", None).unwrap();
+    vault.save("x/long.md", &copy, None).unwrap();
+    let read = vault.read_text_within("x/long.md", None).unwrap();
+    assert!(matches!(read, accent_api::Read::Text(t) if t.text == copy));
+    vault.delete("x").unwrap();
 
     // A debug session's adapter runs on the host beside `serve`, and its news comes back as the
     // vault's events. The program runs over the vault's master, as the program's tab runs it;
