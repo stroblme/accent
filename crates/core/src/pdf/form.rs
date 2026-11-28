@@ -5,6 +5,7 @@ use accent_pdf::{Dict, Object, Ref, SimpleFont, Widget, form, text_string};
 
 use super::appearance::{self, Setting};
 use super::cos::{Objects, dict, helvetica as helvetica_dict, name, reals, text};
+use super::doc::Space;
 use super::xfa;
 use super::{PdfDoc, Rect};
 use crate::{Error, Result};
@@ -31,8 +32,11 @@ pub struct FormField {
     /// The terminal field, which holds the value, and the widget annotation showing it here.
     pub field: Ref,
     pub widget: Ref,
-    /// The widget's `/Rect`, in top-left page points.
+    /// The widget's `/Rect` as the page is shown, in top-left page points.
     pub rect: Rect,
+    /// How far its appearance turns on the page as it is shown, clockwise: the page's `/Rotate`
+    /// less the widget's own `/MK /R`, which turns it the other way, 0, 90, 180 or 270.
+    pub turn: u16,
     /// The full name, and the one shown to a reader (`/TU`).
     pub name: String,
     pub tip: Option<String>,
@@ -139,12 +143,20 @@ impl FormField {
             _ => return 9.0,
         };
         let one_place = |v: f32| (v * 10.0).round() / 10.0;
-        let height = (self.rect.height() - 2.0).abs();
+        let height = (self.text_box().1 - 2.0).abs();
         let line = match multiline {
             true => height / ((height / (1.35 * size)).round().max(1.0)),
             false => height,
         };
         size.min(one_place(line / 1.35))
+    }
+
+    /// The width and the height of the box its text runs across: its `rect` turned back upright.
+    pub fn text_box(&self) -> (f32, f32) {
+        match self.turn % 180 {
+            0 => (self.rect.width(), self.rect.height()),
+            _ => (self.rect.height(), self.rect.width()),
+        }
     }
 }
 
@@ -212,11 +224,11 @@ impl PdfDoc {
     pub fn fields(&self, page: usize) -> Result<Vec<FormField>> {
         let at = self.cos.page(page)?;
         let widgets = self.reading(|doc| doc.fields(at))?;
-        let (_, height) = self.page_size(page)?;
-        let height_of = |page| self.page_size(page).map_or(height, |(_, h)| h);
+        let space = self.space(page)?;
+        let top_of = |page, top| self.top_of(page, top);
         Ok(widgets
             .into_iter()
-            .map(|w| field_of(w, height, height_of))
+            .map(|w| field_of(w, space, top_of))
             .collect())
     }
 
@@ -346,11 +358,8 @@ impl PdfDoc {
             let Some(file) = dict.get(b"Rect").and_then(|r| self.cos.area(r)) else {
                 continue;
             };
-            let (_, height) = self.page_size(page)?;
-            let rect = Rect::from_corners(
-                (file.left, height - file.bottom),
-                (file.right, height - file.top),
-            );
+            // Read as the page's space has it, its y up.
+            let rect = (self.space(page)?).rect([file.left, file.top, file.right, file.bottom]);
             match areas.iter_mut().find(|(p, _)| *p == page) {
                 Some((_, area)) => *area = area.union(rect),
                 None => areas.push((page, rect)),
@@ -798,9 +807,13 @@ fn default_of(w: Widget) -> Option<FieldValue> {
     })
 }
 
-/// What `w` is to a reader, on a page `height` points tall, `height_of` giving another page's.
-fn field_of(w: Widget, height: f32, height_of: impl Fn(usize) -> f32) -> FormField {
-    let [left, bottom, right, top] = w.rect;
+/// What `w` is to a reader, on a page shown as `space` says, `top_of` placing a destination's top
+/// on the page it names.
+fn field_of(
+    w: Widget,
+    space: Space,
+    top_of: impl Fn(usize, Option<f32>) -> Option<f32>,
+) -> FormField {
     let flag = |bit: u32| w.flags & bit != 0;
     let string = |o: &Object| match o {
         Object::String(s) => Some(text_string(s)),
@@ -865,12 +878,8 @@ fn field_of(w: Widget, height: f32, height_of: impl Fn(usize) -> f32) -> FormFie
     FormField {
         field: w.field,
         widget: w.widget,
-        rect: Rect {
-            left,
-            top: height - top,
-            right,
-            bottom: height - bottom,
-        },
+        rect: space.rect(w.rect),
+        turn: (space.turn + 360 - w.rotation) % 360,
         name: w.name,
         tip: w.tip,
         kind,
@@ -883,7 +892,7 @@ fn field_of(w: Widget, height: f32, height_of: impl Fn(usize) -> f32) -> FormFie
             accent_pdf::Action::Uri(uri) => FieldAction::Uri(uri),
             accent_pdf::Action::GoTo(dest) => FieldAction::Page {
                 page: dest.page,
-                top: dest.top.map(|y| height_of(dest.page) - y),
+                top: top_of(dest.page, dest.top),
             },
             accent_pdf::Action::Named(n) => {
                 FieldAction::Named(String::from_utf8_lossy(&n).into_owned())

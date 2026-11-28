@@ -10,15 +10,15 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use super::cos::Objects;
+use super::cos::{Objects, number};
 use super::refused;
 use crate::{Error, Result};
 use accent_pdf::{Pdf, Ref, Source};
 use pdfium_render::prelude::*;
 
 use super::{
-    Elsewhere, Glyph, Info, Link, LinkTarget, Outline, Rect, Remote, RgbaImage, Theme, lock,
-    parse_date, pdfium,
+    Elsewhere, Glyph, Info, Link, LinkTarget, Matrix, Outline, Rect, Remote, RgbaImage, Theme,
+    apply, lock, parse_date, pdfium,
 };
 use crate::fs::Etag;
 use crate::recolour::recolour;
@@ -266,6 +266,27 @@ impl PdfDoc {
         Ok((rect.width().value, rect.height().value))
     }
 
+    /// How page `page`'s own space lies on it as it is shown ([`Space`]): its `/CropBox` within its
+    /// `/MediaBox`, US Letter for none, turned by its `/Rotate`, each inherited, as pdfium reads
+    /// them (`CPDF_Page`).
+    pub(super) fn space(&self, page: usize) -> Result<Space> {
+        let at = self.cos.page(page)?;
+        // `[left, bottom, right, top]`, its y up.
+        let edges = |key: &[u8]| {
+            let r = self.cos.area(&self.cos.inherited(at, key).ok()??)?;
+            (r.width() > 0.0 && r.height() > 0.0).then_some([r.left, r.top, r.right, r.bottom])
+        };
+        let media = edges(b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
+        let [l, b, r, t] = media;
+        let shown = edges(b"CropBox").map_or(media, |[cl, cb, cr, ct]| {
+            [cl.max(l), cb.max(b), cr.min(r), ct.min(t)]
+        });
+        let rotate = (self.cos.inherited(at, b"Rotate")?)
+            .and_then(|o| number(&self.cos.resolve(&o).ok()?))
+            .map_or(0, |n| n as i64);
+        Ok(Space::new(shown, (rotate / 90).rem_euclid(4) as u16 * 90))
+    }
+
     /// Every page's size in points, in one pass and without loading a single page.
     pub fn page_sizes(&self) -> Result<Vec<(f32, f32)>> {
         let _guard = lock();
@@ -472,31 +493,27 @@ impl PdfDoc {
     pub fn links(&self, page: usize) -> Result<Vec<Link>> {
         let at = self.cos.page(page)?;
         let links = self.reading(|doc| doc.links(at))?;
-        let (_, height) = self.page_size(page)?;
-        // A destination's top is in its own page's space, so the page it names gives its height.
-        let height_of = |page| self.page_size(page).map_or(height, |(_, h)| h);
+        let space = self.space(page)?;
         Ok(links
             .into_iter()
-            .map(|link| {
-                let [left, bottom, right, top] = link.rect;
-                Link {
-                    rect: Rect {
-                        left,
-                        top: height - top,
-                        right,
-                        bottom: height - bottom,
+            .map(|link| Link {
+                rect: space.rect(link.rect),
+                target: match link.target {
+                    accent_pdf::Target::Page(dest) => LinkTarget::Page {
+                        page: dest.page,
+                        top: self.top_of(dest.page, dest.top),
                     },
-                    target: match link.target {
-                        accent_pdf::Target::Page(dest) => LinkTarget::Page {
-                            page: dest.page,
-                            top: dest.top.map(|y| height_of(dest.page) - y),
-                        },
-                        accent_pdf::Target::Uri(uri) => LinkTarget::Uri(uri),
-                        accent_pdf::Target::File(to) => LinkTarget::File(elsewhere(to)),
-                    },
-                }
+                    accent_pdf::Target::Uri(uri) => LinkTarget::Uri(uri),
+                    accent_pdf::Target::File(to) => LinkTarget::File(elsewhere(to)),
+                },
             })
             .collect())
+    }
+
+    /// How far down page `page` as it is shown a destination's `top` lies, a y of that page's
+    /// own space.
+    pub(super) fn top_of(&self, page: usize, top: Option<f32>) -> Option<f32> {
+        self.space(page).ok()?.top(top?)
     }
 
     /// Where a link from another PDF leads in this one: a page and the y to scroll to, as
@@ -512,8 +529,7 @@ impl PdfDoc {
         if page >= self.page_count() {
             return Ok(None);
         }
-        let (_, height) = self.page_size(page)?;
-        Ok(Some((page, y.map(|y| height - y))))
+        Ok(Some((page, self.top_of(page, y))))
     }
 
     /// The document outline (`/Outlines`), flattened depth-first.
@@ -579,6 +595,43 @@ impl PdfDoc {
                     .collect()
             })
             .collect())
+    }
+}
+
+/// How a page's own space, its y up (ISO 32000-1 §8.3.2.3), lies on the page as it is shown:
+/// turned by its `/Rotate` and with the corner of the box shown at the top left, in the top-left
+/// points every [`Rect`] is in. It is pdfium's page matrix (`CPDF_Page`) with its y turned down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Space {
+    matrix: Matrix,
+    /// The page's `/Rotate`, clockwise: 0, 90, 180 or 270.
+    pub turn: u16,
+}
+
+impl Space {
+    /// A page showing the box `[left, bottom, right, top]` of its space turned `turn` degrees
+    /// clockwise.
+    pub(super) fn new([l, b, r, t]: [f32; 4], turn: u16) -> Space {
+        let matrix = match turn {
+            90 => [0.0, 1.0, 1.0, 0.0, -b, -l],
+            180 => [-1.0, 0.0, 0.0, 1.0, r, -b],
+            270 => [0.0, -1.0, -1.0, 0.0, t, r],
+            _ => [1.0, 0.0, 0.0, -1.0, -l, t],
+        };
+        Space { matrix, turn }
+    }
+
+    /// The rectangle `[x0, y0, x1, y1]` of the page's space as it is shown.
+    pub(super) fn rect(&self, [x0, y0, x1, y1]: [f32; 4]) -> Rect {
+        Rect::from_corners(apply(self.matrix, (x0, y0)), apply(self.matrix, (x1, y1)))
+    }
+
+    /// How far down the page as it is shown the y `y` of its space lies: nowhere in particular on
+    /// a page turned a quarter either way, across which a y runs.
+    pub(super) fn top(&self, y: f32) -> Option<f32> {
+        self.turn
+            .is_multiple_of(180)
+            .then(|| apply(self.matrix, (0.0, y)).1)
     }
 }
 

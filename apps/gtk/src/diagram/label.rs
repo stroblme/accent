@@ -46,13 +46,15 @@ pub enum Look {
     Plain { ink: Cell<[u8; 3]>, paper: [u8; 3] },
     /// A PDF form's text field filled in: plain, in the same face at the field's size on screen,
     /// `ink` on `paper`, over the field's box, which it keeps, its text set across as the field
-    /// sets it, on one line or wrapped over several, and at most `max_len` characters long.
+    /// sets it, on one line or wrapped over several, and at most `max_len` characters long, and
+    /// turned `turn` degrees clockwise, a quarter at a time, as the field's appearance is.
     Field {
         ink: [u8; 3],
         paper: [u8; 3],
         align: gtk::Justification,
         multiline: bool,
         max_len: Option<usize>,
+        turn: u16,
     },
 }
 
@@ -257,12 +259,32 @@ impl<T: 'static> LabelEditor<T> {
     /// corner, never smaller than `at`, so none of the text it is typing again shows round it.
     pub fn place_at(&self, at: Rect, px: f64) {
         let plain = matches!(self.look, Look::Plain { .. });
+        // A turned field's text runs across its box turned back upright.
+        let turn = self.turn();
+        let at = match turn % 180 {
+            0 => at,
+            _ => Rect::new(at.x, at.y, at.h, at.w),
+        };
         let (x, y, w, h) = match self.look {
             Look::Note { .. } => box_at(at, px),
             _ => (at.x, at.y, at.w, at.h),
         };
         self.frame.set_size_request(w as i32, h as i32);
-        self.layer.move_(&self.frame, x, y);
+        match turn {
+            0 => self.layer.move_(&self.frame, x, y),
+            _ => {
+                // From the corner of the box shown that the text's top left turns to.
+                let (dx, dy) = match turn {
+                    90 => (h, 0.0),
+                    180 => (w, h),
+                    _ => (0.0, w),
+                };
+                let corner = graphene::Point::new((x + dx) as f32, (y + dy) as f32);
+                let place = gtk::gsk::Transform::new().translate(&corner);
+                let place = place.rotate(f32::from(turn));
+                self.layer.set_child_transform(&self.frame, Some(&place));
+            }
+        }
         // The font only when the zoom moved: it is a provider on the whole display, far too much
         // to install again at every step of a scroll.
         if self.px.replace(px) != px {
@@ -273,6 +295,14 @@ impl<T: 'static> LabelEditor<T> {
         }
         if let Look::Field { multiline, .. } = self.look {
             self.pad_field(at, px, multiline);
+        }
+    }
+
+    /// How far a field's editor turns, clockwise, as its field does; nothing else turns.
+    fn turn(&self) -> u16 {
+        match self.look {
+            Look::Field { turn, .. } => turn,
+            _ => 0,
         }
     }
 
@@ -314,9 +344,20 @@ impl<T: 'static> LabelEditor<T> {
     /// that text is: what the drills watch while the page moves under it.
     #[cfg(feature = "bench")]
     pub fn at(&self) -> (Rect, f64, f64) {
-        let (x, y) = self.layer.child_position(&self.frame);
         let (w, h) = (self.frame.width(), self.frame.height());
-        let at = Rect::new(x, y, f64::from(w), f64::from(h));
+        let at = match self.turn() {
+            0 => {
+                let (x, y) = self.layer.child_position(&self.frame);
+                Rect::new(x, y, f64::from(w), f64::from(h))
+            }
+            // As it is shown, turned, which is no move alone.
+            _ => {
+                let b = self.frame.compute_bounds(&self.layer);
+                let b = b.unwrap_or_else(|| graphene::Rect::new(0.0, 0.0, 0.0, 0.0));
+                let (x, y) = (f64::from(b.x()), f64::from(b.y()));
+                Rect::new(x, y, f64::from(b.width()), f64::from(b.height()))
+            }
+        };
         let content = self.view.measure(gtk::Orientation::Vertical, w).1;
         (at, f64::from(content), self.px.get())
     }

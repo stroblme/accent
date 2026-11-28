@@ -264,7 +264,9 @@ drill_pdf_reread() {
 # box and radio buttons clicked and undone, a text field typed into at 100 % and 200 %, left by
 # Escape and undone, a combo box's and a list box's options picked from their lists, Tab through
 # every field and Space on one, and the form reset from the palette and by its button, each
-# undone, against the file (DESIGN.md, PDF Forms).
+# undone, against the file; then on a page turned by /Rotate and shown from a box whose corner is
+# not 0 0, a text field's editor opened where the field is drawn, turned over it and filled, and a
+# check box ticked where it is drawn (DESIGN.md, PDF Forms).
 drill_pdf_form() {
 	test -e "$pdfium" || { echo "SKIPPED the PDF form drill: no libpdfium"; return 0; }
 	launch 90 ACCENT_BENCH_PDF=form >"$dir/form"
@@ -290,7 +292,11 @@ drill_pdf_form() {
 		'bench form reset_undone name="Ada" agree=false size=false size=true amount="12.50" country=[it] fruit=[Apple,Cherry]' \
 		'bench form pressed agree=false size=false size=false country=[] fruit=[]' \
 		'bench form pressed_undone name="Ada" agree=false size=false size=true amount="12.50" country=[it] fruit=[Apple,Cherry]' \
-		'bench form returned closed'
+		'bench form returned closed' \
+		'bench form turned field turn=90 rect=200,10,230,250' \
+		'bench form turned editing over=Some((true, true))' \
+		'bench form turned typed turned="Ada" tick=false' \
+		'bench form turned ticked turned="Ada" tick=true'
 }
 
 # Its shells are real, so under a scratch HOME, running `true`, `false`, `pwd` and `sleep`.

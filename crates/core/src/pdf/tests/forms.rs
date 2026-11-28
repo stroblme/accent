@@ -789,3 +789,90 @@ fn a_hybrid_form_keeps_its_xfa_data_with_its_fields() {
     ink.walk(&mut doc, false);
     assert_eq!(read(&doc), datasets);
 }
+
+/// A page turned `rotate` degrees and shown from the box `[50 100 450 400]`, whose corner is not
+/// 0 0: a text field at `[60 120 180 150]` of the page's own space, its appearance filling its box
+/// red and its `/MK /R` `mk`, and a link over the same box.
+fn turned_pdf(rotate: u16, mk: u16) -> Vec<u8> {
+    pdf_of(&[
+        "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]>>>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        format!(
+            "<</Type/Page/Parent 2 0 R/MediaBox[50 100 450 400]/Rotate {rotate}\
+             /Annots[4 0 R 6 0 R]>>"
+        ),
+        format!(
+            "<</Type/Annot/Subtype/Widget/FT/Tx/T(t)/F 4/P 3 0 R/Rect[60 120 180 150]\
+             /MK<</R {mk}>>/DA(/Helv 12 Tf 0 g)/AP<</N 5 0 R>>>>"
+        ),
+        stream(
+            "/Type/XObject/Subtype/Form/BBox[0 0 120 30]",
+            "1 0 0 rg 0 0 120 30 re f",
+        ),
+        "<</Type/Annot/Subtype/Link/Rect[60 120 180 150]/Border[0 0 0]\
+         /A<</S/URI/URI(https://example.org)>>>>"
+            .to_string(),
+    ])
+}
+
+/// The box round what pdfium draws red on page 0 at 2 px a point, in top-left page points.
+fn red_box(doc: &PdfDoc) -> Rect {
+    let image = doc.render_page(0, 2.0, Theme::Plain).unwrap();
+    let w = image.width as usize;
+    let reds = (image.data.as_chunks::<4>().0.iter().enumerate()).filter(|(_, px)| red(**px));
+    let corner = |i: usize| {
+        let (x, y) = ((i % w) as f32 / 2.0, (i / w) as f32 / 2.0);
+        Rect::from_corners((x, y), (x + 0.5, y + 0.5))
+    };
+    (reds.map(|(i, _)| corner(i)).reduce(Rect::union)).expect("something drawn red")
+}
+
+/// A field on a page turned by `/Rotate`, or shown from a box whose corner is not 0 0, is where
+/// pdfium draws its appearance, and so is a link over it, every quarter turn round; its editor
+/// turns with the page, less the widget's own `/MK /R`, and a fill changes the page there.
+#[test]
+fn a_field_on_a_turned_page_is_where_its_appearance_is_drawn() {
+    // The field's box as each turn shows it.
+    let shown = [
+        (0, Rect::from_corners((10.0, 250.0), (130.0, 280.0))),
+        (90, Rect::from_corners((20.0, 10.0), (50.0, 130.0))),
+        (180, Rect::from_corners((270.0, 20.0), (390.0, 50.0))),
+        (270, Rect::from_corners((250.0, 270.0), (280.0, 390.0))),
+    ];
+    let near = |a: Rect, b: Rect| {
+        [
+            a.left - b.left,
+            a.top - b.top,
+            a.right - b.right,
+            a.bottom - b.bottom,
+        ]
+        .iter()
+        .all(|d| d.abs() <= 1.0)
+    };
+    for (rotate, expected) in shown {
+        let Some((_dir, mut doc)) = open_pdf(&turned_pdf(rotate, 0)) else {
+            return;
+        };
+        let field = doc.fields(0).unwrap().remove(0);
+        assert!(near(field.rect, expected), "{rotate}: {:?}", field.rect);
+        let drawn = red_box(&doc);
+        assert!(
+            near(field.rect, drawn),
+            "{rotate}: {:?} drawn {drawn:?}",
+            field.rect
+        );
+        assert_eq!(doc.links(0).unwrap()[0].rect, field.rect, "{rotate}");
+        assert_eq!(field.turn, rotate, "{rotate}");
+        assert_eq!(field.text_box(), (120.0, 30.0), "{rotate}");
+        let filled = doc
+            .fill(field.field, &FieldValue::Text("Ada".into()))
+            .unwrap();
+        assert_eq!(filled.areas, [(0, field.rect)], "{rotate}");
+    }
+    let turn = |rotate, mk| {
+        let (_dir, doc) = open_pdf(&turned_pdf(rotate, mk)).unwrap();
+        doc.fields(0).unwrap()[0].turn
+    };
+    assert_eq!(turn(90, 90), 0, "turned back by its own /MK /R");
+    assert_eq!(turn(0, 90), 270, "a quarter the other way");
+}

@@ -1498,6 +1498,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A click on a check box ticks or unticks it and a click on a radio button turns it on, and off again only where its group allows it.
   A click on a text field opens the Text tool's editor over it, in the field's face, size and colour as the page shows them, and `Return` on one line, `Ctrl+Return`, a click elsewhere or the keyboard going elsewhere fills the field in, while `Escape` leaves it as it was.
   The editor stays over the page until a tile shows the value, as a text typed onto the page does.
+- A field on a page turned by `/Rotate`, or shown from a box whose corner is not 0 0, is tinted, pointed at and clicked where the page draws it, and its editor turns as its appearance does, by the page's turn less the widget's own `/MK /R`, as pdf.js turns its fields with the page; a link there is followed where it shows too.
   A click on a combo box or a list box opens its options under it, a click on one picking it, and a list box that picks several ticks them, picked as they stand when the list closes.
   An editable combo box takes a text of its own in an entry above its options.
 - A fill writes what pdf.js writes on saving, the field's `/V`, `/AS` and `/I`, and an appearance of ours inside `/Tx BMC` with pdf.js's padding, a size of 0 fitted to the box, lines wrapped at spaces and a comb's characters a cell each.

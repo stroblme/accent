@@ -519,6 +519,7 @@ impl PdfTab {
             },
             multiline: *multiline,
             max_len: *max_len,
+            turn: field.turn,
         };
         let r = field.rect;
         let place = accent_drawio::Rect::new(
