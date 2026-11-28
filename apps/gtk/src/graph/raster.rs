@@ -618,11 +618,12 @@ impl Cells {
     }
 }
 
-/// The box of pixels `[left, top, right, bottom]` within `reach` of `c` on a canvas of `size`.
+/// The box of pixels `[left, top, right, bottom]` within `reach` of `c` on a canvas of `size`,
+/// empty for one off it.
 fn bounds(c: [f32; 2], reach: f32, size: [usize; 2]) -> [usize; 4] {
     let span = |c: f32, n: usize| {
-        let from = (c - reach).floor().max(0.0) as usize;
-        (from, ((c + reach).ceil().max(0.0) as usize).min(n))
+        let clamp = |v: f32| (v.max(0.0) as usize).min(n);
+        (clamp((c - reach).floor()), clamp((c + reach).ceil()))
     };
     let ((x0, x1), (y0, y1)) = (span(c[0], size[0]), span(c[1], size[1]));
     [x0, y0, x1, y1]
@@ -977,8 +978,9 @@ mod tests {
     /// one drawn with the links as the canvas's two paths, the lit node's over the others,
     /// whichever node is lit: one whose links cross others, none, and a hub linked to half the
     /// nodes, with arrows too, which add their heads. So is one that dims the rest otherwise,
-    /// puts another file in front, rings another node or comes in other colours. A crowded graph
-    /// on a small canvas, so that lit and other links meet as fully at many pixels.
+    /// puts another file in front, rings another node or comes in other colours, at a fit and
+    /// zoomed in past it. A crowded graph on a small canvas, so that lit and other links meet as
+    /// fully at many pixels.
     #[test]
     fn a_still_layout_draws_as_it_would_afresh() {
         let mut seed = 7u32;
@@ -1031,8 +1033,11 @@ mod tests {
                 accent: [0.0, 0.0, 1.0, 1.0],
             },
         };
-        let camera = Camera::fit(camera::shown(&at, &shown), [90.0, 70.0]);
-        let as_paths = |view: &View| {
+        let fit = Camera::fit(camera::shown(&at, &shown), [90.0, 70.0]);
+        // And zoomed in round the middle, so that nodes and links reach past every edge.
+        let mut close = fit;
+        close.zoom_at(2.0, [45.0, 35.0]);
+        let as_paths = |view: &View, camera: Camera| {
             let drawing = Drawing::new(&scene, view, camera);
             let mut px = Pixels::new(drawing.width, drawing.height);
             for (lit, a) in [
@@ -1051,7 +1056,10 @@ mod tests {
             px.data
         };
         // Over links kept from a settled layout, counted, and from a moving one, not.
-        for (arrows, settled) in [(false, true), (false, false), (true, true), (true, false)] {
+        let cases = [(false, true), (false, false), (true, true), (true, false)];
+        for (camera, (arrows, settled)) in
+            [fit, close].into_iter().flat_map(|c| cases.map(|a| (c, a)))
+        {
             let mut kept = Links::default();
             let first = view((Some((9, 0.35)), Some(3), Some(9), ink), arrows);
             draw(&scene, &first, camera, &mut kept, [false, settled]);
@@ -1074,8 +1082,8 @@ mod tests {
                 let view = view(looks, arrows);
                 let still = draw(&scene, &view, camera, &mut kept, [true, settled]);
                 assert!(
-                    still.data == as_paths(&view),
-                    "{looks:?}, settled {settled}"
+                    still.data == as_paths(&view, camera),
+                    "{looks:?}, settled {settled}, {camera:?}"
                 );
             }
         }
