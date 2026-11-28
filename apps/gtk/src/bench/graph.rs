@@ -1017,16 +1017,19 @@ async fn input(app: &Rc<App>, phase: &str, act: impl FnOnce()) {
 }
 
 /// `react`: `act(k)` on the settled graph, `count` times, each once the last one's picture was on
-/// screen: `hover` the pointer over one node after another, `keys` an arrow moving the keyboard's
-/// ring with no node under the pointer, so the file in front, the best-linked note, is lit, and
-/// `front` another node made the file in front. Prints how long until the worker's picture of
-/// each was on screen (`drawn_ms`), how long the worker took to draw them (`draw_ms`), and the
-/// main loop's worst gap meanwhile; an act that asks for no new picture, a node the pointer finds
-/// lit already say, is left out.
+/// screen, act `k` being of kind `kinds[k % kinds.len()]`: `hover` the pointer over one node after
+/// another, `keys` an arrow moving the keyboard's ring with no node under the pointer, so the file
+/// in front, the best-linked note, is lit, `front` another node made the file in front, and `pan`
+/// a pan of the canvas each followed by the pointer over a node there (`panned`). Prints a line a
+/// kind: how long until the worker's picture of each act was on screen (`drawn_ms`), how long the
+/// worker took to draw the pictures that landed meanwhile and how many there were (`draw_ms`,
+/// `draws`), the canvas's snapshots meanwhile (`snapshot_ms`), and the main loop's worst gap over
+/// them all; an act that asks for no new picture, a node the pointer finds lit already say, is
+/// left out.
 async fn react(
     app: &Rc<App>,
     case: &str,
-    what: &str,
+    kinds: &[&str],
     count: usize,
     act: impl Fn(&GraphTab, usize),
 ) {
@@ -1046,9 +1049,13 @@ async fn react(
         }
     });
     graph.take_draws();
+    graph.take_paints();
     let beat = super::native::Beat::start();
-    let mut drawn = Vec::new();
+    let mut drawn = vec![Vec::new(); kinds.len()];
+    let mut draws = vec![Vec::new(); kinds.len()];
+    let mut snapshots = vec![Vec::new(); kinds.len()];
     for k in 0..count {
+        let kind = k % kinds.len();
         let before = graph.serials().0;
         let t = Instant::now();
         act(&graph, k);
@@ -1058,36 +1065,41 @@ async fn react(
             glib::timeout_future(Duration::from_millis(1)).await;
             asked = Some(graph.serials().0).filter(|&s| s > before);
         }
-        let Some(asked) = asked else {
-            continue;
-        };
-        let shown = until("graph", "picture drawn", 5_000, || {
-            (frames.borrow().iter())
-                .find(|f| f.0 > t && f.1 >= asked)
-                .map(|f| f.0)
-        })
-        .await;
-        if let Some(at) = shown {
-            drawn.push((at - t).as_secs_f64() * 1e3);
+        if let Some(asked) = asked {
+            let shown = until("graph", "picture drawn", 5_000, || {
+                (frames.borrow().iter())
+                    .find(|f| f.0 > t && f.1 >= asked)
+                    .map(|f| f.0)
+            })
+            .await;
+            if let Some(at) = shown {
+                drawn[kind].push((at - t).as_secs_f64() * 1e3);
+            }
         }
+        draws[kind].extend(graph.take_draws());
+        snapshots[kind].extend(graph.take_paints());
     }
     let (worst, _) = beat.stop();
     clock.disconnect(hook);
-    println!(
-        "bench graph {what} {case} scale={} inputs={} drawn_ms={} draw_ms={} worst_ms={worst:.0} \
-         nodes={}",
-        app.window.scale_factor(),
-        drawn.len(),
-        spread(drawn.clone()),
-        spread(graph.take_draws()),
-        graph.node_count()
-    );
+    for (i, what) in kinds.iter().enumerate() {
+        println!(
+            "bench graph {what} {case} scale={} inputs={} drawn_ms={} draw_ms={} draws={} \
+             snapshot_ms={} worst_ms={worst:.0} nodes={}",
+            app.window.scale_factor(),
+            drawn[i].len(),
+            spread(drawn[i].clone()),
+            spread(draws[i].clone()),
+            draws[i].len(),
+            spread(snapshots[i].clone()),
+            graph.node_count()
+        );
+    }
 }
 
-/// [`react`]'s three cases over the settled graph: the pointer, the keyboard's ring, and the file
-/// in front, put back after.
+/// [`react`]'s cases over the settled graph: the pointer, the keyboard's ring, the file in front,
+/// put back after, and a pan before each move of the pointer, the graph fitted again after.
 async fn reactions(app: &Rc<App>, case: &str) {
-    react(app, case, "hover", 20, |graph, k| {
+    react(app, case, &["hover"], 20, |graph, k| {
         graph.bench_input(3 * k + 2)
     })
     .await;
@@ -1103,16 +1115,22 @@ async fn reactions(app: &Rc<App>, case: &str) {
         gdk::Key::Left,
         gdk::Key::Up,
     ];
-    react(app, case, "keys", 12, |graph, k| {
+    react(app, case, &["keys"], 12, |graph, k| {
         graph.press_key(arrows[k % 4])
     })
     .await;
     let front = graph.front();
-    react(app, case, "front", 6, |graph, k| {
+    react(app, case, &["front"], 6, |graph, k| {
         graph.bench_front(7 * k + 1)
     })
     .await;
     graph.bench_set_front(front);
+    // Input 3j pans, input 3j + 2 puts the pointer over node 3j + 2.
+    react(app, case, &["pan", "panned"], 16, |graph, k| {
+        graph.bench_input(3 * k + 2 * (k % 2))
+    })
+    .await;
+    graph.fit();
 }
 
 fn command(app: &App, action: &str) {
@@ -1197,6 +1215,7 @@ async fn measure(app: &Rc<App>, case: &str, budget: Budget, act: impl FnOnce()) 
         return;
     };
     let snapshots = graph.take_paints();
+    let draws = graph.take_draws();
     let frames_ms = frame_ms.take();
     let frame_median = median(frames_ms.clone());
     let since = |at: Option<Instant>| at.map_or(-1.0, |at| (at - t).as_secs_f64() * 1000.0);
@@ -1220,7 +1239,7 @@ async fn measure(app: &Rc<App>, case: &str, budget: Budget, act: impl FnOnce()) 
     println!(
         "bench graph {case} scale={} was={was} nodes={} links={} first_paint_ms={:.0} \
          first_snapshot_ms={first_snapshot_ms:.0} query_ms={query_ms:.0} settle_ms={:.0} \
-         frames={frames} snapshot_ms={} frame_ms={} draw_ms={} act_ms={act_ms:.0} \
+         frames={frames} snapshot_ms={} frame_ms={} draw_ms={} draws={} act_ms={act_ms:.0} \
          landing_ms={landing_ms:.1} diff_ms={diff_ms:.1} queries={} worst_ms={worst:.0} \
          busy_ms={busy:.0} cpu_ms={cpu:.0} wait_ms={wait:.0} rss_mb={} loading={} budget={}",
         app.window.scale_factor(),
@@ -1230,7 +1249,8 @@ async fn measure(app: &Rc<App>, case: &str, budget: Budget, act: impl FnOnce()) 
         settled.unwrap_or(-1.0),
         spread(snapshots),
         spread(frames_ms),
-        spread(graph.take_draws()),
+        spread(draws.clone()),
+        draws.len(),
         graph.questions() - asked,
         super::notebook::rss_mb(),
         crate::loading::SHOWN.load(std::sync::atomic::Ordering::Relaxed) - loading,
