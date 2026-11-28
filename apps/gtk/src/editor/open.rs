@@ -741,4 +741,54 @@ fn connect_view(tab: &Rc<Tab>) {
         move |_| tab.clear_follow()
     ));
     tab.view.add_controller(motion);
+
+    // GTK brings the caret into view after a key as though the sticky title were not over the
+    // top of the view, so the tab brings it again with the title in mind (`Tab::clear_title`):
+    // after a move by a key, and after a press that typed. A page's move keeps the caret where it
+    // was on screen, and a jump or the find bar places the caret where it means to, so neither is
+    // touched.
+    tab.view.connect_local(
+        "move-cursor",
+        true,
+        glib::clone!(
+            #[weak(rename_to = tab)]
+            tab,
+            #[upgrade_or]
+            None,
+            move |values| {
+                let step = values[1].get::<gtk::MovementStep>().ok();
+                if !matches!(
+                    step,
+                    Some(gtk::MovementStep::Pages | gtk::MovementStep::HorizontalPages)
+                ) {
+                    tab.clear_title();
+                }
+                None
+            }
+        ),
+    );
+    // Added after the key chain (`keys`), so GTK offers it each press first; it claims none.
+    let typed = gtk::EventControllerKey::new();
+    typed.set_propagation_phase(gtk::PropagationPhase::Capture);
+    typed.connect_key_pressed(glib::clone!(
+        #[weak(rename_to = tab)]
+        tab,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
+        move |_, _, _, _| {
+            // Once the press is handled, which edits and asks for the caret within it, and ahead
+            // of the frame, so GTK's reveal is replaced before it is drawn.
+            let (weak, edits) = (Rc::downgrade(&tab), tab.save.edits.get());
+            glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+                if let Some(tab) = weak.upgrade()
+                    && tab.save.edits.get() != edits
+                {
+                    tab.clear_title();
+                }
+                glib::ControlFlow::Break
+            });
+            glib::Propagation::Proceed
+        }
+    ));
+    tab.view.add_controller(typed);
 }

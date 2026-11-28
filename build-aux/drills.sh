@@ -852,6 +852,25 @@ drill_outline_hover() {
 		'bench outline hover hover.md away thumb=None row="Short" drawn=Some(false) left_matched=Some(true)'
 }
 
+# A note's caret line kept out from under its sticky heading after a key typed with the caret above
+# the view, with the heading up then or only once the caret's line is at the top, Up onto the line
+# under the heading and a held Up past the top of the view, with GTK's scroll animations off and
+# on, the held Up clear on every frame while they are off. Page Up keeps the caret where it was on
+# screen, and an edit not typed leaves the view where it was (DESIGN.md, Editor).
+drill_sticky() {
+	launch 90 ACCENT_BENCH_STICKY=1 >"$dir/sticky"
+	for animate in false true; do
+		for case in typed unpinned up held; do
+			grep -q "^bench sticky $case animate=$animate .*clear=true " "$dir/sticky" ||
+				{ cat "$dir/sticky"; return 1; }
+		done
+	done
+	grep -q '^bench sticky held animate=false hidden=0 ' "$dir/sticky" &&
+		grep -q '^bench sticky unpinned animate=false before=false ' "$dir/sticky" &&
+		grep -q '^bench sticky page moved=true kept=true ' "$dir/sticky" &&
+		grep -qx 'bench sticky edit scrolled=false' "$dir/sticky" || { cat "$dir/sticky"; return 1; }
+}
+
 # A zoom while the view still coasts from a fling, whose offset GTK writes every frame in the pixels
 # of the zoom it began at: each kept what it keeps, by a pinch, Ctrl+wheel and the chord alike
 # (DESIGN.md, Zoom).

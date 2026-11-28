@@ -558,6 +558,21 @@ impl Tab {
         self.sticky_bar.is_visible()
     }
 
+    /// While the sticky title is up, what it says, where the caret's line starts and where the
+    /// title ends, in the view's pixels. Only `ACCENT_BENCH_STICKY` reads it.
+    #[cfg(feature = "bench")]
+    pub fn caret_by_title(&self) -> Option<(String, i32, i32)> {
+        if !self.sticky_bar.is_visible() {
+            return None;
+        }
+        let caret = (self.view).iter_location(&self.buffer.iter_at_mark(&self.buffer.get_insert()));
+        let (_, top) =
+            (self.view).buffer_to_window_coords(gtk::TextWindowType::Widget, 0, caret.y());
+        let title = self.sticky_bar.compute_bounds(&self.view)?;
+        let end = (title.y() + title.height()).round() as i32;
+        Some((self.sticky.text().to_string(), top, end))
+    }
+
     /// Which line the gutter drew the caret's highlight on when it last painted, 0-based. Beside
     /// the caret's own line this says whether the column is following it; `ACCENT_BENCH_DIAG`
     /// prints the pair.
@@ -639,6 +654,56 @@ impl Tab {
         sticky_opener(top, heading, fence)
     }
 
+    /// The line the sticky title pins while `first` is the top line: the opening of the
+    /// innermost block it is in whose opening line is above it.
+    fn sticky_line(&self, first: gtk::TextIter) -> Option<i32> {
+        let top = first.line();
+        match self.flavour() {
+            Flavour::Note(_) => self.sticky_note_line(first, top),
+            Flavour::Code => {
+                lang::innermost(&self.lang.symbols(), top.max(0) as u32).map(|line| line as i32)
+            }
+            Flavour::Csv(_) => None,
+        }
+    }
+
+    /// Keep the caret's line clear of the sticky title once a key has moved the caret or typed
+    /// at it. GTK brings the caret into view as though the title were not there, so a line above
+    /// the view, or the one a key moved up onto, ends behind it. Where the title is up now, or
+    /// will be with the caret's line at the top, the caret is brought into view again that far
+    /// below the top: GTK's own minimal scroll with a margin, which replaces GTK's whether that
+    /// is still to come, under way or done.
+    // ponytail: GTK keeps the margin, a share of the view, at the sides as well, so a caret near
+    // a side of an unwrapped line is moved in by as much. Setting the adjustment ourselves would
+    // be exact, but it would cut GTK's glide short instead of carrying it on.
+    pub(super) fn clear_title(&self) {
+        if matches!(self.flavour(), Flavour::Csv(_)) || self.comparing.borrow().is_some() {
+            return;
+        }
+        let insert = self.buffer.get_insert();
+        let caret = self.buffer.iter_at_mark(&insert);
+        if !self.sticky_bar.is_visible() && self.sticky_line(caret).is_none() {
+            return;
+        }
+        let (at, visible) = (self.view.iter_location(&caret), self.view.visible_rect());
+        let reserve = self.title_height();
+        if at.y() >= visible.y() + reserve || visible.height() <= 0 {
+            return;
+        }
+        // GTK truncates the margin to whole pixels.
+        let margin = (f64::from(reserve) + 0.5) / f64::from(visible.height());
+        if margin < 0.5 {
+            self.view.scroll_to_mark(&insert, margin, false, 0.0, 0.0);
+        }
+    }
+
+    /// The sticky title's height, its rule's included, whether it is up or not.
+    fn title_height(&self) -> i32 {
+        std::iter::successors(self.sticky_bar.first_child(), |w| w.next_sibling())
+            .map(|w| w.measure(gtk::Orientation::Vertical, -1).1)
+            .sum()
+    }
+
     /// Pin the enclosing block's opening line after it scrolls out of view.
     ///
     /// Note headings and fences use existing tag-toggle indices, avoiding a parse or backward
@@ -661,15 +726,7 @@ impl Tab {
             return;
         }
         let (first, _) = self.view.line_at_y(self.view.visible_rect().y());
-        let top = first.line();
-        let line = match self.flavour() {
-            Flavour::Note(_) => self.sticky_note_line(first, top),
-            Flavour::Code => {
-                lang::innermost(&self.lang.symbols(), top.max(0) as u32).map(|line| line as i32)
-            }
-            Flavour::Csv(_) => None,
-        };
-        let Some(line) = line else {
+        let Some(line) = self.sticky_line(first) else {
             self.sticky_bar.set_visible(false);
             return;
         };

@@ -74,6 +74,7 @@ mod shells;
 mod shots;
 mod sort;
 mod start;
+mod sticky;
 mod style;
 mod suggest;
 mod surfaces;
@@ -261,6 +262,8 @@ use user_commands::bench_commands;
 /// - `ACCENT_BENCH_COAST=1`: a zoom while the scrolled window coasts from a fling, in a diagram,
 ///   an image, a notebook, a note and its preview, by pinch, Ctrl+wheel and chord
 ///   (`coast::bench_coast`). Writes `coast.*` into a scratch vault.
+/// - `ACCENT_BENCH_STICKY=1`: a note's caret line kept out from under its sticky heading after
+///   keys typed through XTEST (`sticky::bench_sticky`). Writes `Sticky.md` into a scratch vault.
 /// - `ACCENT_BENCH_TERM=1`: shell titles and saved terminal sessions.
 /// - `ACCENT_BENCH_LINKS=1`: a shell's file links lit and opened through XTEST, under a scratch
 ///   HOME (`links::bench_links`).
@@ -569,6 +572,10 @@ pub fn install_bench_hooks(app: &Rc<App>) {
     }
     if std::env::var_os("ACCENT_BENCH_COAST").is_some() {
         return coast::bench_coast(app);
+    }
+    if std::env::var_os("ACCENT_BENCH_STICKY").is_some() {
+        scratch_only(app, "ACCENT_BENCH_STICKY");
+        return sticky::bench_sticky(app);
     }
     if std::env::var_os("ACCENT_BENCH_RETYPE").is_some() {
         scratch_only(app, "ACCENT_BENCH_RETYPE");

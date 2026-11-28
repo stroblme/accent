@@ -772,6 +772,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A code tab's are the language layer's symbols, a source file's functions and types, each pinned at the line of its name rather than where the server's range starts, which may be a doc comment (`lang::innermost`); a CSV tab has none.
   A plain label in the document font, aligned with the text, a fence's opening line on the wash the code under it has, on a `.view` box with a rule under it.
   Its rule keeps 6 px off the pane's sides, as every line across a tab does (Colour).
+  Once the view comes to rest after a key that moves the caret or types at it, the caret's line is clear of the title.
+  GTK brings the caret into view as though nothing lay over the view, so wherever the title is up, or will be once the caret's line is at the top, the tab brings the caret in again that far below the top, in GTK's own glide.
+  Page Up and Page Down keep the caret where it was on screen, and a jump or the find bar places it as it means to, so neither is touched.
 - **The minimap** (off by default: Minimap in Preferences, or Toggle Minimap) stands in for the vertical scrollbar, as VS Code's does, so the column loses width once.
   It is ours (`minimap/`), 100 px wide: a bar per word, a pixel per character and two per row, in the foreground at 45 %; a dimmer tone where the editor dims the text (markup, quotes, done tasks, a code comment) and the accent where it writes in the accent (a note's links and tags) and, in code, on a keyword: a tag whose look is the style scheme's keyword or statement style, GtkSourceView's highlighting tags having no names.
   No other syntax colour.
