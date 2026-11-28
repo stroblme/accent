@@ -85,6 +85,18 @@ impl Style {
         Style::parse(&lines.collect::<Vec<_>>().join(";"))
     }
 
+    /// What of the style typed over `had` reads as written: without a bare name that is no named
+    /// style ([`keys::NAMED`]) and that `had` does not carry, a key whose `=` is still to come.
+    pub fn settled(&self, had: &Style) -> Style {
+        let read = |(k, v): &&(String, Option<String>)| {
+            v.is_some() || keys::NAMED.contains(&k.as_str()) || had.names(k)
+        };
+        Style {
+            items: self.items.iter().filter(read).cloned().collect(),
+            leading_semicolon: self.leading_semicolon,
+        }
+    }
+
     /// Whether the style carries the named style `name` (`text`, `ellipse`) as a bare token.
     pub fn names(&self, name: &str) -> bool {
         self.items.iter().any(|(k, v)| k == name && v.is_none())
@@ -759,6 +771,20 @@ mod tests {
         assert_eq!(
             Style::from_lines("image=data:image/png;base64,iVBOR=").to_string(),
             "image=data:image/png,iVBOR=;"
+        );
+    }
+
+    #[test]
+    fn a_name_typed_on_its_way_to_a_key_is_not_yet_read() {
+        let had = Style::parse("rounded=1;mine;");
+        let settled = |typed: &str| Style::from_lines(typed).settled(&had).to_string();
+        assert_eq!(settled("rounded=1\nmine\nfil"), "rounded=1;mine;");
+        assert_eq!(settled("rounded=1\nfillColor"), "rounded=1;");
+        // A key with its `=`, a named style and an unknown name the cell had all read.
+        assert_eq!(settled("rounded=1\nfil=1"), "rounded=1;fil=1;");
+        assert_eq!(
+            settled("ellipse\nrounded=1\nmine"),
+            "ellipse;rounded=1;mine;"
         );
     }
 

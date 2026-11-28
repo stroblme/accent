@@ -1,8 +1,9 @@
 //! The style editor on the sample: Edit Style opens a tab of the cell's style an item a line,
-//! what is typed there reaches the cell once typing pauses, a change elsewhere shows in the tab,
-//! Edit Style again comes back to it, completion offers keys and values, the star sets and clears
-//! the Default Style, Save writes no file and the session keeps no tab, and the tab closes with
-//! its cell and, what was typed handed over first, with its diagram.
+//! what is typed there reaches the cell once typing pauses, a name on its way to a key waiting
+//! for its `=`, a change elsewhere shows in the tab, Edit Style again comes back to it,
+//! completion offers keys and values, the star sets and clears the Default Style, Save writes no
+//! file and the session keeps no tab, and the tab closes with its cell and, what was typed handed
+//! over first, with its diagram.
 
 use super::*;
 
@@ -104,6 +105,32 @@ pub(super) fn style(app: &Rc<App>, rel: &str) {
             style("a"),
             tab.history()
         );
+
+        // A name typed by XTEST on its way to a key waits through the pause for its `=`, and the
+        // key once whole lands as one step.
+        editor.view.grab_focus();
+        editor.buffer.place_cursor(&editor.buffer.end_iter());
+        if let Some(at) = on_screen(&app, &editor.view, 20.0, 20.0) {
+            let xtest = super::super::git::xtest;
+            xtest(&format!(
+                "move {at}; focus; key Return; type das; sleep 0.7"
+            ))
+            .await;
+            println!(
+                "bench diagram style half typed a={:?} history={:?}",
+                style("a"),
+                tab.history()
+            );
+            xtest("type hed; key equal; type 1; sleep 0.7").await;
+            println!(
+                "bench diagram style keyed a={:?} history={:?}",
+                style("a"),
+                tab.history()
+            );
+            tab.undo();
+            glib::timeout_future(Duration::from_millis(100)).await;
+            println!("bench diagram style keyed undone a={:?}", style("a"));
+        }
 
         // A key typed, then the pause that applies it as one step.
         let mut end = editor.buffer.end_iter();

@@ -1,9 +1,9 @@
 //! The style editor: a text tab over one cell's style, an item a line (DESIGN.md, Diagram).
 //!
 //! The tab is an editor tab over no file ([`editor::Scratch`]): what is typed reaches the cell
-//! once typing has paused ([`editor::scratch`]), as one undo step, and what changes the cell
-//! elsewhere shows in the tab unless something typed there is still on its way. It closes with
-//! its cell and with its diagram.
+//! once typing has paused ([`editor::scratch`]), as one undo step, a name on its way to a key
+//! left out, and what changes the cell elsewhere shows in the tab unless something typed there
+//! is still on its way. It closes with its cell and with its diagram.
 
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -83,10 +83,13 @@ impl DiagramTab {
     }
 
     /// Write the editor's `text` to the cell at `place` as one step, unless it reads as the style
-    /// the cell has.
+    /// the cell has once a key still being typed is left out ([`Style::settled`]).
     fn apply_style(self: &Rc<Self>, place: &Place, text: &str) {
-        let style = Style::from_lines(text);
-        if self.style_of(place).is_none_or(|(_, had)| had == style) {
+        let Some((_, had)) = self.style_of(place) else {
+            return;
+        };
+        let style = Style::from_lines(text).settled(&had);
+        if had == style {
             return;
         }
         let index = {
@@ -209,7 +212,7 @@ impl App {
                 continue;
             };
             tab.set_scratch_name(&diagram.style_title(&name));
-            if !tab.save.modified.get() && Style::from_lines(&tab.text()) != style {
+            if !tab.save.modified.get() && Style::from_lines(&tab.text()).settled(&style) != style {
                 let caret = editor::caret(&tab.buffer).offset();
                 tab.set_text(&style.lines());
                 let caret = tab

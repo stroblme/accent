@@ -787,7 +787,7 @@ drill_shape_tool() {
 }
 
 # The style editor: Edit Style's tab of a cell's style, what is typed reaching the cell after the
-# pause, the diagram's Undo showing in the tab, completion, the star's state, Save and the session
+# pause, a name on its way to a key waiting for its `=`, the diagram's Undo showing in the tab, completion, the star's state, Save and the session
 # leaving no trace of it, and the tab closing with its cell and with its diagram (DESIGN.md,
 # Diagram).
 drill_diagram_style() {
@@ -798,6 +798,9 @@ drill_diagram_style() {
 		'bench diagram style complete "fil" rows=["fillColor", "fillOpacity"]' \
 		'bench diagram style complete "shape=ell" rows=["ellipse", "doubleEllipse"]' \
 		'bench diagram style untouched a=Some("rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;") history=(false, false)' \
+		'bench diagram style half typed a=Some("rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;") history=(false, false)' \
+		'bench diagram style keyed a=Some("rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;dashed=1;") history=(true, false)' \
+		'bench diagram style keyed undone a=Some("rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;")' \
 		'bench diagram style typing a=Some("rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;")' \
 		'bench diagram style applied a=Some("rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;shadow=1;") history=(true, false)' \
 		'bench diagram style undone text="rounded=1\nwhiteSpace=wrap\nhtml=1\nfillColor=#dae8fc\nstrokeColor=#6c8ebf"' \
