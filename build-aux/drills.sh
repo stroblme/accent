@@ -814,15 +814,20 @@ drill_diagram_style() {
 		'bench diagram style closed editors=0 written=true'
 }
 
-# The Properties pane's geometry rows on the sample by XTEST: a width typed for two shapes, and X
-# typed shown on the canvas as it is typed and landing with Return as one step (DESIGN.md, Diagram).
+# The Properties pane's geometry rows on the sample by XTEST: a width typed for two shapes, X typed
+# shown on the canvas as it is typed and landing with Return as one step, and the keyboard passing
+# through a shape's X and Y and a free line end's writing nothing (DESIGN.md, Diagram).
 drill_diagram_props() {
 	launch 120 ACCENT_BENCH_DIAGRAM=props:props.drawio >"$dir/props"
 	has "$dir/props" \
 		'bench diagram props many typed f=Some(Rect { x: 100.0, y: 380.0, w: 170.0, h: 80.0 }) m=Some(Rect { x: 100.0, y: 300.0, w: 170.0, h: 30.0 })' \
 		'bench diagram props live typed held=Some("Resize { id: \"m\", rect: Rect { x: 333.0, y: 300.0, w: 80.0, h: 30.0 }, alone: false }") model=Some(Rect { x: 130.0, y: 300.0, w: 80.0, h: 30.0 })' \
 		'bench diagram props live entered held=None model=Some(Rect { x: 333.0, y: 300.0, w: 80.0, h: 30.0 })' \
-		'bench diagram props live typed_undone=true'
+		'bench diagram props live typed_undone=true' \
+		'bench diagram props passed through rows=[Some("100"), Some("299.53"), Some("80.25"), Some("30")] kept=true' \
+		'bench diagram props passed through undone=true' \
+		'bench diagram props ends passed through rows=[Some("600"), Some("100"), Some("700.13"), Some("150.38")] kept=true' \
+		'bench diagram props ends passed through undone=true'
 }
 
 # Ctrl+V with a browser's HTML on the clipboard, and Paste as Plain Text, in a note (beside its code

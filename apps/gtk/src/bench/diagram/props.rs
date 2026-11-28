@@ -783,6 +783,24 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
                 tab.frame_of("m") == settled
             );
         }
+        // The keyboard passing through X and Y of m, placed finer than they show, writes nothing:
+        // m stays where it is, and Undo takes back what placed it.
+        let fine = accent_drawio::Rect::new(100.0, 299.527, 80.25, 30.0);
+        tab.edit(|e, page| e.resize(page, "m", fine, false));
+        if let Some(at) = x_field().await {
+            let steps = format!("move {at}; focus; down; up; key Tab; key Tab");
+            super::super::git::xtest(&steps).await;
+            println!(
+                "bench diagram props passed through rows={:?} kept={}",
+                rows(),
+                tab.frame_of("m") == Some(fine)
+            );
+            tab.undo();
+            println!(
+                "bench diagram props passed through undone={}",
+                tab.frame_of("m") == settled
+            );
+        }
         tab.key_target().grab_focus();
 
         // An arrow's line takes the outline's rows, and the file keeps what they write. A spin
@@ -1279,6 +1297,23 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
             println!("bench diagram props ends saved target={saved:?}");
             tab.undo();
             println!("bench diagram props ends undone={}", ends(&flex) == typing);
+            // The keyboard passing through End X and Y, the end placed finer than they show,
+            // writes nothing, as through a shape's.
+            let fine = accent_drawio::Point::new(700.125, 150.375);
+            tab.edit(|e, page| e.place_end(page, &flex, false, fine));
+            let placed = ends(&flex);
+            let steps = format!("move {at}; focus; down; up; key Tab; key Tab");
+            super::super::git::xtest(&steps).await;
+            println!(
+                "bench diagram props ends passed through rows={:?} kept={}",
+                end_rows(),
+                ends(&flex) == placed
+            );
+            tab.undo();
+            println!(
+                "bench diagram props ends passed through undone={}",
+                ends(&flex) == typing
+            );
         }
         tab.key_target().grab_focus();
         let before = ends(&flex);

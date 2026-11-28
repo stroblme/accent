@@ -640,6 +640,14 @@ fn combo(title: &str, labels: &[&str]) -> adw::ComboRow {
 /// typed ends it, the number landing on every cell, even where it is the first one's own value,
 /// which the spin button takes for no change.
 fn spin(title: &str, range: (f64, f64, f64)) -> adw::SpinRow {
+    let row = spin_row(title, range);
+    row.connect_input(read_mixed);
+    row
+}
+
+/// [`spin`] without what reads its text back, for a row that reads it its own way
+/// ([`coordinate`]).
+fn spin_row(title: &str, range: (f64, f64, f64)) -> adw::SpinRow {
     let row = adw::SpinRow::with_range(range.0, range.1, range.2);
     row.set_title(title);
     row.connect_output(|row| {
@@ -648,21 +656,6 @@ fn spin(title: &str, range: (f64, f64, f64)) -> adw::SpinRow {
             row.set_text("");
         }
         empty
-    });
-    row.connect_input(|row| {
-        if !mixed(row) {
-            return None;
-        }
-        let Ok(typed) = row.text().trim().parse::<f64>() else {
-            return Some(Ok(row.value()));
-        };
-        let range = row.adjustment();
-        let typed = typed.clamp(range.lower(), range.upper());
-        set_mixed(row, false);
-        if typed == row.value() {
-            row.notify("value");
-        }
-        Some(Ok(typed))
     });
     row.connect_value_notify(|row| {
         if mixed(row) {
@@ -673,20 +666,47 @@ fn spin(title: &str, range: (f64, f64, f64)) -> adw::SpinRow {
     row
 }
 
+/// What a [`spin`] row's text reads as while the row is mixed; `None` leaves it to GTK.
+fn read_mixed(row: &adw::SpinRow) -> Option<Result<f64, ()>> {
+    if !mixed(row) {
+        return None;
+    }
+    let Ok(typed) = row.text().trim().parse::<f64>() else {
+        return Some(Ok(row.value()));
+    };
+    let range = row.adjustment();
+    let typed = typed.clamp(range.lower(), range.upper());
+    set_mixed(row, false);
+    if typed == row.value() {
+        row.notify("value");
+    }
+    Some(Ok(typed))
+}
+
 /// A row of the geometry or a corner's size: whole units a step, fractions kept, shown as the
 /// file writes them to a hundredth of a step, so a folder's share stepped by hundredths shows
-/// four places and the text the row reads back as the keyboard leaves it is its value.
+/// four places. The text it shows reads back as the value itself, so the keyboard passing
+/// through writes nothing, where GTK would read the rounded number back.
 /// Not numeric: GTK's numeric filter lets in only the locale's decimal point, so under a comma
 /// locale it refused the whole `499.53` and left the row empty, while GTK reads the point back
 /// under any locale (`g_strtod`).
 fn coordinate(title: &str, low: f64) -> adw::SpinRow {
-    let row = spin(title, (low, 1e6, 1.0));
+    let row = spin_row(title, (low, 1e6, 1.0));
     row.set_digits(2);
     row.set_numeric(false);
-    row.connect_output(|row| {
+    let shown = |row: &adw::SpinRow| {
         let places = 100.0 / row.adjustment().step_increment();
-        row.set_text(&number((row.value() * places).round() / places));
+        number((row.value() * places).round() / places)
+    };
+    row.connect_output(move |row| {
+        row.set_text(&shown(row));
         true
+    });
+    row.connect_input(move |row| {
+        if !mixed(row) && row.text().trim() == shown(row) {
+            return Some(Ok(row.value()));
+        }
+        read_mixed(row)
     });
     row
 }
