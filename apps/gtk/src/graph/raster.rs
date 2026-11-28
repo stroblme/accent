@@ -5,13 +5,16 @@
 //! best-linked note and over 20 s for the whole vault's 49k (AMCOMP, 2026-11-21).
 //!
 //! The links are the costly part, and a still layout's pictures share them ([`Links`]): a picture
-//! that only lights another node draws that node's links and every node again over the links'
-//! coverage, and one that only rings or accents another node draws every node again.
+//! that only lights another node draws that node's links again over the links' coverage. It starts
+//! from the last picture and draws again only the cells where the two differ, those the lit node's
+//! links reach in either and those round a node drawn otherwise, every link and shape there in
+//! the same order as afresh, so a picture that rings or accents another node draws a few cells.
 //!
 //! Coordinates are device pixels, `y` down, with a pixel's centre at `+0.5`. Colours are
 //! straight RGBA in `0..=1`, as `gdk::RGBA` holds them.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::camera::{self, Camera};
 use super::model::{self, Paint};
@@ -21,7 +24,8 @@ use crate::theme;
 pub type Rgba = [f32; 4];
 
 /// The side of the cells, in pixels, in which the other links are drawn again where only the lit
-/// node's links cover a pixel as fully as every link does.
+/// node's links cover a pixel as fully as every link does, and in which a still picture differs
+/// from the last.
 const CELL: usize = 16;
 
 /// An arrow's head, in the layout's units as a node's radius is: how long, and how far it reaches
@@ -79,6 +83,7 @@ pub struct Scene<'a> {
     pub shown: &'a [bool],
 }
 
+#[derive(Clone)]
 pub struct Pixels {
     pub width: usize,
     pub height: usize,
@@ -103,7 +108,7 @@ struct Coverage {
 /// cover each pixel that fully, `counted`. With it the lit node's links (`lit`) and the other
 /// links (`rest`), of the node `lit_for` and kept for the next picture lighting it too: drawn
 /// afresh, `rest` holds every other link, and drawn over the links kept, only what every link's
-/// coverage leaves unknown.
+/// coverage leaves unknown. And the last picture of the settled layout (`last`).
 #[derive(Default)]
 pub struct Links {
     all: Coverage,
@@ -114,23 +119,61 @@ pub struct Links {
     lit_for: Option<usize>,
     /// The cells `rest` is drawn in, a row of `width / CELL` rounded up at a time.
     cells: Vec<bool>,
+    last: Last,
+}
+
+/// A picture of the settled layout, none while it moves, shared with the texture showing it, and
+/// what it was drawn with: which nodes were in the lit node's neighbourhood, the file in front,
+/// the node ringed, how much the rest was dimmed, and the colours.
+#[derive(Default)]
+struct Last {
+    picture: Option<Arc<Pixels>>,
+    near: Vec<bool>,
+    front: Option<usize>,
+    current: Option<usize>,
+    dim: Option<f32>,
+    colours: Option<Colours>,
+}
+
+/// The cells of a picture, [`CELL`] pixels a side, marked where it differs from the last.
+struct Cells {
+    width: usize,
+    cols: usize,
+    rows: usize,
+    marked: Vec<bool>,
 }
 
 /// The graph in `scene` drawn as `view` asks, at `camera`, which is the view's own unless it is
 /// fitting. `links` holds every link's coverage, drawn afresh unless `still` says it was drawn
 /// for these places, links, camera and canvas, and counted for the pictures to come if the
-/// layout has `settled`.
+/// layout has `settled`, as the picture is kept.
 pub fn draw(
     scene: &Scene,
     view: &View,
     camera: Camera,
     links: &mut Links,
     [still, settled]: [bool; 2],
-) -> Pixels {
+) -> Arc<Pixels> {
     let drawing = Drawing::new(scene, view, camera);
-    let mut px = Pixels::new(drawing.width, drawing.height);
-    drawing.links(&mut px, links, [still, settled]);
-    drawing.nodes(&mut px);
+    let (width, height) = (drawing.width, drawing.height);
+    // A still picture in the last one's colours and dimming starts from it.
+    let fits = still && links.last.fits(&drawing);
+    let mut changed = fits.then(|| Cells::new(width, height));
+    if drawing.cover(links, [still, settled], changed.as_mut()) {
+        changed = None;
+    }
+    let last = links.last.picture.take().filter(|_| changed.is_some());
+    let mut px = match (changed.as_mut(), last) {
+        (Some(cells), Some(last)) => {
+            drawing.mark_nodes(&links.last, cells);
+            Arc::unwrap_or_clone(last)
+        }
+        _ => Pixels::new(width, height),
+    };
+    drawing.paint_links(&mut px, links, changed.as_ref());
+    drawing.nodes(&mut px, changed.as_ref());
+    let px = Arc::new(px);
+    links.last.keep(&px, &drawing, settled);
     px
 }
 
@@ -240,15 +283,20 @@ impl<'a> Drawing<'a> {
         rows
     }
 
-    /// The links over the pixels, the other links in the edges' alpha and the lit node's over
-    /// them in the faint one, as the canvas's two paths of them were drawn. Drawn afresh, each
-    /// link goes into the lit node's links or the others', and every link's coverage is theirs
-    /// together, counted too once the layout has `settled`. Over counted links kept from a `still`
-    /// picture lighting another node, that node's links alone are drawn. Where they cover a pixel
-    /// less than every link does, or another line covers it as fully, the other links cover it as
-    /// every link does, and elsewhere on them the other links' coverage is not known, so they are
-    /// drawn again in the cells holding such pixels.
-    fn links(&self, px: &mut Pixels, links: &mut Links, [still, settled]: [bool; 2]) {
+    /// The links' coverage. Drawn afresh, each link goes into the lit node's links or the
+    /// others', and every link's coverage is theirs together, counted too once the layout has
+    /// `settled`. Over counted links kept from a `still` picture lighting another node, that
+    /// node's links alone are drawn. Where they cover a pixel less than every link does, or
+    /// another line covers it as fully, the other links cover it as every link does, and elsewhere
+    /// on them the other links' coverage is not known, so they are drawn again in the cells
+    /// holding such pixels. The cells the lit node's links reach, before and now, are marked
+    /// `changed`. Whether the links were drawn afresh.
+    fn cover(
+        &self,
+        links: &mut Links,
+        [still, settled]: [bool; 2],
+        mut changed: Option<&mut Cells>,
+    ) -> bool {
         let (width, height) = (self.width, self.height);
         let never = |_: [usize; 2], _: [usize; 2]| false;
         let Links {
@@ -259,9 +307,11 @@ impl<'a> Drawing<'a> {
             rest,
             lit_for,
             cells,
+            ..
         } = links;
         let node = self.light.map(|l| l.node);
-        if !still || (*lit_for != node && !*counted) {
+        let afresh = !still || (*lit_for != node && !*counted);
+        if afresh {
             for cover in [&mut *all, &mut *lit, &mut *rest] {
                 cover.reset(width, height);
             }
@@ -296,6 +346,14 @@ impl<'a> Drawing<'a> {
             }
             *lit_for = node;
         } else if *lit_for != node {
+            if let Some(changed) = changed.as_deref_mut() {
+                let from = lit.rows.start * width;
+                for (at, &t) in (from..).zip(&lit.data[from..lit.rows.end * width]) {
+                    if t > 0 {
+                        changed.mark_at(at);
+                    }
+                }
+            }
             // `rest` counts, for now, the lit lines covering a pixel as fully as every link does.
             lit.reset(width, height);
             rest.reset(width, height);
@@ -319,6 +377,11 @@ impl<'a> Drawing<'a> {
                 for x in 0..width {
                     let at = y * width + x;
                     let (t, k) = (lit.data[at], all.data[at]);
+                    if t > 0
+                        && let Some(changed) = changed.as_deref_mut()
+                    {
+                        changed.mark_at(at);
+                    }
                     if t == 0 || t < k {
                         continue;
                     }
@@ -359,6 +422,15 @@ impl<'a> Drawing<'a> {
             }
             *lit_for = node;
         }
+        afresh
+    }
+
+    /// The links over the pixels, the other links in the edges' alpha and the lit node's over
+    /// them in the faint one, as the canvas's two paths of them were drawn: every row they reach,
+    /// or only the cells `clip` marks.
+    fn paint_links(&self, px: &mut Pixels, links: &Links, clip: Option<&Cells>) {
+        let Links { all, lit, rest, .. } = links;
+        let width = self.width;
         // Over nothing, a coat of the other links depends on their coverage alone.
         let ink = self.view.colours.ink;
         let edge = premultiplied(alpha(ink, theme::GRAPH_EDGE_ALPHA));
@@ -368,26 +440,57 @@ impl<'a> Drawing<'a> {
             blend(&mut px, edge, k as f32 / 255.0);
             px
         });
-        let (from, to) = (all.rows.start * width, all.rows.end * width);
-        let (pixels, _) = px.data[from * 4..to * 4].as_chunks_mut::<4>();
-        for (at, px) in (from..to).zip(pixels) {
-            let (k, t) = (all.data[at], lit.data[at]);
-            match t {
-                0 if k > 0 => *px = coat[usize::from(k)],
-                0 => {}
-                t => {
-                    let other = if k > t { k } else { rest.data[at] };
-                    *px = coat[usize::from(other)];
-                    blend(px, faint, f32::from(t) / 255.0);
+        let boxes: Vec<[usize; 4]> = match clip {
+            Some(cells) => cells.within([0, 0, width, self.height]).collect(),
+            None => vec![[0, all.rows.start, width, all.rows.end]],
+        };
+        let (pixels, _) = px.data.as_chunks_mut::<4>();
+        for [x0, y0, x1, y1] in boxes {
+            for y in y0..y1 {
+                let row = y * width + x0..y * width + x1;
+                for (at, px) in row.clone().zip(&mut pixels[row]) {
+                    let (k, t) = (all.data[at], lit.data[at]);
+                    match t {
+                        0 => *px = coat[usize::from(k)],
+                        t => {
+                            let other = if k > t { k } else { rest.data[at] };
+                            *px = coat[usize::from(other)];
+                            blend(px, faint, f32::from(t) / 255.0);
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    /// Marks the cells round each node shown that is drawn otherwise than in `last`: in or out
+    /// of the lit node's neighbourhood, or the file in front or the node ringed in one of them.
+    fn mark_nodes(&self, last: &Last, cells: &mut Cells) {
+        let front = self.view.front.filter(|&f| f < self.n);
+        let current = self.view.current.filter(|&c| c < self.n);
+        // As far as the keyboard's ring round the file in front reaches.
+        let reach = 8.0 * self.view.scale as f32 + 1.0;
+        for i in (0..self.n).filter(|&i| self.scene.shown[i]) {
+            let differs =
+                |now: Option<usize>, then: Option<usize>| (now == Some(i)) != (then == Some(i));
+            if self.near[i] != last.near[i]
+                || differs(front, last.front)
+                || differs(current, last.current)
+            {
+                cells.mark(bounds(
+                    self.screen[i],
+                    self.radii[i] + reach,
+                    [self.width, self.height],
+                ));
             }
         }
     }
 
     /// The nodes over the links, in the order the canvas's paths were drawn: a note's, the five
     /// hues', a faint file's, a tag's square, a ghost's ring, then the dimmed discs and rings
-    /// outside the lit node's neighbourhood, then the file in front and the keyboard's ring.
-    fn nodes(&self, px: &mut Pixels) {
+    /// outside the lit node's neighbourhood, then the file in front and the keyboard's ring. Only
+    /// in the cells `clip` marks, if it does.
+    fn nodes(&self, px: &mut Pixels, clip: Option<&Cells>) {
         let (scene, view) = (self.scene, self.view);
         let scale = view.scale as f32;
         let colours = view.colours;
@@ -420,15 +523,15 @@ impl<'a> Drawing<'a> {
                 _ => alpha(ink, self.light.map_or(1.0, |l| l.dim)),
             };
             match scene.paints[i] {
-                Paint::Tag => px.square(p, r, colour),
-                Paint::Ghost => px.ring(p, r, ring, colour),
-                _ => px.disc(p, r, colour),
+                Paint::Tag => px.square(p, r, colour, clip),
+                Paint::Ghost => px.ring(p, r, ring, colour, clip),
+                _ => px.disc(p, r, colour, clip),
             }
         }
         if let Some(i) = front {
             let (p, r) = (self.screen[i], self.radii[i]);
-            px.disc(p, r, colours.accent);
-            px.ring(p, r + 3.0 * scale, ring, colours.accent);
+            px.disc(p, r, colours.accent, clip);
+            px.ring(p, r + 3.0 * scale, ring, colours.accent, clip);
         }
         if let Some(i) = view.current.filter(|&c| c < self.n) {
             let gap = if Some(i) == front { 6.0 } else { 3.0 };
@@ -438,6 +541,7 @@ impl<'a> Drawing<'a> {
                 self.radii[i] + gap * scale,
                 2.0 * scale,
                 focus,
+                clip,
             );
         }
     }
@@ -446,6 +550,82 @@ impl<'a> Drawing<'a> {
 /// `colour` at `alpha`, as `theme::at` sets it.
 fn alpha(colour: Rgba, alpha: f32) -> Rgba {
     [colour[0], colour[1], colour[2], alpha]
+}
+
+impl Last {
+    /// Whether a picture drawn as `drawing` asks, of the places, links, camera and canvas this
+    /// one was, may start from this one: its colours and dimming are the same.
+    fn fits(&self, drawing: &Drawing) -> bool {
+        (self.picture.as_ref())
+            .is_some_and(|px| [px.width, px.height] == [drawing.width, drawing.height])
+            && self.near.len() == drawing.n
+            && self.colours == Some(drawing.view.colours)
+            && self.dim == drawing.light.map(|l| l.dim)
+    }
+
+    /// `px` and what it was drawn with kept for the next picture, while the layout has settled.
+    fn keep(&mut self, px: &Arc<Pixels>, drawing: &Drawing, settled: bool) {
+        self.picture = settled.then(|| px.clone());
+        if !settled {
+            return;
+        }
+        self.near.clone_from(&drawing.near);
+        self.front = drawing.view.front;
+        self.current = drawing.view.current;
+        self.dim = drawing.light.map(|l| l.dim);
+        self.colours = Some(drawing.view.colours);
+    }
+}
+
+impl Cells {
+    fn new(width: usize, height: usize) -> Cells {
+        let (cols, rows) = (width.div_ceil(CELL), height.div_ceil(CELL));
+        Cells {
+            width,
+            cols,
+            rows,
+            marked: vec![false; cols * rows],
+        }
+    }
+
+    /// Marks the cell holding pixel `at`, by index.
+    fn mark_at(&mut self, at: usize) {
+        let (x, y) = (at % self.width, at / self.width);
+        self.marked[(y / CELL) * self.cols + x / CELL] = true;
+    }
+
+    /// Marks every cell box `[left, top, right, bottom]` of pixels meets.
+    fn mark(&mut self, [x0, y0, x1, y1]: [usize; 4]) {
+        for y in y0 / CELL..y1.div_ceil(CELL).min(self.rows) {
+            self.marked[y * self.cols..][x0 / CELL..x1.div_ceil(CELL).min(self.cols)].fill(true);
+        }
+    }
+
+    /// The parts of box `[left, top, right, bottom]` of pixels in marked cells, a cell's at a
+    /// time.
+    fn within(&self, [x0, y0, x1, y1]: [usize; 4]) -> impl Iterator<Item = [usize; 4]> + '_ {
+        let xs = x0 / CELL..x1.div_ceil(CELL).min(self.cols);
+        (y0 / CELL..y1.div_ceil(CELL).min(self.rows)).flat_map(move |y| {
+            (xs.clone().filter(move |&x| self.marked[y * self.cols + x])).map(move |x| {
+                [
+                    (x * CELL).max(x0),
+                    (y * CELL).max(y0),
+                    ((x + 1) * CELL).min(x1),
+                    ((y + 1) * CELL).min(y1),
+                ]
+            })
+        })
+    }
+}
+
+/// The box of pixels `[left, top, right, bottom]` within `reach` of `c` on a canvas of `size`.
+fn bounds(c: [f32; 2], reach: f32, size: [usize; 2]) -> [usize; 4] {
+    let span = |c: f32, n: usize| {
+        let from = (c - reach).floor().max(0.0) as usize;
+        (from, ((c + reach).ceil().max(0.0) as usize).min(n))
+    };
+    let ((x0, x1), (y0, y1)) = (span(c[0], size[0]), span(c[1], size[1]));
+    [x0, y0, x1, y1]
 }
 
 impl Coverage {
@@ -625,43 +805,52 @@ impl Pixels {
             && p[1] - reach <= self.height as f32
     }
 
-    /// A disc of radius `r` round `c`.
-    pub fn disc(&mut self, c: [f32; 2], r: f32, colour: Rgba) {
-        self.shade(c, r + 1.0, colour, |dx, dy| r + 0.5 - dx.hypot(dy));
+    /// A disc of radius `r` round `c`, only in the cells `clip` marks, if it does, as are the
+    /// shapes below.
+    fn disc(&mut self, c: [f32; 2], r: f32, colour: Rgba, clip: Option<&Cells>) {
+        self.shade(c, r + 1.0, colour, clip, |dx, dy| r + 0.5 - dx.hypot(dy));
     }
 
     /// A circle of radius `r` round `c`, `width` pixels across.
-    pub fn ring(&mut self, c: [f32; 2], r: f32, width: f32, colour: Rgba) {
+    fn ring(&mut self, c: [f32; 2], r: f32, width: f32, colour: Rgba, clip: Option<&Cells>) {
         let half = width / 2.0;
-        self.shade(c, r + half + 1.0, colour, |dx, dy| {
+        self.shade(c, r + half + 1.0, colour, clip, |dx, dy| {
             half + 0.5 - (dx.hypot(dy) - r).abs()
         });
     }
 
     /// A square `2 · half` pixels across round `c`.
-    pub fn square(&mut self, c: [f32; 2], half: f32, colour: Rgba) {
+    fn square(&mut self, c: [f32; 2], half: f32, colour: Rgba, clip: Option<&Cells>) {
         let side = |d: f32| (half + 0.5 - d.abs()).clamp(0.0, 1.0);
-        self.shade(c, half + 1.0, colour, |dx, dy| side(dx) * side(dy));
+        self.shade(c, half + 1.0, colour, clip, |dx, dy| side(dx) * side(dy));
     }
 
     /// Every pixel within `reach` of `c` covered as `cover` says of its centre's offset from `c`.
-    fn shade(&mut self, c: [f32; 2], reach: f32, colour: Rgba, cover: impl Fn(f32, f32) -> f32) {
+    fn shade(
+        &mut self,
+        c: [f32; 2],
+        reach: f32,
+        colour: Rgba,
+        clip: Option<&Cells>,
+        cover: impl Fn(f32, f32) -> f32,
+    ) {
         let src = premultiplied(colour);
-        let span = |c: f32, n: usize| {
-            let from = (c - reach).floor().max(0.0) as usize;
-            (from, ((c + reach).ceil().max(0.0) as usize).min(n))
-        };
-        let (x0, x1) = span(c[0], self.width);
-        let (y0, y1) = span(c[1], self.height);
-        for y in y0..y1 {
-            let dy = y as f32 + 0.5 - c[1];
-            for x in x0..x1 {
-                let k = cover(x as f32 + 0.5 - c[0], dy).min(1.0);
-                if k > 0.0 {
-                    let i = (y * self.width + x) * 4;
-                    blend(&mut self.data[i..i + 4], src, k);
+        let all = bounds(c, reach, [self.width, self.height]);
+        let mut fill = |[x0, y0, x1, y1]: [usize; 4]| {
+            for y in y0..y1 {
+                let dy = y as f32 + 0.5 - c[1];
+                for x in x0..x1 {
+                    let k = cover(x as f32 + 0.5 - c[0], dy).min(1.0);
+                    if k > 0.0 {
+                        let i = (y * self.width + x) * 4;
+                        blend(&mut self.data[i..i + 4], src, k);
+                    }
                 }
             }
+        };
+        match clip {
+            Some(cells) => cells.within(all).for_each(fill),
+            None => fill(all),
         }
     }
 }
@@ -776,19 +965,20 @@ mod tests {
     #[test]
     fn discs_and_rings() {
         let mut px = Pixels::new(20, 20);
-        px.disc([5.0, 5.0], 3.0, [1.0; 4]);
-        px.ring([15.0, 15.0], 3.0, 1.5, [1.0; 4]);
+        px.disc([5.0, 5.0], 3.0, [1.0; 4], None);
+        px.ring([15.0, 15.0], 3.0, 1.5, [1.0; 4], None);
         assert_eq!(alpha_at(&px, 4, 4), 255);
         assert_eq!(alpha_at(&px, 9, 5), 0);
         assert_eq!(alpha_at(&px, 15, 15), 0);
         assert!(alpha_at(&px, 18, 15) > 128);
     }
 
-    /// A picture drawn over the links kept from the picture before is the one drawn with the
-    /// links as the canvas's two paths, the lit node's over the others, whichever node is lit:
-    /// one whose links cross others, none, and a hub linked to half the nodes, with arrows too,
-    /// which add their heads. A crowded graph on a small canvas, so that lit and other links meet
-    /// as fully at many pixels.
+    /// A picture drawn over the links kept from the picture before, and from that picture, is the
+    /// one drawn with the links as the canvas's two paths, the lit node's over the others,
+    /// whichever node is lit: one whose links cross others, none, and a hub linked to half the
+    /// nodes, with arrows too, which add their heads. So is one that dims the rest otherwise,
+    /// puts another file in front, rings another node or comes in other colours. A crowded graph
+    /// on a small canvas, so that lit and other links meet as fully at many pixels.
     #[test]
     fn a_still_layout_draws_as_it_would_afresh() {
         let mut seed = 7u32;
@@ -823,17 +1013,20 @@ mod tests {
             heads: &heads,
             shown: &shown,
         };
-        let view = |lit: Option<usize>, arrows| View {
+        // What is lit and how dimly, the file in front, the node ringed and the ink.
+        type Looks = (Option<(usize, f32)>, Option<usize>, Option<usize>, Rgba);
+        let ink = [0.1, 0.2, 0.3, 1.0];
+        let view = |(lit, front, current, ink): Looks, arrows| View {
             camera: Camera::default(),
             names: Vec::new(),
             size: [90.0, 70.0],
             scale: 2.0,
-            lit: lit.map(|node| Light { node, dim: 0.35 }),
-            front: Some(3),
-            current: lit,
+            lit: lit.map(|(node, dim)| Light { node, dim }),
+            front,
+            current,
             arrows,
             colours: Colours {
-                ink: [0.1, 0.2, 0.3, 1.0],
+                ink,
                 lanes: [[0.8, 0.1, 0.1, 1.0]; 5],
                 accent: [0.0, 0.0, 1.0, 1.0],
             },
@@ -854,24 +1047,36 @@ mod tests {
                 }
                 paint(&mut px, &cover, alpha(view.colours.ink, a));
             }
-            drawing.nodes(&mut px);
+            drawing.nodes(&mut px, None);
             px.data
         };
         // Over links kept from a settled layout, counted, and from a moving one, not.
         for (arrows, settled) in [(false, true), (false, false), (true, true), (true, false)] {
             let mut kept = Links::default();
-            draw(
-                &scene,
-                &view(Some(9), arrows),
-                camera,
-                &mut kept,
-                [false, settled],
-            );
-            // The hub twice, the second time over its own links kept.
-            for lit in [Some(17), None, Some(0), Some(0), Some(17)] {
-                let view = view(lit, arrows);
-                let still = draw(&scene, &view, camera, &mut kept, [true, settled]).data;
-                assert!(still == as_paths(&view), "lit {lit:?}, settled {settled}");
+            let first = view((Some((9, 0.35)), Some(3), Some(9), ink), arrows);
+            draw(&scene, &first, camera, &mut kept, [false, settled]);
+            // The hub twice, the second time over its own links kept, then the file in front and
+            // the ring moved, the ring onto the file in front, the file in front's dimming, no
+            // file in front and another ink.
+            let looks: [Looks; 10] = [
+                (Some((17, 0.35)), Some(3), Some(17), ink),
+                (None, Some(3), None, ink),
+                (Some((0, 0.35)), Some(3), Some(0), ink),
+                (Some((0, 0.35)), Some(3), Some(0), ink),
+                (Some((0, 0.35)), Some(8), Some(12), ink),
+                (Some((17, 0.35)), Some(8), Some(8), ink),
+                (Some((17, 0.6)), Some(8), Some(8), ink),
+                (Some((23, 0.6)), None, None, ink),
+                (Some((23, 0.6)), None, None, [0.9, 0.9, 0.8, 1.0]),
+                (Some((17, 0.35)), Some(3), Some(17), ink),
+            ];
+            for looks in looks {
+                let view = view(looks, arrows);
+                let still = draw(&scene, &view, camera, &mut kept, [true, settled]);
+                assert!(
+                    still.data == as_paths(&view),
+                    "{looks:?}, settled {settled}"
+                );
             }
         }
     }

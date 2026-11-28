@@ -536,13 +536,13 @@ fn draw(shared: &Shared) {
 }
 
 /// `px`, drawn as `view` asks at `camera`, as a picture; none on a canvas of no pixels.
-fn picture(px: raster::Pixels, view: &View, camera: Camera, serial: u64) -> Option<Picture> {
+fn picture(px: Arc<raster::Pixels>, view: &View, camera: Camera, serial: u64) -> Option<Picture> {
     (px.width > 0 && px.height > 0).then(|| Picture {
         texture: gdk::MemoryTexture::new(
             px.width as i32,
             px.height as i32,
             gdk::MemoryFormat::B8g8r8a8Premultiplied,
-            &glib::Bytes::from_owned(px.data),
+            &glib::Bytes::from_owned(Kept(px.clone())),
             px.width * 4,
         ),
         camera,
@@ -554,6 +554,16 @@ fn picture(px: raster::Pixels, view: &View, camera: Camera, serial: u64) -> Opti
         #[cfg(feature = "bench")]
         generation: 0,
     })
+}
+
+/// A picture's pixels, which the drawing thread keeps for the next picture, as its texture's
+/// bytes.
+struct Kept(Arc<raster::Pixels>);
+
+impl AsRef<[u8]> for Kept {
+    fn as_ref(&self) -> &[u8] {
+        &self.0.data
+    }
 }
 
 #[cfg(test)]
