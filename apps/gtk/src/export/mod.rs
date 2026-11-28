@@ -8,6 +8,7 @@ use super::*;
 use crate::work::Slices;
 use accent_api::link::Stop;
 
+pub(crate) mod cli;
 pub(crate) mod css;
 mod html;
 

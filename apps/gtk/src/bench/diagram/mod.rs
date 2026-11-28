@@ -72,7 +72,8 @@ pub(super) const SAMPLE: &str = r#"<mxfile host="accent">
 /// - `=shape:<rel>` picks shapes from the Shape tool's grid and draws them by real input.
 /// - `=handles:<rel>` adds and takes away an arrow's waypoints, resizes with Shift held and
 ///   holds a move at the canvas's edge, by real input.
-/// - `=render` draws a page as `accent --render-diagram` does and prints where its lines fall.
+/// - `=render` draws a page as `accent --export` does for `accent-cli mcp` and prints where its
+///   lines fall.
 /// - `=edges` exports a picture on paper as a PDF and counts the seams pdfium draws around it.
 /// - `=outline` exports pages of several names as a PDF and prints its outline.
 ///

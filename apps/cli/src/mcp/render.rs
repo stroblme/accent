@@ -1,4 +1,4 @@
-//! Draw a diagram's page through the accent app beside this binary (`accent --render-diagram`):
+//! Draw a diagram's page through the accent app beside this binary (`accent --export`):
 //! `accent-cli` has no toolkit to lay out and draw text with, and the app's own export is what
 //! the reader sees. Where there is no app or no display, as on a remote vault's host, the tool
 //! says so instead.
@@ -11,7 +11,11 @@ use std::time::{Duration, Instant};
 /// How long a page may take before the app drawing it is stopped: it takes well under a second.
 const DEADLINE: Duration = Duration::from_secs(15);
 
-/// Page `page` (from 0) of the diagram `xml` as a PNG.
+/// The longer side of a page drawn, in pixels: what an agent's client scales a larger picture
+/// down to anyway.
+const LONGEST: u32 = 1568;
+
+/// Page `page` (from 1) of the diagram `xml` as a PNG.
 pub(super) fn png(xml: &str, page: usize) -> Result<Vec<u8>, String> {
     let app = std::env::current_exe()
         .map(|exe| exe.with_file_name("accent"))
@@ -21,8 +25,10 @@ pub(super) fn png(xml: &str, page: usize) -> Result<Vec<u8>, String> {
             "drawing a page needs the accent app beside accent-cli, and this machine has none",
         )?;
     let mut child = Command::new(app)
-        .arg("--render-diagram")
+        .args(["--export", "-", "-o", "-", "--format", "png", "--page"])
         .arg(page.to_string())
+        .arg("--max-size")
+        .arg(LONGEST.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

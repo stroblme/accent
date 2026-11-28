@@ -626,11 +626,57 @@ drill_diagram_loose_picture() {
 		'bench diagram web added embed pictures=1 new=true'
 }
 
-# A page `accent --render-diagram` shrinks to a pixel a unit, its 1 wide line on whole pixels of
-# that and a line 0 wide drawn a tenth of a pixel wide, as draw.io draws them (DESIGN.md, Diagram).
+# A page `accent --export` shrinks to a pixel a unit for `accent-cli mcp`, its 1 wide line on
+# whole pixels of that and a line 0 wide drawn a tenth of a pixel wide, as draw.io draws them
+# (DESIGN.md, Diagram).
 drill_diagram_render() {
 	launch 60 ACCENT_BENCH_DIAGRAM=render >"$dir/render"
 	has "$dir/render" 'bench diagram render size=102x1568 line=[255, 0, 255] hairline=true'
+}
+
+# `accent --export` of a diagram of two pages: a PDF of both beside it, an SVG of its first page
+# named after the page, its second as a PNG at most 64 px wide, the same from stdin to stdout, and
+# a page it does not have refused. Then a note as HTML with its picture, found beside it and from
+# the root of the vault `--vault` names, and refused as a PDF.
+drill_export() {
+	cat >"$vault/two.drawio" <<'EOF'
+<mxfile><diagram name="First" id="1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="a" value="One" vertex="1" parent="1"><mxGeometry x="10" y="10" width="80" height="40" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram><diagram name="Second" id="2"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="b" vertex="1" parent="1"><mxGeometry width="300" height="100" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram></mxfile>
+EOF
+	timeout 60 "$accent" --export "$vault/two.drawio"
+	timeout 60 "$accent" --export "$vault/two.drawio" --format svg
+	timeout 60 "$accent" --export "$vault/two.drawio" --page 2 --max-size 64 -o "$dir/second.png"
+	timeout 60 "$accent" --export - --format png --page 2 --max-size 64 <"$vault/two.drawio" >"$dir/piped.png"
+	if timeout 60 "$accent" --export "$vault/two.drawio" --page 3 -o "$dir/third.png" 2>"$dir/third"; then
+		echo "page 3 of 2 exported"
+		return 1
+	fi
+	has "$dir/third" "accent: cannot export $vault/two.drawio: there is no page 3, of 2"
+	grep -q '<svg' "$vault/two-First.svg"
+	cmp "$dir/second.png" "$dir/piped.png"
+	# A PNG's width, the first four bytes after its signature and its header's length and name.
+	test "$(od -An -tu1 -j16 -N4 "$dir/second.png" | tr -s ' ')" = " 0 0 0 64"
+	if command -v pdfinfo >/dev/null; then
+		pdfinfo "$vault/two.pdf" | grep -qx 'Pages: *2'
+	else
+		echo "SKIPPED the PDF's page count: no pdfinfo"
+	fi
+	cp "$repo/docs/guide/social-preview.png" "$vault/a.png"
+	printf '# Note\n\n![a](a.png)\n' >"$vault/note.md"
+	mkdir "$vault/sub"
+	printf '# Deep\n\n![[a.png]]\n' >"$vault/sub/deep.md"
+	timeout 60 "$accent" --export "$vault/note.md"
+	timeout 60 "$accent" --export "$vault/sub/deep.md" --vault "$vault"
+	grep -q ' src="data:image/png;base64,' "$vault/note.html"
+	grep -q ' src="data:image/png;base64,' "$vault/sub/deep.html"
+	if timeout 60 "$accent" --export "$vault/note.md" --format pdf 2>"$dir/pdf"; then
+		echo "a note exported as a PDF"
+		return 1
+	fi
+	has "$dir/pdf" "accent: cannot export $vault/note.md: a note exports as HTML; print it from a browser"
 }
 
 # A picture in a diagram's PDF as pdfium draws it at 72, 99, 150 and 300 dpi, with no seam around

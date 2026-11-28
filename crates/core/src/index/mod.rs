@@ -289,6 +289,26 @@ impl Index {
         Self::from_conn(conn)
     }
 
+    /// The index at `db_path` to read alone: never made, written or brought up to date, so one
+    /// a running app keeps is left as it is (`accent --export --vault`). Refused where there is
+    /// none, or none this build reads.
+    pub fn open_read_only(db_path: &Path) -> Result<Self> {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+        let conn = Connection::open_with_flags(db_path, flags)
+            .map_err(|e| Error::Index(format!("{}: {e}", db_path.display())))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        if !current(&conn)? {
+            return Err(Error::Index(format!(
+                "{}: not an index this build reads",
+                db_path.display()
+            )));
+        }
+        Ok(Index {
+            conn,
+            unsynced: None,
+        })
+    }
+
     /// [`open`](Self::open), unless the index is not one this build can use: a file SQLite cannot
     /// read (a disk's damage), one an older build wrote, or a first index, which does not sync its
     /// writes, cut short by the machine stopping. Its files are then deleted and a new index
@@ -567,6 +587,26 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::Instant;
+
+    /// An index read alone answers a link as the one written does, and none is made where there
+    /// is none.
+    #[test]
+    fn a_read_only_index_resolves_and_makes_nothing() {
+        let (vault, db) = fixture();
+        let path = db.path().join("i.db");
+        Index::open(&path)
+            .unwrap()
+            .reconcile(vault.path(), |_| {})
+            .unwrap();
+        let ix = Index::open_read_only(&path).unwrap();
+        assert_eq!(
+            ix.resolve_target("beta").unwrap().as_deref(),
+            Some("sub/Beta.md")
+        );
+        let none = db.path().join("none.db");
+        assert!(Index::open_read_only(&none).is_err());
+        assert!(!none.exists());
+    }
 
     /// Concurrent writers must wait rather than fail during read-to-write lock promotion;
     /// [`Index::write_tx`] takes the write lock before reading.

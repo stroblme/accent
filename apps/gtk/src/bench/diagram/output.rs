@@ -85,9 +85,9 @@ const TALL: &str = r#"<mxfile><diagram name="Tall" id="tall"><mxGraphModel><root
 <mxCell id="z" style="fillColor=none;strokeWidth=0;" vertex="1" parent="1"><mxGeometry x="50" y="1" width="40" height="100" as="geometry"/></mxCell>
 </root></mxGraphModel></diagram></mxfile>"#;
 
-/// `=render`: [`TALL`] as `accent --render-diagram` draws it, a pixel a unit to keep within 1568
-/// pixels: the red of the first three pixels across the half-way row, which the 1 wide line covers
-/// the middle one of, and whether the 0 wide line is drawn.
+/// `=render`: [`TALL`] as `accent --export --max-size 1568` draws it for `accent-cli mcp`, a pixel
+/// a unit to keep within 1568 pixels: the red of the first three pixels across the half-way row,
+/// which the 1 wide line covers the middle one of, and whether the 0 wide line is drawn.
 pub(super) fn render(app: &Rc<App>) {
     let app = app.clone();
     glib::spawn_future_local(async move { render_tall(&app).await });
@@ -95,7 +95,8 @@ pub(super) fn render(app: &Rc<App>) {
 
 async fn render_tall(app: &Rc<App>) {
     let file = accent_drawio::File::from_bytes(TALL.as_bytes()).expect("the tall page");
-    let png = crate::diagram::export::rendered(&file, 0)
+    let slices = crate::work::Slices::new();
+    let png = crate::diagram::render::png(&file, 0, Default::default(), Some(1568.0), &slices)
         .await
         .expect("a PNG");
     let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(png)).expect("decodes");
@@ -136,7 +137,7 @@ pub(super) fn edges(app: &Rc<App>) {
     glib::spawn_future_local(async move {
         let file = accent_drawio::File::from_bytes(edges_page().as_bytes()).expect("the page");
         let slices = crate::work::Slices::new();
-        let pdf = crate::diagram::render::pdf(&file, Default::default(), &slices, |_, _| {});
+        let pdf = crate::diagram::render::pdf(&file, None, Default::default(), &slices, |_, _| {});
         let path = std::env::temp_dir().join("edges.pdf");
         std::fs::write(&path, pdf.await.expect("a PDF")).expect("write the PDF");
         let doc = accent_core::pdf::PdfDoc::open(&path).expect("pdfium opens it");
@@ -167,7 +168,7 @@ pub(super) fn outline(app: &Rc<App>) {
     glib::spawn_future_local(async move {
         let file = accent_drawio::File::from_bytes(NAMED.as_bytes()).expect("the pages");
         let slices = crate::work::Slices::new();
-        let pdf = crate::diagram::render::pdf(&file, Default::default(), &slices, |_, _| {});
+        let pdf = crate::diagram::render::pdf(&file, None, Default::default(), &slices, |_, _| {});
         let path = std::env::temp_dir().join("outline.pdf");
         std::fs::write(&path, pdf.await.expect("a PDF")).expect("write the PDF");
         let doc = accent_core::pdf::PdfDoc::open(&path).expect("pdfium opens it");

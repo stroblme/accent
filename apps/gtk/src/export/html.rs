@@ -38,6 +38,23 @@ impl Paper {
         Some(Paper { rel, body })
     }
 
+    /// The note, markdown or org, or the notebook the file `rel` holds as `text`, `None` for any
+    /// other file.
+    pub(crate) fn of_file(rel: &str, text: String) -> Option<Result<Paper, String>> {
+        let body = if accent_core::path::holds_notebook(rel, &text) {
+            match accent_core::notebook::read(rel, &text) {
+                Ok(nb) => Body::Notebook(Box::new(nb)),
+                Err(e) => return Some(Err(e.to_string())),
+            }
+        } else if accent_core::path::is_note(rel) || accent_core::path::is_org(rel) {
+            Body::Note(Syntax::of(rel), text)
+        } else {
+            return None;
+        };
+        let rel = rel.to_string();
+        Some(Ok(Paper { rel, body }))
+    }
+
     /// The page's body, as core writes it.
     fn body(self) -> String {
         match self.body {
@@ -102,12 +119,25 @@ impl App {
     }
 }
 
-/// `paper` as one page: core writes the body on a worker, its diagrams are drawn here on the main
-/// thread, and a worker fetches its pictures into it.
+/// `paper` as one page, its pictures found in the window's vault.
 pub(crate) async fn page(app: &Rc<App>, paper: Paper, csp: Csp) -> Result<String, String> {
+    let css = css::paper_css(&app.config.borrow());
+    let web = app.web_images.borrow().clone();
+    page_of(paper, css, app.asset_resolver(), &web, csp).await
+}
+
+/// `paper` as one page in the stylesheet `css`, its pictures found through `resolve` and those
+/// of a diagram on the web drawn where `web` holds the diagram: core writes the body on a worker,
+/// its diagrams are drawn here on the main thread, and a worker fetches its pictures into it.
+pub(crate) async fn page_of(
+    paper: Paper,
+    mut css: String,
+    resolve: Arc<assets::Resolve>,
+    web: &HashSet<String>,
+    csp: Csp,
+) -> Result<String, String> {
     let stopped = || "the worker stopped".to_string();
     let rel = paper.rel.clone();
-    let mut css = css::paper_css(&app.config.borrow());
     if let Body::Notebook(_) = paper.body {
         css.push_str(&css::notebook_css());
     }
@@ -115,9 +145,7 @@ pub(crate) async fn page(app: &Rc<App>, paper: Paper, csp: Csp) -> Result<String
         .await
         .ok_or_else(stopped)?;
     css.push_str(&css::callout_icons(&body));
-    let resolve = app.asset_resolver();
-    let web = app.web_images.borrow().clone();
-    let drawn = drawn_diagrams(&body, &resolve, &rel, &web).await;
+    let drawn = drawn_diagrams(&body, &resolve, &rel, web).await;
     let title = Path::new(doc::file_name(&rel))
         .file_stem()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());

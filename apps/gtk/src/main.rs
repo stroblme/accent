@@ -195,11 +195,11 @@ fn main() -> glib::ExitCode {
         }
     }
     // draw.io's stencil packs, where `make stencils` puts them: a diagram's library shapes are
-    // drawn from there, in the page drawn for `accent-cli mcp` too.
+    // drawn from there, in an export from the command line too.
     accent_drawio::shapes::library::set_dir(glib::user_data_dir().join("accent/stencils"));
-    // `--help` and the like are answered here, never reaching a running instance; so is a page
-    // `accent-cli mcp` asks to have drawn.
-    if let Some(code) = diagram::export::render_command(std::env::args_os()) {
+    // `--help` and the like are answered here, never reaching a running instance; so is an
+    // export from the command line, `accent-cli mcp`'s pages among them.
+    if let Some(code) = export::cli::command(std::env::args_os()) {
         return code;
     }
     if let Some(code) = shell::local_command_line(std::env::args_os()) {

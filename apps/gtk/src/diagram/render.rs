@@ -213,26 +213,33 @@ pub async fn sheets(
     Ok(pages)
 }
 
-/// Every page of `file` as a PDF, a PDF page the size of each sheet with a bookmark leading to
-/// it, named as the Outline lists the page, drawn in `slices` and `told` as [`sheets`] is.
+/// Every page of `file` as a PDF, or page `only` alone, a PDF page the size of each sheet with a
+/// bookmark leading to it, named as the Outline lists the page, drawn in `slices` and `told` as
+/// [`sheets`] is.
 pub async fn pdf(
     file: &File,
+    only: Option<usize>,
     pictures: Pictures<'_>,
     slices: &Slices,
     told: impl Fn(usize, usize),
 ) -> Result<Vec<u8>, String> {
     let surface = cairo::PdfSurface::for_stream(1.0, 1.0, Vec::<u8>::new()).map_err(say)?;
     let names = file.page_names();
-    let total = names.len();
-    for (i, name) in names.iter().enumerate() {
-        told(i, total);
+    let pages: Vec<usize> = match only {
+        Some(i) => vec![i],
+        None => (0..names.len()).collect(),
+    };
+    let total = pages.len();
+    for (n, &i) in pages.iter().enumerate() {
+        told(n, total);
+        let name = names.get(i).ok_or("there is no such page")?;
         let drawn = draw(file, i, Area::Sheet, pictures, Out::Pdf, slices).await?;
         let (w, h) = (drawn.area.w * PDF_POINT, drawn.area.h * PDF_POINT);
         surface.set_size(w, h).map_err(say)?;
         // cairo-rs panics on a NUL in the C string it makes of the name, and nothing keeps a raw
         // one, which XML forbids, out of a file's attributes. The bookmark leads to the page's
         // top-left, since a page alone (`/XYZ null null`) keeps the viewer's offset as it was.
-        let (name, link) = (name.replace('\0', ""), format!("page={} pos=[0 0]", i + 1));
+        let (name, link) = (name.replace('\0', ""), format!("page={} pos=[0 0]", n + 1));
         let plain = cairo::PdfOutline::empty();
         surface
             .add_outline(cairo::PDF_OUTLINE_ROOT, &name, &link, plain)
@@ -319,6 +326,13 @@ pub fn fit(area: (f64, f64), paper: (f64, f64)) -> (f64, f64, f64) {
         (paper.1 - area.1 * scale) / 2.0,
     );
     (scale, dx, dy)
+}
+
+/// The name page `i` of `file` is told apart by in an export's name: only a page of several, and
+/// only one that has a name.
+pub fn page_name(file: &File, i: usize) -> Option<&str> {
+    let name = file.pages.get(i)?.name();
+    (file.pages.len() > 1 && !name.is_empty()).then_some(name)
 }
 
 /// Suggested export name: file stem plus a hyphenated page name when present, matching draw.io.

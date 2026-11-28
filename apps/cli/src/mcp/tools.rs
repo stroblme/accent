@@ -58,7 +58,7 @@ enum ReadView {
 struct DiagramArgs {
     /// The draw.io diagram, relative to the vault root.
     path: String,
-    /// The page, by its number counted from 0 or by its name as the page list gives it; the
+    /// The page, by its number counted from 1 or by its name as the page list gives it; the
     /// first when left out.
     page: Option<PageArg>,
 }
@@ -450,8 +450,9 @@ impl Server {
 
     /// Draw one page of a draw.io diagram as a PNG, as the app's Export as PNG draws it (formulas
     /// typeset, pictures from the web as dashed boxes), to see an edit made with
-    /// `write_note`. Also returns `{path, etag}` and every page's number, name and size. Needs
-    /// the accent app and a display where this server runs, so not on a remote vault's host.
+    /// `write_note`. Also returns `{path, etag}` and every page's number, counted from 1, name
+    /// and size. Needs the accent app and a display where this server runs, so not on a remote
+    /// vault's host.
     #[tool(annotations(read_only_hint = true))]
     async fn render_diagram(
         &self,
@@ -470,12 +471,16 @@ impl Server {
                 .map_err(|e| format!("{}: {e}", not_one()))?;
             let names = file.page_names();
             let page = match a.page {
-                None => 0,
-                Some(PageArg::Number(n)) if n < names.len() => n,
-                Some(PageArg::Number(n)) => return Err(format!("{rel} has no page {n}")),
+                None => 1,
+                Some(PageArg::Number(n)) if (1..=names.len()).contains(&n) => n,
+                Some(PageArg::Number(n)) => {
+                    let total = names.len();
+                    return Err(format!("{rel} has no page {n}; its pages are 1 to {total}"));
+                }
                 Some(PageArg::Name(name)) => names
                     .iter()
                     .position(|n| *n == name.trim())
+                    .map(|i| i + 1)
                     .ok_or_else(|| {
                         format!("{rel} has no page {name:?}; its pages are {names:?}")
                     })?,
@@ -488,7 +493,7 @@ impl Server {
                 .enumerate()
                 .map(|(i, (p, name))| {
                     let (width, height) = p.size();
-                    json!({"page": i, "name": name, "width": width, "height": height})
+                    json!({"page": i + 1, "name": name, "width": width, "height": height})
                 })
                 .collect();
             let head =

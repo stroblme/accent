@@ -1193,8 +1193,17 @@ fn render_diagram_says_why_it_cannot_draw() {
         json!({"path": "flow.drawio", "page": "Two"}),
     );
     assert!(error && said[0].contains(r#""One", "Page 2""#), "{said:?}");
-    let (said, error) = c.call("render_diagram", json!({"path": "flow.drawio", "page": 2}));
-    assert!(error && said[0].contains("no page 2"), "{said:?}");
+    // Pages count from 1, as the page list numbers them.
+    for page in [0, 3] {
+        let (said, error) = c.call(
+            "render_diagram",
+            json!({"path": "flow.drawio", "page": page}),
+        );
+        assert!(
+            error && said[0].contains(&format!("no page {page}")),
+            "{said:?}"
+        );
+    }
     let started = Instant::now();
     let (said, error) = c.call(
         "render_diagram",
