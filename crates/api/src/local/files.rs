@@ -1047,13 +1047,20 @@ mod tests {
         );
     }
 
+    /// The copy is read within the cap the original's tab reads within, and whole without one.
     #[test]
     fn adopt_conflict_replaces_the_original_and_leaves_the_copy() {
         let f = Fixture::open(VaultConfig::default());
         f.write("Note.md", "mine\n");
         f.write(CONFLICT, "theirs\n");
 
-        let etag = f.vault.adopt_conflict("Note.md", CONFLICT).unwrap();
+        assert!(
+            f.vault
+                .adopt_conflict("Note.md", CONFLICT, Some(3))
+                .is_err()
+        );
+        assert_eq!(f.read("Note.md"), "mine\n");
+        let etag = f.vault.adopt_conflict("Note.md", CONFLICT, None).unwrap();
 
         assert_eq!(f.read("Note.md"), "theirs\n");
         assert_eq!(etag, Etag::of(&f.vault.root().join("Note.md")).unwrap());
@@ -1150,7 +1157,7 @@ mod tests {
         f.write("Note.md", "mine\n");
         f.write(CONFLICT, "theirs\n");
 
-        f.vault.adopt_conflict("Note.md", CONFLICT).unwrap();
+        f.vault.adopt_conflict("Note.md", CONFLICT, None).unwrap();
 
         assert_eq!(f.read("Note.md"), "theirs\n");
         let backups: Vec<String> = std::fs::read_dir(f.vault.root())
@@ -1190,7 +1197,7 @@ mod tests {
         for theirs in ["first\n", "second\n"] {
             f.write(CONFLICT, theirs);
             local_of(&f)
-                .adopt_conflict_at("Note.md", CONFLICT, now)
+                .adopt_conflict_at("Note.md", CONFLICT, None, now)
                 .unwrap();
         }
 
@@ -1209,7 +1216,7 @@ mod tests {
         super::conflicts::BACKED_UP.set(Some(|note| {
             fs::write_note(note, "next\n", None).unwrap();
         }));
-        let refused = local_of(&f).adopt_conflict("Note.md", CONFLICT);
+        let refused = local_of(&f).adopt_conflict("Note.md", CONFLICT, None);
 
         assert!(
             matches!(

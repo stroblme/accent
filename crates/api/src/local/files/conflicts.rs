@@ -15,9 +15,11 @@ impl Local {
     /// comparison and choice. First preserve the original in a sibling
     /// `*.sync-conflict-<timestamp>-accent.md` so the dialog can offer it back.
     /// Leave the winning copy for system-trash cleanup. Keeping mine only
-    /// trashes the conflict copy and needs no call here.
-    pub fn adopt_conflict(&self, original: &str, conflict: &str) -> Result<Etag> {
-        self.adopt_conflict_at(original, conflict, chrono::Local::now().naive_local())
+    /// trashes the conflict copy and needs no call here. The copy is read within `cap` bytes, as
+    /// the original's tab reads, or whole.
+    pub fn adopt_conflict(&self, original: &str, conflict: &str, cap: Option<u64>) -> Result<Etag> {
+        let now = chrono::Local::now().naive_local();
+        self.adopt_conflict_at(original, conflict, cap, now)
     }
 
     /// [`adopt_conflict`](Self::adopt_conflict), its backup named for the time `now`.
@@ -25,9 +27,11 @@ impl Local {
         &self,
         original: &str,
         conflict: &str,
+        cap: Option<u64>,
         now: chrono::NaiveDateTime,
     ) -> Result<Etag> {
-        let (text, _) = fs::read_note(&self.resolve(conflict)?).map_err(named(conflict))?;
+        let (text, _) =
+            fs::read_note_within(&self.resolve(conflict)?, cap).map_err(named(conflict))?;
         let target = self.resolve(original)?;
         let failed = |e| accent_core::Error::io(original, e);
         // The backup and the write's gate are one version of the original: the etag comes from

@@ -4,7 +4,7 @@ use super::*;
 use crate::editor::Saves;
 use accent_api::Error;
 use accent_core::Error as Core;
-use accent_core::fs::Digest;
+use accent_core::fs::{Digest, Read};
 
 mod model;
 pub(crate) use model::SavesModel;
@@ -844,24 +844,33 @@ impl App {
     /// A sync conflict copy beside the note it was copied from, in the note's own tab: the editor
     /// is Mine, live, so an unsaved edit is in the comparison rather than older than it.
     ///
-    /// The copy is read on a worker, being a round trip on a remote vault.
+    /// The copy is read on a worker, being a round trip on a remote vault, and within what the
+    /// note's tab reads ([`App::read_cap`]), whole for one opened anyway.
     fn resolve_conflict(self: &Rc<Self>, original: &str, conflict: &str) {
         let Some(vault) = self.vault().cloned() else {
             return;
         };
+        let cap = self.read_cap(original);
         let (original, conflict) = (original.to_string(), conflict.to_string());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let asked = conflict.clone();
-            let read =
-                crate::work::attempt("read the conflict copy", move || vault.read(&asked)).await;
+            let read = crate::work::attempt("read the conflict copy", move || {
+                vault.read_text_within(&asked, cap)
+            })
+            .await;
             let Some(app) = weak.upgrade() else {
                 return;
             };
-            match read {
-                Ok((theirs, etag)) => app.compare_conflict(original, conflict, theirs, etag),
-                Err(why) => app.toast(&why),
-            }
+            let why = match read {
+                Ok(Read::Text(theirs)) => {
+                    return app.compare_conflict(original, conflict, theirs.text, theirs.etag);
+                }
+                Ok(Read::TooLarge { .. }) => "it is past the File Size Limit",
+                Ok(Read::Binary { .. }) => "it is not text",
+                Err(why) => return app.toast(&why),
+            };
+            app.toast(&format!("Cannot read the conflict copy: {why}"));
         });
     }
 
@@ -936,12 +945,13 @@ impl App {
         let Some(vault) = self.vault().cloned() else {
             return;
         };
+        let cap = self.read_cap(original);
         let (original, conflict) = (original.to_string(), conflict.to_string());
         let (app, kept) = (Rc::downgrade(self), Rc::downgrade(tab));
         glib::spawn_future_local(async move {
             let adopted = crate::work::attempt("resolve", {
                 let (original, conflict) = (original.clone(), conflict.clone());
-                move || vault.adopt_conflict(&original, &conflict)
+                move || vault.adopt_conflict(&original, &conflict, cap)
             })
             .await;
             let (Some(app), Some(tab)) = (app.upgrade(), kept.upgrade()) else {

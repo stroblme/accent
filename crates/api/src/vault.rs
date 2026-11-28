@@ -442,7 +442,9 @@ methods! {
     /// The notes' links into a PDF after a page edit, rewritten where the notes are.
     repage_links(rel: ref str, edit: val PageEdit, keep: ref [KeptLink]) -> RepageReport,
         bounded by MOVE_BOUND;
-    adopt_conflict(original: ref str, conflict: ref str) -> Etag;
+    /// Keep Theirs: the conflict copy, read within `cap` bytes as the original's tab reads, written
+    /// over the original once that is backed up beside it.
+    adopt_conflict(original: ref str, conflict: ref str, cap: val Option<u64>) -> Etag;
     template_target(template: ref str) -> Option<String>;
     note_from_template(template: ref str) -> Option<(String, Vec<usize>)>;
     render_template(template: ref str, title: ref str) -> (String, Vec<usize>);

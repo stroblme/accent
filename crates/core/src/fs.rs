@@ -93,11 +93,17 @@ fn read_capped(path: &Path, cap: Option<u64>) -> io::Result<Result<(Vec<u8>, Eta
 /// Read a note and the etag to hand back to [`write_note`]. A file over [`MAX_TEXT`], or one that
 /// is not UTF-8, is [`Error::Invalid`].
 pub fn read_note(path: &Path) -> Result<(String, Etag)> {
-    let read = read_capped(path, Some(MAX_TEXT)).map_err(|e| Error::io(path.display(), e))?;
+    read_note_within(path, Some(MAX_TEXT))
+}
+
+/// [`read_note`] capped at `cap` bytes in place of [`MAX_TEXT`], or not at all, as
+/// [`read_text_within`] reads a tab's file: its bytes as they are, line endings and all.
+pub fn read_note_within(path: &Path, cap: Option<u64>) -> Result<(String, Etag)> {
+    let read = read_capped(path, cap).map_err(|e| Error::io(path.display(), e))?;
     let (bytes, etag) = read.map_err(|_| {
         Error::Invalid(format!(
             "the file is larger than {} MiB",
-            MAX_TEXT / (1024 * 1024)
+            cap.unwrap_or_default() / (1024 * 1024)
         ))
     })?;
     let text = String::from_utf8(bytes)

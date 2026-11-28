@@ -829,7 +829,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 
 - An `AdwStatusPage` in the tab itself, not a dialog or a toast: `dialog-warning-symbolic`, Binary File or File Too Large, the size, and one Show in Files button (Download… on a remote vault).
   File Too Large offers Open Anyway in its place, which reads the file whole into the same tab and keeps reading it whole while the window is open (user decision 2026-11-25).
-  Its Compare reads the file whole as well, as does the name Save As gives it, and a notebook opened so saves every output.
+  Its Compare reads the file whole as well, as do a sync conflict copy's Compare and Keep Theirs and the name Save As gives it, and a notebook opened so saves every output.
   A text file is too large past Preferences → File Size Limit, 16 MiB unless set and -1 for any size, and a diagram only past its reader's budget of 64 MiB inflated and a million elements, since a diagram's bytes say little of what it costs to draw.
   The tab keeps the warning icon, so the bar says which open file would not open.
 
