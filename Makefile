@@ -523,8 +523,10 @@ deb: pkgroot
 	touch $(DIST_DIR)/deb/debian/control
 	cd $(DIST_DIR)/deb && dpkg-shlibdeps -O $(PKGROOT)/usr/bin/accent $(PKGROOT)/usr/bin/accent-cli \
 		$(PKGROOT)/usr/lib/accent/libpdfium.so | sed 's/^shlibs:Depends=//' > depends
-	@# glib-networking is what gives libsoup HTTPS, which no linked library names.
+	@# glib-networking is what gives libsoup HTTPS, which no linked library names. dpkg-deb leaves
+	@# Installed-Size to the control file, so it is the tree's size on disk in KiB, DEBIAN left out.
 	printf '%s\n' "Package: accent" "Version: $(VERSION)" "Architecture: $$(dpkg --print-architecture)" \
+		"Installed-Size: $$(du -sk --exclude=DEBIAN $(PKGROOT) | cut -f1)" \
 		"Maintainer: Melvin Strobl <stroblme@posteo.de>" "Depends: $$(cat $(DIST_DIR)/deb/depends), glib-networking" \
 		"Recommends: git, openssh-client" "Section: editors" "Priority: optional" \
 		"Homepage: https://github.com/stroblme/accent" "Description: Markdown and PDF knowledge editor" \
