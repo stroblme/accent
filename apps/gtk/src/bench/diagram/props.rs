@@ -671,8 +671,17 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
                 shoot(app.window.upcast_ref(), &path)
             );
         }
-        let switch = grid().and_then(|s| middle_on_screen(&app, &s));
-        if let Some(at) = switch {
+        // The switch brought into the pane's view first, the Page group sitting below the rest.
+        let switch = grid().and_then(|switch| {
+            let scroller = switch.ancestor(gtk::ScrolledWindow::static_type())?;
+            let scroller = scroller.downcast_ref::<gtk::ScrolledWindow>()?;
+            let top = switch.compute_point(&scroller.child()?, &graphene::Point::zero())?;
+            let scroll = scroller.vadjustment();
+            scroll.set_value(scroll.value() + f64::from(top.y()) - 100.0);
+            Some(switch)
+        });
+        glib::timeout_future(Duration::from_millis(300)).await;
+        if let Some(at) = switch.and_then(|s| middle_on_screen(&app, &s)) {
             super::super::git::xtest(&format!("move {at}; down; up; sleep 0.4")).await;
         }
         println!("bench diagram props grid clicked={:?}", grid_state());
