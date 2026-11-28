@@ -187,8 +187,9 @@ use user_commands::bench_commands;
 ///   only opens it. Modes: `dismiss:<relA>,<relB>` (XTEST outside clicks),
 ///   `prefs` (Preferences timing), `ignored:<rel>` (ignored-note opening),
 ///   `early:<query>` (corpus arrival), `symbol:<query>` (Go to Symbol),
-///   `goto:<relA>,<relB>` (Go to File's keyboard, XTEST), `recent:<vault>,<rel>`
-///   (Open Recent's Shift+Return and Shift+click, XTEST, `recent::bench_recent`).
+///   `goto:<relA>,<relB>` (Go to File's keyboard, XTEST, then its size against Open Recent's
+///   and the `Ctrl+Tab` card's), `recent:<vault>,<rel>` (Open Recent's Shift+Return and
+///   Shift+click, XTEST, `recent::bench_recent`).
 /// - `ACCENT_BENCH_GIT=1`: Git pane rows, controls and refreshes. Modes:
 ///   `press:<path>` (hold for XTEST), `init` (discover a new repository),
 ///   `init:command` (Initialize Git Repository, local or remote),

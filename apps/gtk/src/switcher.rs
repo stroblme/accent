@@ -1,12 +1,13 @@
 //! Show the window's most recently used tabs while Ctrl+Tab is held (DESIGN.md, Tabs).
 //!
-//! A card centred over the whole window, dimmed behind it as a dialog dims it. The window owns
-//! the order and cursor (`App::cycle_tab`) and supplies tab details. The switcher never takes
-//! focus, so Tab and Ctrl release still reach the window even from a shell.
+//! A card centred over the whole window at Go to File's size, dimmed behind it as a dialog dims
+//! it. The window owns the order and cursor (`App::cycle_tab`) and supplies tab details. The
+//! switcher never takes focus, so Tab and Ctrl release still reach the window even from a shell.
 
+use crate::palette;
 use crate::widgets::{self, Debounce};
 use adw::prelude::*;
-use gtk::{gio, pango};
+use gtk::{gdk, gio, pango};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -44,14 +45,8 @@ impl Switcher {
             .css_classes(["accent-switcher-backdrop"])
             .build();
         // `.navigation-sidebar` is the palette's row; `.accent-switcher` a floating dialog's
-        // surface (`build::install_chrome_css`).
+        // surface (`build::install_chrome_css`). [`Switcher::attach`] places and sizes it.
         let list = gtk::ListBox::builder()
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(12)
-            .margin_end(12)
             .can_focus(false)
             .visible(false)
             .css_classes(["navigation-sidebar", "accent-switcher"])
@@ -64,12 +59,31 @@ impl Switcher {
         }
     }
 
-    pub fn widget(&self) -> &gtk::Widget {
-        self.list.upcast_ref()
+    /// Lay the dimming and the card over `overlay`, the card centred at the size Go to File's
+    /// dialog takes there ([`palette::size_in`]), or as small as its rows go where that is less.
+    pub fn attach(&self, overlay: &gtk::Overlay) {
+        overlay.add_overlay(&self.backdrop);
+        overlay.add_overlay(&self.list);
+        let card = self.list.downgrade();
+        overlay.connect_get_child_position(move |overlay, child| {
+            let card = card
+                .upgrade()
+                .filter(|card| child == card.upcast_ref::<gtk::Widget>())?;
+            let (width, height) = palette::size_in(overlay.width(), overlay.height());
+            let width = width.max(card.measure(gtk::Orientation::Horizontal, -1).0);
+            let height = height.max(card.measure(gtk::Orientation::Vertical, width).0);
+            Some(gdk::Rectangle::new(
+                (overlay.width() - width) / 2,
+                (overlay.height() - height) / 2,
+                width,
+                height,
+            ))
+        });
     }
 
-    pub fn backdrop(&self) -> &gtk::Widget {
-        self.backdrop.upcast_ref()
+    #[cfg(feature = "bench")]
+    pub fn widget(&self) -> &gtk::Widget {
+        self.list.upcast_ref()
     }
 
     /// Whether the card is up.
@@ -132,10 +146,12 @@ impl Switcher {
         });
     }
 
-    /// How many rows the window's height holds, at most [`ROWS`]: measured, the theme deciding how
-    /// tall a row and the card around it are. One at least, the highlighted one.
+    /// How many rows the card's height holds, at most [`ROWS`]: measured, the theme deciding how
+    /// tall a row and the card's padding are. One at least, the highlighted one.
     fn fit(&self, probe: &Entry) -> usize {
-        let room = self.list.parent().map_or(0, |pane| pane.height());
+        let room = self.list.parent().map_or(0, |window| {
+            palette::size_in(window.width(), window.height()).1
+        });
         let row = row(probe);
         self.list.append(&row);
         let (_, card, _, _) = self.list.measure(gtk::Orientation::Vertical, -1);

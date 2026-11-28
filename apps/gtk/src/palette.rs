@@ -31,6 +31,16 @@ pub const MAX_RESULTS: usize = 200;
 const DEBOUNCE: Duration = Duration::from_millis(50);
 /// How many rows Page Up and Page Down move by: what the 420 px dialog shows at once.
 const PAGE: u32 = 10;
+/// The dialog's size in every mode, which the `Ctrl+Tab` card takes too (`switcher.rs`).
+pub const SIZE: (i32, i32) = (560, 420);
+
+/// The size the dialog takes in a window `width` by `height`: [`SIZE`] where it fits, or the room
+/// a floating `AdwDialog` leaves free round it, 30 px a side across and 20 down and up.
+/// libadwaita widens that room past 720 px (`adw-floating-sheet.c`), where it never reaches
+/// a dialog this size.
+pub fn size_in(width: i32, height: i32) -> (i32, i32) {
+    (SIZE.0.min(width - 60), SIZE.1.min(height - 40))
+}
 
 /// One thing the palette can offer.
 pub enum Item {
@@ -750,8 +760,8 @@ pub fn present(
 
     let dialog = adw::Dialog::builder()
         .title(mode.title())
-        .content_width(560)
-        .content_height(420)
+        .content_width(SIZE.0)
+        .content_height(SIZE.1)
         .child(&toolbar)
         .build();
 
@@ -1200,6 +1210,12 @@ mod tests {
         // Every other key belongs to the entry, and an empty list has nothing to move.
         assert_eq!(step(gdk::Key::a, 0, 25), None);
         assert_eq!(step(gdk::Key::Down, 0, 0), None);
+    }
+
+    #[test]
+    fn the_dialog_narrows_only_where_the_window_has_no_room() {
+        assert_eq!(size_in(1100, 760), SIZE);
+        assert_eq!(size_in(600, 440), (540, 400));
     }
 
     #[test]

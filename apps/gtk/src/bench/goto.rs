@@ -7,6 +7,7 @@ use super::*;
 /// from the Files tree with no tab open, as on a fresh start, `<relB>` from `<relA>`'s text, and
 /// `<relA>`, open behind it, from the tree again. Prints `bench goto_focus <case> <in_note>
 /// <focused widget>` once each is in front and exits 1 where the note has not the keyboard.
+/// Then [`sizes`], which exits 1 where the `Ctrl+Tab` card is not Go to File's size.
 pub(super) fn bench_goto(app: &Rc<App>, rels: &str) {
     let Some((a, b)) = rels.split_once(',') else {
         return bench_quit(app);
@@ -52,9 +53,74 @@ pub(super) fn bench_goto(app: &Rc<App>, rels: &str) {
             println!("bench goto_focus {case} {in_note} {name:?}");
             taken &= in_note;
         }
-        if !taken {
+        if !taken || !sizes(&app).await {
             std::process::exit(1);
         }
         bench_quit(&app);
     });
+}
+
+/// Go to File, Open Recent and the card a held `Ctrl+Tab` shows, each as large as the window draws
+/// it, at its own size and at one where a floating dialog is narrowed: `bench goto_size <window>
+/// files=<w>x<h> recent=<w>x<h> card=<w>x<h>`. False where the card's is not Go to File's.
+async fn sizes(app: &Rc<App>) -> bool {
+    let mut same = true;
+    for size in [None, Some((600, 440))] {
+        if let Some((w, h)) = size {
+            app.window.set_default_size(w, h);
+            until("goto", "resize", 5000, || {
+                drawn_size(app.window.upcast_ref()) == Some((w, h))
+            })
+            .await;
+        }
+        let files = dialog_size(app, "win.palette-files").await;
+        let recent = dialog_size(app, "win.open-recent").await;
+        app.cycle_tab(true);
+        until("goto", "card", 5000, || app.switcher.shown()).await;
+        // Its layout, which the last round's size stands in for until then.
+        glib::timeout_future(Duration::from_millis(500)).await;
+        let card = drawn_size(app.switcher.widget());
+        app.cancel_cycle();
+        let shown = |s: Option<(i32, i32)>| s.map_or("none".into(), |(w, h)| format!("{w}x{h}"));
+        println!(
+            "bench goto_size {} files={} recent={} card={}",
+            shown(drawn_size(app.window.upcast_ref())),
+            shown(files),
+            shown(recent),
+            shown(card),
+        );
+        same &= files.is_some() && files == card;
+    }
+    same
+}
+
+/// The size the dialog `action` presents draws its content at, the dialog closed again.
+async fn dialog_size(app: &Rc<App>, action: &str) -> Option<(i32, i32)> {
+    let _ = WidgetExt::activate_action(&app.window, action, None);
+    let content = until("goto", action, 5000, || {
+        app.window
+            .visible_dialog()
+            .and_then(|dialog| dialog.child())
+            .filter(|content| content.width() > 0)
+    })
+    .await;
+    let size = content.as_ref().and_then(drawn_size);
+    if let Some(dialog) = app.window.visible_dialog() {
+        dialog.force_close();
+    }
+    until("goto", "closed", 5000, || {
+        app.window.visible_dialog().is_none()
+    })
+    .await;
+    size
+}
+
+/// `widget`'s size with its padding and border, as it is allocated: its bounds in its own
+/// coordinates, which no transform of an ancestor's, a dialog's opening scale, reaches.
+fn drawn_size(widget: &gtk::Widget) -> Option<(i32, i32)> {
+    let bounds = widget.compute_bounds(widget)?;
+    Some((
+        bounds.width().round() as i32,
+        bounds.height().round() as i32,
+    ))
 }

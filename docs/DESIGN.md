@@ -1082,7 +1082,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **A chord held 200 ms lists the window's tabs** on a card centred over the whole window, dimmed behind it as a dialog dims it (user decision 2026-10-25): most recently used first, a file by its file-type icon, its name and its folder dimmed, as the file lists show it, a shell or a comparison by its tab's own icon and title, and the tab the release will land on highlighted.
   The pane a tab is in is named (`Pane 2`, the panes counted top to bottom, then left to right) only where two rows would otherwise read the same, as two shells of one title do.
   A quick flip to the last note never shows it.
-  Ten rows at most, fewer where the window is shorter, scrolled to keep the highlighted one on the card.
+  The card is Go to File's size, narrowed and shortened in a small window as that floating dialog is (user decision 2026-11-28), so the two never differ.
+  Ten rows at most, which fill it, fewer where the window is shorter, scrolled to keep the highlighted one on the card.
   The card takes no keyboard, so the chord's keys stay the window's over a shell too: a click on a row ends the chord there, and Escape or a click beside the card ends it where it began.
   A floating `AdwDialog`'s surface, corners and dimming, its shadow and edge from the shade and border variables, drawn by hand over a `.navigation-sidebar` list, the palette's rows (`switcher.rs`): a real dialog takes the keyboard, which the chord's release has to reach.
 - **Under F5 the chord lists the window's tabs too**, and the release presents the one it lands on as F5 presents it — a note rendered, a PDF or a diagram fitted to a page, a source file, an image or a shell as it is — its pane becoming the one presented; Escape takes the chord back and leaves presentation on (Dismiss).

@@ -263,8 +263,7 @@ pub fn build_window(
     // The card a held `Ctrl+Tab` shows, over the whole window as a dialog is.
     let switcher = crate::switcher::Switcher::new();
     let overlay = gtk::Overlay::builder().child(&split).build();
-    overlay.add_overlay(switcher.backdrop());
-    overlay.add_overlay(switcher.widget());
+    switcher.attach(&overlay);
 
     let window = adw::ApplicationWindow::builder()
         .application(gtk_app)
