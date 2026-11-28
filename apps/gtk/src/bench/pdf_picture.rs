@@ -1,9 +1,9 @@
 //! The pictures drill, `ACCENT_BENCH_PDF=picture:<rel>`: on the first page, a picture pasted from
 //! the clipboard through XTEST, pasted again and undone, stretched by a corner and by an edge,
 //! turned by the ring with Shift, copied, cut and pasted again; a PNG and a JPEG, and an image
-//! itself, dropped as another application drops them; an image row dragged from the Files tree;
-//! an eraser pass over a picture; each against the file. A held picture is pictured light and
-//! dark into `$TMPDIR`. Last, a 12-megapixel JPEG pasted as one: the render thread's time to draw
+//! itself, dropped as another application drops them; a PNG through Insert Picture…, past its
+//! dialog; an image row dragged from the Files tree; an eraser pass over a picture; each against
+//! the file. A held picture is pictured light and dark into `$TMPDIR`. Last, a 12-megapixel JPEG pasted as one: the render thread's time to draw
 //! the screen again over it, and a tile's alone. Writes the file, and `picture-drill.png` into the
 //! vault.
 
@@ -284,6 +284,31 @@ pub(super) fn bench_pdf_picture(app: &Rc<App>, rel: &str) {
         println!(
             "bench picture texture_dropped taken={taken} +{}",
             filed(&path).len() - count
+        );
+
+        // Insert Picture… with the PNG chosen, past its dialog, which does nothing without a
+        // portal: as a paste lands, in the middle of the page on screen at its natural size, held
+        // under Select, which it picks up, and one step for Undo.
+        app.pdf_mode(pdfview::Mode::Pen);
+        let count = filed(&path).len();
+        pdf.insert_picture_file(png.clone(), 0);
+        until("picture", "inserted", 5000, || held().is_some()).await;
+        save().await;
+        let inserted = held();
+        let centred = (inserted.zip(reader.visible_part(0)))
+            .is_some_and(|((b, _), shown)| near(middle(b), middle(shown)));
+        let (b, n) = inserted.unwrap_or((Rect::ZERO, 0));
+        println!(
+            "bench picture inserted +{} picked={n} size={:.0}x{:.0} centred={centred} mode={:?}",
+            filed(&path).len() - count,
+            b.width(),
+            b.height(),
+            pdf.mode()
+        );
+        run("win.pdf-undo").await;
+        println!(
+            "bench picture inserted_undone filed={}",
+            filed(&path).len() == count
         );
 
         // An image row of the Files tree dragged onto the page: in as a picture, opening no tab.

@@ -248,6 +248,8 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     // `Delete` and `Ctrl+A`, carrying none here for the paging commands' reason.
     ("win.pdf-cut", "Cut Selection", &[]),
     ("win.pdf-paste", "Paste into PDF", &[]),
+    // A picture file chosen, landing as a pasted one does.
+    ("win.pdf-insert-picture", "Insert Picture…", &[]),
     ("win.pdf-duplicate", "Duplicate Selection", &[]),
     ("win.pdf-delete", "Delete Selection", &[]),
     ("win.pdf-select-all", "Select All Drawings", &[]),

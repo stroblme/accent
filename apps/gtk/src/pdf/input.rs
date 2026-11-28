@@ -182,7 +182,7 @@ impl PdfTab {
     }
 
     /// Page context menu: Go to Source when available, selection copy actions, the Select tool's
-    /// commands, page edits and highlight export. Commands target the pointer's page; palette and
+    /// commands and Insert Picture…, page edits and highlight export. Commands target the pointer's page; palette and
     /// status-bar commands target the reading page. Read-only and remote refusals are reported by
     /// toast. Drawing tools use the ring.
     ///
@@ -223,16 +223,14 @@ impl PdfTab {
             _ => picked,
         };
         let section = gio::Menu::new();
-        for action in super::ring::COMMANDS
+        let commands = super::ring::COMMANDS
             .iter()
             .map(|(a, _)| *a)
-            .filter(offered)
-        {
+            .filter(offered);
+        for action in commands.chain(["win.pdf-insert-picture"]) {
             section.append(Some(crate::actions::label_of(action)), Some(action));
         }
-        if section.n_items() > 0 {
-            menu.append_section(None, &section);
-        }
+        menu.append_section(None, &section);
         if !picked && !self.selected.borrow().is_empty() {
             let clipboard = gio::Menu::new();
             for action in ["win.pdf-copy", "win.pdf-copy-link"] {

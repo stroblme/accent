@@ -746,6 +746,33 @@ impl App {
         pdf.edit_pages([PageEdit::delete(page)]);
     }
 
+    /// Insert Picture…: an image file chosen in a dialog lands on the page the page's menu was
+    /// opened on, else the page being read, as a paste of it would land there. Under Xvfb, which
+    /// has no portal, the dialog does nothing.
+    pub fn pdf_insert_picture(self: &Rc<Self>) {
+        let Some(pdf) = self.active_pdf() else { return };
+        // Now: the menu lets go of its page once it has closed, before the dialog answers.
+        let page = pdf.command_page();
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Pictures"));
+        filter.add_mime_type("image/*");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let dialog = gtk::FileDialog::builder()
+            .title("Insert Picture")
+            .accept_label("Insert")
+            .filters(&filters)
+            .modal(true)
+            .build();
+        let pdf = Rc::downgrade(&pdf);
+        dialog.open(Some(&self.window), gio::Cancellable::NONE, move |picked| {
+            let path = picked.ok().and_then(|file| file.path());
+            if let (Some(pdf), Some(path)) = (pdf.upgrade(), path) {
+                pdf.insert_picture_file(path, page);
+            }
+        });
+    }
+
     /// Move the page being read one place towards the end (`down`) or the start of the document.
     /// The reader goes with it.
     pub fn pdf_move_page(self: &Rc<Self>, down: bool) {

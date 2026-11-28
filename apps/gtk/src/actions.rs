@@ -451,6 +451,7 @@ impl App {
             "pdf-add-page-before" => self.pdf_add_page(false),
             "pdf-add-page-after" => self.pdf_add_page(true),
             "pdf-delete-page" => self.pdf_delete_page(),
+            "pdf-insert-picture" => self.pdf_insert_picture(),
             "pdf-move-page-up" => self.pdf_move_page(false),
             "pdf-move-page-down" => self.pdf_move_page(true),
             "pdf-fit-width" => self.with_pdf(|pdf| pdf.set_zoom(PdfZoom::FitWidth)),

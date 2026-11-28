@@ -1301,7 +1301,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The selection is its glyphs' boxes filled in the accent as one shape, so no seam shows where two of them meet or overlap, not even in the loupe at twice the scale.
 - A drag within 20 px of the view's edge, or past it, scrolls the view a frame at a time and faster the nearer it gets, as a diagram's canvas does, whether it selects text, moves a selection's handle, draws a stroke or a shape, or under Select moves, stretches, turns or lassos, and what it drags stays under the pointer as the page moves.
   A stroke and a Select drag keep to their page, so they scroll the view only until that page's edge is in view, where what they drag stops too.
-- A secondary click on the page: Go to Source on a LaTeX build (SyncTeX, below), Copy and Copy Link to Selection while something is selected, Select's commands (below), then Add Page Before, Add Page After, Delete Page and Export Highlights — window actions in sections, the terminal's idiom, so the palette lists them and they can be rebound.
+- A secondary click on the page: Go to Source on a LaTeX build (SyncTeX, below), Copy and Copy Link to Selection while something is selected, Select's commands (below) and Insert Picture…, then Add Page Before, Add Page After, Delete Page and Export Highlights — window actions in sections, the terminal's idiom, so the palette lists them and they can be rebound.
 - **A highlight is a link** (Architecture): Copy Link to Selection puts `[[paper.pdf#page=1&selection=0,6,0,15|the quoted text]]` on the clipboard, one per page the drag covered, and pasting it into a note makes the highlight, painted in the accent at alpha 0.2 under the selection and the search marks.
   Clicking one opens the note holding it; following one from a note goes to the page and shows the selection.
   A link whose numbers no longer fit falls back to the text its alias quotes, then to the page.
@@ -1394,6 +1394,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A pasted picture lands in the middle of what is on screen of its page, stepping on as a copy does, and a dropped one centred under the pointer, each further one a step on from it, at its natural size of 96 pixels an inch, shrunk to fit half the page each way and never enlarged, and none off the paper.
   The clipboard is read in that order, our drawing, then a JPEG's bytes, then any image GDK decodes, and text on it is no picture.
   A JPEG offered beside a PNG is passed over: such a source encodes both from its pixels, GTK's for every image it copies, and its JPEG would lose detail and every clear pixel.
+  Insert Picture…, in the page's menu after Select's commands and in the palette, chooses an image file and lands it as a pasted picture lands, on the menu's page or the page being read.
   It is a `/Stamp` of ours (ISO 32000-1 §12.5.6.12) whose appearance paints one image XObject into the unit square, its form's `/Matrix` putting that where the picture is, so every reader draws it, and a move, a stretch or a turn writes that small form again and never the image.
   A JPEG goes in as it is (`/DCTDecode`), turned the way its EXIF says through that matrix, and anything else is decoded by GDK, an SVG drawn at twice its size first, scaled down past 4096 pixels on its longer side and deflated as RGB, with a soft mask only where some pixel is translucent.
   A picture moves and turns in its place among the page's annotations, and a delete's Undo puts it back there, while a paste or a drop of several is one step.
@@ -2443,7 +2444,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - Drawing `Ctrl+Shift+I` opens the ring.
   Pen, Highlighter, Eraser, Line, Rectangle, Circle, Text and Select (unbound) are on the ring and in the palette, a tool picked from the palette bringing the ring out.
   `Ctrl+Return` finishes a text being typed, as it does a diagram's label; the text's own box keeps its own undo.
-- Copy Selection, Copy Link to Selection, Export Highlights, Insert Sketch, Add Page Before, Add Page After and Delete Page are in the palette and the page's menu, Move Page Up and Move Page Down in the palette, all unbound: the thumbnail strip is where pages are organised by pointer.
+- Copy Selection, Copy Link to Selection, Export Highlights, Insert Sketch, Insert Picture…, Add Page Before, Add Page After and Delete Page are in the palette and the page's menu, Move Page Up and Move Page Down in the palette, all unbound: the thumbnail strip is where pages are organised by pointer.
 - Go to Source (the page's menu) and Show in PDF (a `.tex` tab's menu) are in the palette too, unbound: Ctrl+click is Go to Source's pointer, and no free chord says either.
 - Select's Cut Selection `Ctrl+X`, Copy Selection `Ctrl+C`, Paste into PDF `Ctrl+V`, Duplicate Selection `Ctrl+D` and Delete Selection `Delete` or `Backspace` are the tab's own keys, as Copy is, and `Ctrl+D` is Duplicate Line's chord, which a PDF in front leaves to the page.
   Select All Drawings is `Ctrl+A` while Select is in hand, and in the palette.

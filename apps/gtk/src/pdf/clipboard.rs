@@ -234,6 +234,26 @@ impl PdfTab {
         self.paste_clips(page, vec![clip], m);
     }
 
+    /// The picture file `path` put onto `page` as a paste of it lands there, read on a worker:
+    /// Insert Picture…, past its dialog. The window picks Select up for it, or says it does not
+    /// read as an image ([`PdfTab::connect_pictured`]).
+    pub fn insert_picture_file(self: &Rc<Self>, path: std::path::PathBuf, page: usize) {
+        let tab = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let read = move || Incoming::file(&path);
+            let read = crate::work::off_thread("read the picture", read).await;
+            let Some(tab) = tab.upgrade() else { return };
+            let incoming = read.flatten();
+            let landed = usize::from(incoming.is_some());
+            if let Some(incoming) = incoming {
+                tab.land_picture(incoming, Some(page));
+            }
+            if let Some(f) = tab.on_pictured.get() {
+                f(&tab, landed, 1 - landed);
+            }
+        });
+    }
+
     /// How far down and right the paste of the copy `key` goes: none for its first, one step
     /// further for each after it.
     fn step(&self, key: u64) -> f32 {
