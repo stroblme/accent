@@ -146,9 +146,12 @@ fun PdfScreen(model: VaultModel, pdf: OpenPdf, indexing: Boolean, chrome: Chrome
     ) { it.save() }
 }
 
-/** A PDF opened from somewhere else: there is no vault, so it is written back where it came from. */
+/**
+ * A PDF opened from somewhere else: there is no vault, so it is written back where it came from.
+ * [onOpened] once it is open, which is when the welcome screen's Recent may list it.
+ */
 @Composable
-fun LoosePdfScreen(uri: Uri) {
+fun LoosePdfScreen(uri: Uri, onOpened: () -> Unit) {
     val context = LocalContext.current
     // Nothing to browse and nothing to launch without a vault, so this chrome moves nothing; the
     // reader still takes one, because the gesture that hides a toolbar is the gesture that hides
@@ -163,8 +166,10 @@ fun LoosePdfScreen(uri: Uri) {
             PdfModel.copied(File(context.cacheDir, "pdf")) {
                 context.contentResolver.openInputStream(uri)!!
             }
-        }.onSuccess { doc = it }
-            .onFailure { failed = it.message ?: "Cannot open this PDF" }
+        }.onSuccess {
+            doc = it
+            onOpened()
+        }.onFailure { failed = it.message ?: "Cannot open this PDF" }
     }
     DisposableEffect(uri) { onDispose { doc?.close() } }
     // The name the app that handed the file over gives it: what the bar shows, and what a copied
@@ -201,7 +206,7 @@ fun LoosePdfScreen(uri: Uri) {
 }
 
 /** What the provider calls the file behind [uri], if it says. */
-private fun displayName(context: Context, uri: Uri): String? = runCatching {
+internal fun displayName(context: Context, uri: Uri): String? = runCatching {
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { if (it.moveToFirst()) it.getString(0) else null }
 }.getOrNull()

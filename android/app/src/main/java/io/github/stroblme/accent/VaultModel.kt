@@ -491,7 +491,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                 .onSuccess { v ->
                     release(vault)
                     vault = v
-                    recents.touch(Recents.Kind.Vaults, root)
+                    recents.touch(Recents.Kind.Opened, root)
                     val at = v.root()
                     _state.update { VaultState(root = at, indexing = true, order = orders.of(at)) }
                     listen()

@@ -1,6 +1,8 @@
 package io.github.stroblme.accent.ui
 
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
@@ -14,22 +16,49 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.github.stroblme.accent.R
 import io.github.stroblme.accent.Recents
 import io.github.stroblme.accent.VaultModel
+import io.github.stroblme.accent.failure
+import io.github.stroblme.accent.isVault
+import io.github.stroblme.accent.volumePath
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Use the system picker to name a vault folder, then open its real path.
+ * Use the system picker to name a vault folder, then open its real path, or open a vault or a
+ * file from Recent, a file through [onFile].
  * All-files access is required for symlinked Syncthing vaults (MOBILE_DESIGN.md, Architecture).
  */
 @Composable
-fun VaultPickerScreen(model: VaultModel) {
+fun VaultPickerScreen(model: VaultModel, onFile: (Uri) -> Unit) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(hasAllFiles()) }
-    val recents = remember { model.recents.list(Recents.Kind.Vaults) }
+    // Vaults and the files other apps opened, last used first.
+    var recent by remember { mutableStateOf(model.recents.list(Recents.Kind.Opened)) }
+    val rows by produceState(recent.map { rowOf(context, it, asked = false) }, recent) {
+        value = withContext(Dispatchers.IO) { recent.map { rowOf(context, it, asked = true) } }
+    }
+    val scope = rememberCoroutineScope()
+
+    /** Open a remembered file, or take it off Recent and say why when it cannot be read any more. */
+    fun reopen(entry: String) = scope.launch {
+        val uri = Uri.parse(entry)
+        val gone = withContext(Dispatchers.IO) {
+            // The call [LoosePdfScreen] reads it with, so a file it could open is never dropped.
+            runCatching { context.contentResolver.openInputStream(uri)!!.close() }.exceptionOrNull()
+        }
+        if (gone == null) return@launch onFile(uri)
+        model.recents.drop(Recents.Kind.Opened, entry)
+        recent = model.recents.list(Recents.Kind.Opened)
+        model.said(failure("Cannot open this file", gone))
+    }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let { model.open(pathOf(it)) }
@@ -75,19 +104,28 @@ fun VaultPickerScreen(model: VaultModel) {
 
             Button(onClick = { pick.launch(null) }, enabled = true) { Text("Choose folder") }
 
-            if (recents.isNotEmpty()) {
+            if (rows.isNotEmpty()) {
                 Spacer(Modifier.height(32.dp))
-                Text("Recent vaults", style = MaterialTheme.typography.labelMedium,
+                Text("Recent", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyColumn {
-                    items(recents) { path ->
+                    items(rows, key = { it.entry }) { row ->
                         ListItem(
-                            headlineContent = { Text(File(path).name) },
+                            headlineContent = { Text(row.name) },
                             supportingContent = {
-                                Text(path, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                Text(row.where, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                            },
+                            leadingContent = {
+                                Icon(
+                                    painterResource(if (row.vault) R.drawable.ic_folder else R.drawable.ic_file),
+                                    contentDescription = if (row.vault) "Vault" else "File",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             },
                             colors = flatRow(),
-                            modifier = Modifier.row { model.open(path) },
+                            modifier = Modifier.row {
+                                if (row.vault) model.open(row.entry) else reopen(row.entry)
+                            },
                         )
                     }
                 }
@@ -105,12 +143,32 @@ private fun hasAllFiles(): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
 /** Resolve a tree URI document ID to a shared-storage or removable-volume path. */
-private fun pathOf(uri: android.net.Uri): String {
-    val id = android.provider.DocumentsContract.getTreeDocumentId(uri)
-    val (volume, rest) = id.split(':', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-    val root = when (volume) {
-        "primary" -> Environment.getExternalStorageDirectory().absolutePath
-        else -> "/storage/$volume"
-    }
-    return if (rest.isEmpty()) root else "$root/$rest"
+private fun pathOf(uri: Uri): String = volumePath(
+    android.provider.DocumentsContract.getTreeDocumentId(uri),
+    Environment.getExternalStorageDirectory().absolutePath,
+)
+
+/** A row of Recent: the entry it opens, whether that is a vault, its name and where it is. */
+private class RecentRow(val entry: String, val vault: Boolean, val name: String, val where: String)
+
+/**
+ * The row for [entry]: a vault by its folder's name and path, a file by its name and the folder
+ * it is in. A file kept by its URI is named by its provider and placed by the provider's own name
+ * once they are [asked], which is a call to the provider, and by its URI until then.
+ */
+@Suppress("DEPRECATION")
+private fun rowOf(context: Context, entry: String, asked: Boolean): RecentRow {
+    if (isVault(entry)) return RecentRow(entry, vault = true, File(entry).name, entry)
+    val uri = Uri.parse(entry)
+    val path = uri.path?.takeIf { uri.scheme == "file" }
+    if (path != null) return RecentRow(entry, vault = false, File(path).name, File(path).parent.orEmpty())
+    val apps = context.packageManager
+    val name = if (asked) displayName(context, uri) else null
+    val provider = if (asked) uri.authority?.let { apps.resolveContentProvider(it, 0) } else null
+    return RecentRow(
+        entry,
+        vault = false,
+        name ?: uri.lastPathSegment.orEmpty(),
+        provider?.loadLabel(apps)?.toString() ?: uri.authority.orEmpty(),
+    )
 }

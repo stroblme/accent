@@ -15,7 +15,10 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 
 ### Vault picker
 
-- A centred column: the name, one line of explanation, the permission if it is missing, one button, then the recent vaults as plain rows.
+- A centred column: the name, one line of explanation, the permission if it is missing, one button, then Recent as plain rows.
+  Recent lists the vaults and the PDFs opened from other apps together, last used first, each with a folder or a file before its name and the vault's path, or the folder the file is in, below it.
+  A file is listed only when it can be opened again, by its own path where all-files access reaches it and otherwise by a grant the sending app let Accent keep, so a file from an app that offers neither is not listed.
+  A tap on a file opens it as one sent by another app, with Back returning to Recent, and a file that has gone since is taken off the list with the `Snackbar` saying why.
 - A pick leaves it on the next frame, for the vault's own screen reading "Opening vault…" over the indeterminate bar while the core is still opening the index; a folder that cannot be opened comes back here and says why in a `Snackbar`.
   A picker that stays put after a tap reads as a tap that was lost.
 
@@ -223,7 +226,7 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
   That stand-in comes from the page cache, or is rendered once after the tile when the cache has let it go, and costs one fit-width bitmap per page on screen.
 - **A PDF from another app is read from a copy** in `cacheDir/pdf`, deleted as soon as the core has it open, so the document never sits in memory whole and the session reads its own file until it closes.
   The provider's descriptor is not read directly, because a pipe has no offsets to read at and the write-back truncates the file pdfium would be reading.
-- **Recents are Android-local** (`Recents.kt`, `SharedPreferences`); vault, note and command history is kept separately from desktop window sessions.
+- **Recents are Android-local** (`Recents.kt`, `SharedPreferences`); vault and file, note and command history is kept separately from desktop window sessions.
   A file a resume's rescan finds new, a sync's or a download's, counts as used in Files as on the desktop (`Event::FilesUsed`), and since one rescan is one burst, more than ten found together count as none.
 - **The rendered view is a `WebView`** over the core's `to_html` for the note's syntax (`note::Syntax`, an `.org` file's org, its styling spans too), with the desktop's `accent://` scheme and generated CSS — it is the only thing on the platform that draws MathML.
 - **Mermaid**: serve the shared bootstrap (`vendor/mermaid/bootstrap.js`) and library at `accent://app/`, enabling JavaScript only for notes with Mermaid fences.
