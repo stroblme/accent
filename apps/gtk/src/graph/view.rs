@@ -89,6 +89,15 @@ pub struct Label {
     drawn: u64,
 }
 
+/// The names a fit keeps ([`GraphView::fit_names`]), and the generation, places and canvas's size
+/// they were placed for.
+pub struct Fit {
+    generation: u64,
+    at: Vec<[f32; 2]>,
+    size: [f64; 2],
+    names: Vec<(usize, f64)>,
+}
+
 mod imp {
     use super::*;
 
@@ -155,6 +164,9 @@ mod imp {
         /// A character's width and a line's height in the names' font, in pixels, until the
         /// style changes.
         pub metrics: Cell<Option<[f64; 2]>>,
+        /// The names the last fit kept, until the places, the canvas's size, the generation or
+        /// the names' style change.
+        pub fit: RefCell<Option<Fit>>,
         pub press: Cell<Option<Press>>,
         /// The pan a wheel notch eases towards: from where to where.
         pub easing: Cell<([f64; 2], [f64; 2])>,
@@ -714,6 +726,7 @@ impl GraphView {
             }
         }
         imp.labels.borrow_mut().clear();
+        imp.fit.take();
         self.queue_draw();
     }
 
@@ -871,6 +884,7 @@ impl GraphView {
     pub fn restyle(&self) {
         self.imp().labels.borrow_mut().clear();
         self.imp().metrics.set(None);
+        self.imp().fit.take();
         self.queue_draw();
     }
 
@@ -923,13 +937,21 @@ impl GraphView {
     /// The names a fit keeps on the canvas (DESIGN.md, Graph): those placed with nothing lit at
     /// the fit of the nodes alone, so the fit follows neither the pointer, the keyboard, the file
     /// in front nor what an earlier frame showed. Each is a node and how many pixels its name
-    /// reaches past its disc.
+    /// reaches past its disc. They are placed again only once the places, the canvas's size, the
+    /// generation or the names' style changed, so a still graph's frames place them once.
     fn fit_names(&self) -> Vec<(usize, f64)> {
         let imp = self.imp();
         let graph = imp.graph.borrow();
         let at = imp.at.borrow();
         if at.len() != graph.nodes.len() || !imp.placed.get() {
             return Vec::new();
+        }
+        let (generation, size) = (imp.generation.get(), self.size());
+        if let Some(fit) = imp.fit.borrow().as_ref()
+            && (fit.generation, fit.size) == (generation, size)
+            && fit.at == *at
+        {
+            return fit.names.clone();
         }
         let alone = Camera::fit(camera::shown(&at, &imp.mask.borrow()), self.size());
         let screen: Vec<[f64; 2]> = at.iter().map(|&p| alone.to_screen(p)).collect();
@@ -939,9 +961,16 @@ impl GraphView {
         };
         let pad = f64::from(BACKDROP_PAD[0]);
         let placed = self.place(&graph, alone, &screen, &radius, None, true);
-        (placed.into_iter())
+        let names: Vec<(usize, f64)> = (placed.into_iter())
             .map(|(i, layout)| (i, NAME_GAP + f64::from(layout.pixel_size().0) + pad))
-            .collect()
+            .collect();
+        imp.fit.replace(Some(Fit {
+            generation,
+            at: at.clone(),
+            size,
+            names: names.clone(),
+        }));
+        names
     }
 
     /// Zoomed a step in or out round the canvas's middle.
@@ -1736,8 +1765,10 @@ impl GraphView {
         (camera.to_world(size.map(|side| side / 2.0)), camera.zoom)
     }
 
-    /// Whether the view is what is shown fitted to the canvas as it is now.
+    /// Whether the view is what is shown fitted to the canvas as it is now, its names placed
+    /// afresh.
     pub fn at_fit(&self) -> bool {
+        self.imp().fit.take();
         self.camera() == self.fitted()
     }
 
@@ -1745,6 +1776,7 @@ impl GraphView {
     /// keeps ends on the canvas at the view, unless the view is at half the zoom of the nodes
     /// alone, where names may be cut.
     pub fn names_kept(&self) -> (bool, bool) {
+        self.imp().fit.take();
         let names = self.fit_names();
         let imp = self.imp();
         let (at, mask, graph) = (imp.at.borrow(), imp.mask.borrow(), imp.graph.borrow());
