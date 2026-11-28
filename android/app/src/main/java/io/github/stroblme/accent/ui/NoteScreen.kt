@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.viewinterop.AndroidView
@@ -55,6 +56,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** Display a note as rendered HTML or editable Markdown with core styling spans. */
@@ -113,7 +115,7 @@ fun NoteScreen(
             if (editing) {
                 Box(Modifier.padding(top = bar)) { Editor(model, open.rel) }
             } else {
-                Rendered(model, open, chrome, onTag, onSearch)
+                Rendered(model, open, chrome, bar, onTag, onSearch)
             }
         }
     }
@@ -187,14 +189,16 @@ private fun UnsavedDialog(why: String, onAnswer: (Boolean?) -> Unit) {
 // ------------------------------------------------------------------------------------ reading
 
 /**
- * Render a note with search highlights. Route app links locally, serve vault images through
- * [served], load [MERMAID] from the APK, and block other requests.
+ * Render a note with search highlights, its first line below the [bar] laid over it. Route app
+ * links locally, serve vault images through [served], load [MERMAID] from the APK, and block
+ * other requests.
  */
 @Composable
 private fun Rendered(
     model: VaultModel,
     open: Open,
     chrome: Chrome,
+    bar: Dp,
     onTag: (String) -> Unit,
     onSearch: (String) -> Unit,
 ) {
@@ -210,8 +214,11 @@ private fun Rendered(
     // screen — indexing progress, a snackbar, a search — must not reload the WebView, because a
     // reload is a scroll back to the top and a fling cut off mid-throw.
     val text = model.buffer.text
-    val html = remember(text, colors, open.rel) {
-        page(toHtml(text.toString(), open.rel), colors.onSurface, colors.surface, colors.primary)
+    // The bar's height in the page's CSS pixels, a dp each under its viewport. The page starts
+    // that far down, so the bar never covers the first line and the room scrolls away with it.
+    val top = ceil(bar.value).toInt()
+    val html = remember(text, colors, open.rel, top) {
+        page(toHtml(text.toString(), open.rel), colors.onSurface, colors.surface, colors.primary, top)
     }
     // The view, and the page it has finished loading. Both are held here rather than read from
     // inside the client, which is built once and would keep whichever note was open then.
@@ -383,6 +390,10 @@ private fun Rendered(
                 }
             },
             update = { web ->
+                // Not before the bar has been measured, a frame after a new screen first draws:
+                // a page loaded without its height would load again with it, and that second
+                // load would lose the place the first was bringing the reader back to.
+                if (top == 0) return@AndroidView
                 // The view's own tag is what it last loaded: `update` runs on every recomposition and
                 // only a different page, or the same one with its images served otherwise, is worth
                 // a load. The note in front loaded again keeps the reader's place; another opens at
@@ -460,15 +471,18 @@ internal fun pageRequest(
     return served(image, dark, inverted)
 }
 
-/** Wrap `to_html` in the current app palette and optional Mermaid scripts. */
-internal fun page(body: String, fg: Color, bg: Color, accent: Color): String = """
+/**
+ * Wrap `to_html` in the current app palette and optional Mermaid scripts, the text starting [top]
+ * CSS pixels down: the bar a note is read under, and none on paper.
+ */
+internal fun page(body: String, fg: Color, bg: Color, accent: Color, top: Int = 0): String = """
 <!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${if (diagrams(body)) mermaid(if (bg.dark()) "dark" else "neutral") else ""}
 <style>
   :root { color-scheme: ${if (bg.dark()) "dark" else "light"}; }
   body {
-    margin: 0 16px 96px; color: ${fg.css()}; background: ${bg.css()};
+    margin: 0 16px 96px; padding-top: ${top}px; color: ${fg.css()}; background: ${bg.css()};
     font-family: system-ui, sans-serif; font-size: 16px; line-height: 1.6;
     overflow-wrap: break-word;
   }

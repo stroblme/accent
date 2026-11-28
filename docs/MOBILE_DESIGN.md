@@ -158,7 +158,9 @@ Provide a visible control for each action that otherwise depends on a gesture.
 ## The document
 
 - Notes, PDFs and images use the same `DocumentBar` (`ui/Common.kt`).
-- Overlay the bar on reading content (`DocumentFrame`) so showing it does not change the reader's scroll or zoom position; a tap can hide it when it covers the start of a document.
+- Overlay the bar on reading content (`DocumentFrame`) so showing it does not change the reader's scroll or zoom position.
+  A note's page starts a bar's height down, so its first line sits below the bar and that room scrolls away as the bar goes.
+  On a PDF or an image a tap can hide the bar where it covers the start of the document.
 - Let the document fill that frame to its edges, since an inset one is cut off short of the screen and shows a band of page colour above and below it once the bar fades.
 - Keep the editor's persistent bar outside its scroll area and place decision banners above it.
 - The bar's button is a note's Edit and Done.
