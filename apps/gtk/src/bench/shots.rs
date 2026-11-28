@@ -171,7 +171,7 @@ async fn scene_files(app: &Rc<App>, shot: &Shot) {
     tab.view
         .scroll_to_mark(&buffer.get_insert(), 0.0, true, 0.0, 0.7);
     for dark in [false, true] {
-        set_dark(app, dark).await;
+        set_dark(app, shot, dark).await;
         if tab.ghost_view().and_then(|v| v.ghost()).is_none() {
             crate::lang::flush(tab.clone()).await;
             crate::ghost::request(tab.as_ref()).await;
@@ -214,7 +214,7 @@ async fn scene_git(app: &Rc<App>, shot: &Shot) {
     let comparison = || app.open_tabs().iter().find_map(|tab| tab.comparison());
     until("comparison", 20_000, || comparison().is_some()).await;
     for dark in [false, true] {
-        set_dark(app, dark).await;
+        set_dark(app, shot, dark).await;
         if let Some(compare) = comparison() {
             compare::settled(&compare).await;
         }
@@ -293,7 +293,7 @@ async fn scene_editor(app: &Rc<App>, shot: &Shot) {
             // Helix's themes in the terminal's colours, which it does not swap by itself.
             helix.view.feed_child(b":theme term16_dark\r");
         }
-        set_dark(app, dark).await;
+        set_dark(app, shot, dark).await;
         until("tiles", 10_000, || {
             pdf_tab
                 .as_ref()
@@ -358,7 +358,7 @@ async fn scene_focus(app: &Rc<App>, shot: &Shot) {
     complete::bench_settle(&session).await;
     until("popup", 10_000, || session.is_shown()).await;
     for dark in [false, true] {
-        set_dark(app, dark).await;
+        set_dark(app, shot, dark).await;
         until("popup", 10_000, || session.is_shown()).await;
         app.hide_chrome();
         capture(app, shot, dark).await;
@@ -456,7 +456,7 @@ async fn scene_debug(app: &Rc<App>, shot: &Shot) {
         tab.buffer.delete_mark(&mark);
     }
     for dark in [false, true] {
-        set_dark(app, dark).await;
+        set_dark(app, shot, dark).await;
         app.show_chrome();
         capture(app, shot, dark).await;
     }
@@ -504,7 +504,7 @@ async fn scene_diagram(app: &Rc<App>, shot: &Shot) {
         }
     }
     for dark in [false, true] {
-        set_dark(app, dark).await;
+        set_dark(app, shot, dark).await;
         app.show_chrome();
         capture(app, shot, dark).await;
     }
@@ -546,7 +546,7 @@ async fn scene_notebook(app: &Rc<App>, shot: &Shot) {
         style::bench_painted(&app.window, String::new).await;
     }
     for dark in [false, true] {
-        set_dark(app, dark).await;
+        set_dark(app, shot, dark).await;
         // The plot is decoded on a worker, and again in the dark half's colours.
         until("plot", 10_000, || {
             let c = tab.counts().3;
@@ -594,7 +594,7 @@ fn draw_ink(path: &Path) -> anyhow::Result<()> {
 }
 
 /// Flip the system colour scheme and wait for the window's restyle to have run.
-async fn set_dark(app: &Rc<App>, dark: bool) {
+async fn set_dark(app: &Rc<App>, shot: &Shot, dark: bool) {
     let scheme = if dark { "prefer-dark" } else { "default" };
     let interface = gio::Settings::new("org.gnome.desktop.interface");
     if let Err(e) = interface.set_string("color-scheme", scheme) {
@@ -606,8 +606,18 @@ async fn set_dark(app: &Rc<App>, dark: bool) {
     })
     .await;
     // `restyle_all` waits for the next layout, and what it restyles repaints after that.
-    style::bench_painted(&app.window, String::new).await;
+    painted(app, shot).await;
     glib::timeout_future(Duration::from_millis(300)).await;
+}
+
+/// Wait for the window's next frame to paint. A window that paints no more exits 1, naming the
+/// scene, since its picture would be the frame it last drew.
+async fn painted(app: &Rc<App>, shot: &Shot) {
+    let missed = style::bench_painted(&app.window, String::new).await;
+    if !missed.is_empty() {
+        println!("bench shot {} {missed}", shot.n);
+        std::process::exit(1);
+    }
 }
 
 /// Take the screen once the window has painted, at the window's own size in pixels.
@@ -632,9 +642,9 @@ async fn capture(app: &Rc<App>, shot: &Shot, dark: bool) {
     // on its own cuts the glyphs of its neighbours where line heights are fractional. A frame at
     // another opacity changes every pixel, so the one after it is painted whole.
     app.window.set_opacity(0.99);
-    style::bench_painted(&app.window, String::new).await;
+    painted(app, shot).await;
     app.window.set_opacity(1.0);
-    style::bench_painted(&app.window, String::new).await;
+    painted(app, shot).await;
     glib::timeout_future(Duration::from_millis(150)).await;
     let half = if dark { "dark" } else { "light" };
     let path = format!("{}/shot-{}-{half}.png", shot.dir, shot.n);
