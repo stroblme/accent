@@ -9,7 +9,8 @@
 //! text recoloured through the ring's Colour and through the
 //! palette's Recolour Selection, each against the file. Pictures of the lasso, the group and the
 //! Colour swatches, light and dark, go to `$TMPDIR`. Then a line drawn with Shift keeps to 45°,
-//! `Ctrl+A` holds all four, which `Delete` takes off and Undo puts back, and last another
+//! `Ctrl+A` holds all four, which `Delete` takes off and Undo puts back, and so does Select All
+//! Drawings from the palette on a tab of its own read without a tool in hand, and last another
 //! editor's stroke, in a file of its own beside it, is left out by `Ctrl+A`, recoloured and drawn
 //! again as ours. With `,<n>`, `n` strokes down the page's left edge first, and how long the
 //! render thread takes to move and delete them all. Writes the files.
@@ -634,6 +635,7 @@ pub(super) fn bench_pdf_select(app: &Rc<App>, arg: &str) {
         if fill > 0 {
             timed(&app, &pdf, &reader, &path, fill).await;
         }
+        from_reading(&app, &rel).await;
         foreign(&app, &rel).await;
         bench_quit(&app);
     });
@@ -694,6 +696,36 @@ async fn timed(
     })
     .await;
     spent("delete", &|| pdf.delete_picked()).await;
+}
+
+/// Select All Drawings from the palette on a tab of its own read without a tool in hand, whose
+/// strokes the tools have not been told of: it picks Select up and holds the two lines, the
+/// rectangle and the text once their lists come. Writes `select-all.pdf` beside `rel`.
+async fn from_reading(app: &Rc<App>, rel: &str) {
+    let rel = std::path::Path::new(rel).with_file_name("select-all.pdf");
+    let path = app.root().join(&rel);
+    let blank = pdf::blank_pdf(pdf::A4).map_err(anyhow::Error::from);
+    let written = blank.and_then(|bytes| Ok(std::fs::write(&path, bytes)?));
+    if let Err(e) = written.and_then(|()| draw(&path)) {
+        return println!("bench select from_reading failed {e:#}");
+    }
+    let Some(pdf) = opened(app, &rel.to_string_lossy()).await else {
+        return println!("bench select from_reading no_tab");
+    };
+    let view = pdf.views()[0].clone();
+    let Some(reader) = view.downcast_ref::<pdfview::PdfView>().cloned() else {
+        return;
+    };
+    app.pdf_mode(pdfview::Mode::Read);
+    let listed = reader.inks_heard(0).1.is_some();
+    let _ = WidgetExt::activate_action(&app.window, "win.pdf-select-all", None);
+    let picked = || reader.picked_box().map(|(_, _, n)| n);
+    let held = until("select", "all from reading", 5_000, picked).await;
+    println!(
+        "bench select from_reading listed_before={listed} picked={} mode={:?}",
+        held.unwrap_or(0),
+        pdf.mode()
+    );
 }
 
 /// A page with another editor's `/Ink`: two red lines in an X from (100, 200) to (200, 300),

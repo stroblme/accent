@@ -398,12 +398,14 @@ impl App {
             "pdf-cut" => self.with_pdf(|pdf| pdf.cut()),
             "pdf-duplicate" => self.with_pdf(|pdf| pdf.duplicate()),
             "pdf-delete" => self.with_pdf(|pdf| pdf.delete_picked()),
-            // What it takes is held by the Select tool, which it picks up, as a paste does.
+            // What it takes is held by the Select tool, which it picks up, as a paste does; picked
+            // up from reading, the page's strokes are only now asked for.
             "pdf-select-all" => self.with_pdf(|pdf| {
+                let listed = pdf.mode() != pdfview::Mode::Read;
                 if pdf.mode() != pdfview::Mode::Select {
                     self.pdf_mode(pdfview::Mode::Select);
                 }
-                pdf.select_all();
+                pdf.select_all(listed);
             }),
             // Recolour Selection: the ring's swatch of that number, as its click recolours.
             a if a.starts_with("pdf-recolour-") => {

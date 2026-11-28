@@ -44,9 +44,9 @@ impl PdfTab {
     }
 
     /// Hold every stroke, text and picture of ours on the page being read: Select All, which
-    /// another editor's strokes stay out of.
-    pub fn select_all(&self) {
-        self.view.pick_all(self.current_page());
+    /// another editor's strokes stay out of, once the page's lists are `listed` (a tool in hand).
+    pub fn select_all(&self, listed: bool) {
+        self.view.pick_all(self.current_page(), listed);
     }
 
     /// What the Select tool holds pasted again a step down and right, as one step, the clipboard

@@ -596,8 +596,13 @@ impl PdfView {
 
     /// Hold every stroke, text and picture of ours on `page`, as a lasso round the whole page
     /// would but for another editor's strokes, which it leaves: Select All. Nothing is held where
-    /// the page has none.
-    pub fn pick_all(&self, page: usize) {
+    /// the page has none. Unless its lists are `listed`, which they are only while a tool is in
+    /// hand, it waits for the next the render thread sends of the page.
+    pub fn pick_all(&self, page: usize, listed: bool) {
+        if !listed {
+            self.imp().pick_all.set(Some(page));
+            return;
+        }
         let items: Vec<Picked> = {
             let (inks, texts) = (self.imp().inks.borrow(), self.imp().texts.borrow());
             let pictures = self.imp().pictures.borrow();
@@ -816,6 +821,10 @@ impl PdfView {
         self.imp().inks.borrow_mut().insert(page, inks);
         self.imp().texts.borrow_mut().insert(page, texts);
         self.imp().pictures.borrow_mut().insert(page, pictures);
+        if self.imp().pick_all.get() == Some(page) {
+            self.imp().pick_all.set(None);
+            self.pick_all(page, true);
+        }
         self.queue_draw();
     }
 
@@ -1128,6 +1137,8 @@ mod imp {
         /// What the Select tool holds, and the lasso it is drawing.
         pub picked: RefCell<Option<super::Selection>>,
         pub lasso: RefCell<Option<super::Lasso>>,
+        /// The page Select All waits on the lists of, the tool having only now been picked up.
+        pub pick_all: Cell<Option<usize>>,
         /// The item a Ctrl+press on it lets go of, should the press turn out a click.
         pub let_go: Cell<Option<u32>>,
         /// Where the eraser was last reported in the drag under way, as a page and a point on
@@ -1247,6 +1258,7 @@ mod imp {
                 texts: RefCell::new(HashMap::new()),
                 pictures: RefCell::new(HashMap::new()),
                 picked: RefCell::new(None),
+                pick_all: Cell::new(None),
                 lasso: RefCell::new(None),
                 let_go: Cell::new(None),
                 erasing: Cell::new(None),
