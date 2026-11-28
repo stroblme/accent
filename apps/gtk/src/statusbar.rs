@@ -32,7 +32,11 @@ pub enum Indexing {
 /// line rather than a row of dashes.
 pub struct Bar {
     row: gtk::Box,
+    /// The busy line, over a copy of the widest it has been while it names the same work, which
+    /// holds its room ([`Bar::show_line`]).
+    busy: gtk::Stack,
     progress: gtk::Label,
+    widest: gtk::Label,
     /// Independent vault, transfer and language-provider progress sources.
     /// Retain overlapping transfers separately so one completion cannot clear another.
     vault_busy: RefCell<Option<String>>,
@@ -88,7 +92,16 @@ impl Bar {
         row.add_css_class("chrome-fade");
         row.add_css_class("accent-statusbar");
 
-        let progress = label(false);
+        let progress = label(true);
+        progress.set_xalign(0.0);
+        progress.set_visible(true);
+        let widest = label(true);
+        widest.set_visible(true);
+        let busy = gtk::Stack::new();
+        busy.add_child(&progress);
+        busy.add_child(&widest);
+        busy.set_visible_child(&progress);
+        busy.set_visible(false);
         // The control for the line beside it. No action name: nothing else offers a Stop, so it
         // would be an action for one button, and the window wires it in `wire_window`.
         let index_label = label(false);
@@ -154,7 +167,7 @@ impl Bar {
         laser.add_css_class("flat");
         laser.add_css_class("accent-bar-button");
 
-        row.append(&progress);
+        row.append(&busy);
         row.append(&index);
         row.append(&transfer_stop);
         row.append(&pdf_stop);
@@ -172,7 +185,9 @@ impl Bar {
 
         Bar {
             row,
+            busy,
             progress,
+            widest,
             vault_busy: RefCell::new(None),
             opening: Cell::new(false),
             transfers: RefCell::new(Vec::new()),
@@ -346,7 +361,7 @@ impl Bar {
     /// last text it had.
     #[cfg(feature = "bench")]
     pub fn progress_text(&self) -> String {
-        match self.progress.is_visible() {
+        match self.busy.is_visible() {
             true => self.progress.label().to_string(),
             false => String::new(),
         }
@@ -356,6 +371,33 @@ impl Bar {
     #[cfg(feature = "bench")]
     pub fn transfer_stop(&self) -> &gtk::Button {
         &self.transfer_stop
+    }
+
+    /// How narrow the busy line can be made, for the drills: no more than its ellipsis, however
+    /// much room it holds.
+    #[cfg(feature = "bench")]
+    pub fn line_minimum(&self) -> i32 {
+        self.busy.measure(gtk::Orientation::Horizontal, -1).0
+    }
+
+    /// Where each control after the busy line starts on the bar, as last laid out, for the
+    /// drills: "stop=412 branch=463".
+    #[cfg(feature = "bench")]
+    pub fn after_line(&self) -> String {
+        let controls = [
+            ("index", &self.index),
+            ("stop", &self.transfer_stop),
+            ("pdf_stop", &self.pdf_stop),
+            ("branch", &self.branch),
+        ];
+        (controls.iter())
+            .filter(|(_, control)| control.is_visible())
+            .filter_map(|(name, control)| {
+                let at = control.compute_point(&self.row, &gtk::graphene::Point::zero())?;
+                Some(format!("{name}={}", at.x()))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// Choose progress text by priority: vault work, an open, newest transfer, active server
@@ -383,13 +425,37 @@ impl Bar {
             .or(checking.as_deref())
             .or(failed.as_deref());
         let pdf_text = pdf_text.as_deref().filter(|_| before.is_none());
-        set(&self.progress, before.or(pdf_text).or(provider.as_deref()));
+        self.show_line(before.or(pdf_text).or(provider.as_deref()));
         self.pdf_stop.set_visible(pdf_text.is_some());
         // The Stop goes with the line it stops, and once pressed stays gone.
         let stop = transfer.and_then(|(_, stop)| stop.clone());
         self.transfer_stop
             .set_visible(stop.as_ref().is_some_and(|stop| !stop.stopped()));
         *self.shown_stop.borrow_mut() = stop;
+    }
+
+    /// Put `line` up as the busy line, or take it down. While the line names the same work its
+    /// room only grows, and it is as wide at once as its count will get ([`widest`]), so the
+    /// controls after it stay where they are as it counts. Its digits are tabular (`label`), so
+    /// the count keeps its width as they change.
+    fn show_line(&self, line: Option<&str>) {
+        self.busy.set_visible(line.is_some());
+        let Some(line) = line else {
+            return self.widest.set_label("");
+        };
+        self.progress.set_label(line);
+        let (wide, held) = (widest(line), self.widest.label());
+        if wide == held {
+            return;
+        }
+        if what(&held) != what(line) {
+            return self.widest.set_label(&wide);
+        }
+        let room = natural(&self.widest);
+        self.widest.set_label(&wide);
+        if natural(&self.widest) < room {
+            self.widest.set_label(&held);
+        }
     }
 
     /// Show the active document repository's branch, upstream counts and uncommitted-work dot.
@@ -508,6 +574,32 @@ fn label(numeric: bool) -> gtk::Label {
     label.set_visible(false);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     label
+}
+
+/// How wide `label` asks to be, its text whole.
+fn natural(label: &gtk::Label) -> i32 {
+    label.measure(gtk::Orientation::Horizontal, -1).1
+}
+
+/// The work a busy line names: its words before the ellipsis, the rest saying how far it has got.
+fn what(line: &str) -> &str {
+    line.split('…').next().unwrap_or(line)
+}
+
+/// `line` as wide as its count will get: the number before its last `/` as long as the total
+/// after it, "Exporting flow.pdf… 12/12 pages" for "Exporting flow.pdf… 3/12 pages". A line
+/// with no count is its own widest.
+fn widest(line: &str) -> String {
+    let count = |c: char| c.is_ascii_digit() || c == '.';
+    let Some((head, tail)) = line.rsplit_once('/') else {
+        return line.to_string();
+    };
+    let before = head.trim_end_matches(count);
+    let total = &tail[..tail.find(|c| !count(c)).unwrap_or(tail.len())];
+    match before.len() < head.len() && !total.is_empty() {
+        true => format!("{before}{total}/{tail}"),
+        false => line.to_string(),
+    }
 }
 
 fn set(label: &gtk::Label, text: Option<&str>) {
@@ -683,6 +775,29 @@ mod tests {
         assert_eq!(indexing_label(1, 0), "Indexing… 1 file found");
         assert_eq!(indexing_label(12345, 0), "Indexing… 12345 files found");
         assert_eq!(indexing_label(1200, 42700), "Indexing… 1200/42700 files");
+    }
+
+    #[test]
+    fn a_busy_line_holds_the_room_its_count_will_take() {
+        assert_eq!(
+            widest("Exporting flow.pdf… 3/12 pages"),
+            "Exporting flow.pdf… 12/12 pages"
+        );
+        assert_eq!(
+            widest("Downloading paper.pdf… 2.3/80.0 MB"),
+            "Downloading paper.pdf… 80.0/80.0 MB"
+        );
+        // Neither a path nor a count with no total is a count to widen.
+        assert_eq!(
+            widest("thesis/main.typ did not compile"),
+            "thesis/main.typ did not compile"
+        );
+        assert_eq!(
+            widest("Indexing… 12 files found"),
+            "Indexing… 12 files found"
+        );
+        assert_eq!(what("Indexing… 1200/42700 files"), "Indexing");
+        assert_eq!(what(PAUSED), PAUSED);
     }
 
     #[test]

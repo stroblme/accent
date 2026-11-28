@@ -431,6 +431,51 @@ fn bench_export_bar(app: &Rc<App>, dir: &Path) {
     });
 }
 
+/// Each busy line's words and the places of the controls after it, in turn ([`Places`]).
+type Seen = Rc<RefCell<Vec<(String, Vec<String>)>>>;
+
+/// Where the controls after the status bar's busy line start, for each line in turn (named by
+/// its words before the ellipsis): each place they were at while it was up, read after every
+/// frame's layout. Nothing after a line should move while it counts.
+struct Places {
+    seen: Seen,
+    clock: gdk::FrameClock,
+    painted: glib::SignalHandlerId,
+}
+
+impl Places {
+    fn start(app: &Rc<App>, clock: gdk::FrameClock) -> Places {
+        let seen: Seen = Rc::default();
+        let painted = clock.connect_after_paint({
+            let (app, seen) = (app.clone(), seen.clone());
+            move |_| {
+                let (line, at) = (app.statusbar.progress_text(), app.statusbar.after_line());
+                if !line.is_empty() && !at.is_empty() {
+                    let what = line.split('…').next().unwrap_or_default().to_string();
+                    let mut seen = seen.borrow_mut();
+                    match seen.iter_mut().find(|(w, _)| *w == what) {
+                        Some((_, places)) if places.last() == Some(&at) => {}
+                        Some((_, places)) => places.push(at),
+                        None => seen.push((what, vec![at])),
+                    }
+                }
+            }
+        });
+        Places {
+            seen,
+            clock,
+            painted,
+        }
+    }
+
+    fn report(self) {
+        self.clock.disconnect(self.painted);
+        for (what, places) in self.seen.borrow().iter() {
+            println!("bench export_stall after {what:?} {places:?}");
+        }
+    }
+}
+
 /// Every export of a large diagram ([`stall_diagram`], written into the vault): as PDF, PNG and
 /// SVG, its Print… as far as its dialog, and its print run to a PDF as GTK prints it; the note
 /// `note`, the notebook `notebook` and a note of four of the diagram's pages as HTML; and the
@@ -460,6 +505,13 @@ fn bench_export_stall(app: &Rc<App>, note: &str, notebook: &str, dir: &Path, fla
     let (app, note, notebook) = (app.clone(), note.to_string(), notebook.to_string());
     let dir = dir.to_path_buf();
     glib::spawn_future_local(async move {
+        let clock = until("export_stall", "frame clock", 10_000, || {
+            app.window.frame_clock()
+        });
+        let Some(clock) = clock.await else {
+            return bench_quit(&app);
+        };
+        let places = Places::start(&app, clock);
         glib::timeout_future(Duration::from_millis(1500)).await;
         app.open_path(rel);
         let tab = until("export_stall", "diagram tab", 20_000, || {
@@ -580,6 +632,10 @@ fn bench_export_stall(app: &Rc<App>, note: &str, notebook: &str, dir: &Path, fla
         until("export_stall", "a page", 60_000, counting).await;
         let stop = app.statusbar.transfer_stop();
         let offered = stop.is_visible();
+        println!(
+            "bench export_stall counting line_minimum={}",
+            app.statusbar.line_minimum()
+        );
         stop.emit_clicked();
         let gone = || !app.statusbar.progress_text().contains("stopped.pdf");
         watch.report(&app, "diagram stopped", &dest, gone).await;
@@ -590,6 +646,7 @@ fn bench_export_stall(app: &Rc<App>, note: &str, notebook: &str, dir: &Path, fla
             app.statusbar.progress_text(),
             app.connect.shown()
         );
+        places.report();
         println!("bench export_stall done");
         bench_quit(&app);
     });
