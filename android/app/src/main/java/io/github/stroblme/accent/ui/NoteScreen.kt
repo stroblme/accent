@@ -225,6 +225,16 @@ private fun Rendered(
     // inside the client, which is built once and would keep whichever note was open then.
     var view by remember { mutableStateOf<WebView?>(null) }
     var loaded by remember { mutableStateOf<Load?>(null, referentialEqualityPolicy()) }
+    // A jump to a heading is under way, whose scroll the page makes itself: the next scroll it
+    // reports is the jump's and not the reader reading on, so the bar the jump brought up stays.
+    var jumping by remember { mutableStateOf(false) }
+
+    /** Bring the bar up for a jump to a heading and keep it up, as Back does. */
+    fun jump() {
+        jumping = true
+        chrome.show()
+    }
+
     // The file each image on the page was served from, by the address the page asks for it at:
     // what a tap on one opens and a long press inverts. Written on the loading thread, read on the
     // main one.
@@ -269,6 +279,7 @@ private fun Rendered(
             override fun onComplete(requestId: Long) {
                 if (web.tag !== load || model.state.value.note?.anchor != anchor) return
                 load.scroll = 0
+                jump()
                 web.loadUrl("${baseUri(load.rel)}#${Uri.encode(anchor)}")
                 model.anchored(load.rel, anchor)
             }
@@ -303,7 +314,14 @@ private fun Rendered(
                 // Not an image inside a link: the WebView follows that one on the same tap.
                 claimed = { _ ->
                     val image = view?.imageHit(HitTestResult.IMAGE_TYPE)?.let { images[it] }
-                    image?.let { model.openFile(it.rel) } != null
+                    // Nor a link to a heading of this note, which the view follows on the same
+                    // tap: a jump brings the bar up rather than putting it away.
+                    val link = view?.imageHit(HitTestResult.SRC_ANCHOR_TYPE)
+                    val page = view?.tag as? Load
+                    val heading = link != null && page != null &&
+                        click(link, baseUri(page.rel)) == Click.Scroll
+                    if (heading) jump()
+                    image?.let { model.openFile(it.rel) } != null || heading
                 },
             ) {
                 if (!finding) view?.clearMatches()
@@ -383,7 +401,7 @@ private fun Rendered(
                         image?.let { Inverted.toggle(it.path) } != null
                     }
                     setOnScrollChangeListener { _, _, y, _, was ->
-                        chrome.scrolled((y - was).toFloat())
+                        if (jumping) jumping = false else chrome.scrolled((y - was).toFloat())
                         (tag as? Load)?.let { model.reading(it.rel, scroll = y) }
                     }
                     setFindListener { active, total, _ -> matches = active to total }
@@ -446,7 +464,7 @@ private data class Load(val rel: String, val html: String, val dark: Boolean, va
     var back = false
 }
 
-/** Capture the touched image URL before tap or long-press recognition. */
+/** Capture the touched image's URL, or a link's, before tap or long-press recognition. */
 private fun WebView.imageHit(vararg types: Int): String? = hitTestResult.takeIf { it.type in types }?.extra
 
 /** Allow only APK diagram scripts and themed vault images; block all other WebView requests. */

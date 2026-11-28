@@ -176,6 +176,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
 
 - Hide the document bar and Browse button on forward scroll; restore them on reverse scroll or tap, and hide Browse while the keyboard is up.
   Share this state through `Chrome` (`ui/Common.kt`).
+- A jump to a heading in a note, in the same note or another, is no scroll of the reader's, so it brings the bar up and leaves it there, as Back and a PDF's Contents do.
 - Two things never fade: the bar while the editor is open, Done being the only way out of it; and the content, a message, or anything holding a decision.
 - A note's find bar is the exception to the keyboard rule: it stays while the keyboard is up, the keyboard being what it is for, and the Browse button goes instead, so the vault's search and the page's find are never on screen together.
   It takes its space from the note rather than lying over it — a bar across the last lines would cover the match it just found — and Back puts it away, as Back closes the panel.
