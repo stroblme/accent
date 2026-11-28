@@ -1045,6 +1045,42 @@ fn a_save_through_one_path_is_news_for_the_others() {
     }
 }
 
+/// The vault's own rewrites of a file, a Replace All and a move's link rewrite, are news for its
+/// alias, whose tab did not write it, as a save through one path is. Each in a vault of its own,
+/// so no news of one is taken for the other's. Depends on real inotify events.
+#[test]
+fn a_rewrite_of_the_vaults_own_is_news_for_an_alias() {
+    /// A rewrite of `note.md`, answering what it rewrote.
+    type Rewrite = fn(&crate::Vault) -> Vec<String>;
+    let rewrites: [(&str, Rewrite); 2] = [
+        ("Replace All", |vault| {
+            let options = crate::Options::default();
+            let report = vault.replace_all("colour", options, "color", true, false);
+            report.unwrap().rewritten
+        }),
+        ("a move's link rewrite", |vault| {
+            let moves = [("target.md".to_string(), "moved.md".to_string())];
+            let plan = vault.plan_moves(&moves).unwrap();
+            vault.rename(&plan, true).unwrap().rewritten
+        }),
+    ];
+    let unheard: Vec<&str> = (rewrites.into_iter())
+        .filter(|(_, rewrite)| {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(root.path().join("note.md"), "colour of [[target]]\n").unwrap();
+            std::fs::write(root.path().join("target.md"), "t\n").unwrap();
+            std::fs::create_dir(root.path().join("d")).unwrap();
+            std::os::unix::fs::symlink("../note.md", root.path().join("d/link.md")).unwrap();
+            let f = Fixture::open_dir(root, VaultConfig::default());
+            assert_eq!(rewrite(&f.vault), ["note.md"]);
+            let alias = |e: &Event| matches!(e, Event::FileChanged(p) if p == "d/link.md");
+            wait_for(&f.events, alias, Duration::from_secs(2)).is_none()
+        })
+        .map(|(what, _)| what)
+        .collect();
+    assert!(unheard.is_empty(), "the alias heard nothing of {unheard:?}");
+}
+
 /// Verify two workers sharing an index still report each other's writes
 /// when rows are already current, while own saves stay quiet. Save different
 /// notes to avoid late echoes being mistaken for own writes. Requires inotify.

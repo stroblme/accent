@@ -474,7 +474,14 @@ impl Worker {
                 | Msg::KeepOpened(_)
                 | Msg::SetExcluded(..)
                 | Msg::Settled(_) => {}
-                Msg::Update { rel, own } => self.posted(rel, own, &mut batched),
+                Msg::Update { rel, own } => {
+                    // A write of the vault's own, a Replace All or a move's link rewrite, is news
+                    // for the file's other paths as a save through one of them is.
+                    if own {
+                        self.saved_elsewhere(&rel);
+                    }
+                    self.posted(rel, own, &mut batched);
+                }
                 Msg::Moved { from, to } => {
                     self.follow(&from, &to);
                     batched.moved.insert(to.clone());
@@ -1151,9 +1158,10 @@ impl Worker {
         self.emit_changed(rel.to_string(), &aliases);
     }
 
-    /// Tell the window a save through `rel` changed the file at its other paths, the row's and
-    /// every alias's but `rel`: their tabs did not write it, and the watcher's echo is the
-    /// save's own ([`mine`](Self::mine)), which tells nobody.
+    /// Tell the window a save through `rel`, or another write of the vault's own there, changed
+    /// the file at its other paths, the row's and every alias's but `rel`: their tabs did not
+    /// write it, and the watcher's echo is the write's own ([`mine`](Self::mine)), which tells
+    /// nobody.
     fn saved_elsewhere(&mut self, rel: &str) {
         let row = self.row_of(rel).unwrap_or_else(|| rel.to_string());
         let aliases = self.aliases();
