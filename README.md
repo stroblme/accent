@@ -18,7 +18,7 @@ Enjoy...
 - working in vaults (workspaces) which can be any combinations of folders, files, terminals etc.. 
 - editing code with multi-line carets, inline suggestions and syntax highlighting.
 - writing notes, use templates, and browse links and tags, just like you know from [Obsidian](https://obsidian.md/).
-- reading and annotating PDFs (handwriting support) with back-links (highlights) to your notes.
+- reading and annotating PDFs (handwriting support) with back-links (highlights) to your notes (and yes, there is also a graph view).
 - using split panes, shortcuts, and a command palette to work productively.
 - working with Git history, diff-views, terminal sessions, and on remote hosts over SSH.
 
