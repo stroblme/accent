@@ -644,7 +644,9 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
         tab.undo();
         tab.select(vec!["a".to_string()]);
 
-        // Show Grid is the Page group's switch, which follows the preference either way.
+        // Show Grid is the Page group's switch, which follows the preference either way, the
+        // group showing while nothing is selected.
+        tab.select(Vec::new());
         let grid = || {
             let row = find_widget(&pane, &|w| {
                 w.downcast_ref::<adw::PreferencesRow>()
@@ -739,10 +741,21 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
             tab.frame_of("m")
         );
         let settled = tab.frame_of("m");
-        let text = spin("X").and_then(|x| {
-            let text = find_widget(x.upcast_ref(), &|w| w.is::<gtk::Text>())?;
-            middle_on_screen(&app, &text)
-        });
+        // X's field on the screen, its row brought into the pane's view first, as Width's is
+        // above, the mixed rows having left the pane scrolled down.
+        let x_field = async || {
+            let field = spin("X").and_then(|row| {
+                let scroller = row.ancestor(gtk::ScrolledWindow::static_type())?;
+                let scroller = scroller.downcast_ref::<gtk::ScrolledWindow>()?;
+                let top = row.compute_point(&scroller.child()?, &graphene::Point::zero())?;
+                let scroll = scroller.vadjustment();
+                scroll.set_value(scroll.value() + f64::from(top.y()) - 100.0);
+                find_widget(row.upcast_ref(), &|w| w.is::<gtk::Text>())
+            });
+            glib::timeout_future(Duration::from_millis(300)).await;
+            field.and_then(|text| middle_on_screen(&app, &text))
+        };
+        let text = x_field().await;
         if let Some(at) = text {
             super::super::git::xtest(&format!("move {at}; focus; down; up; key ctrl+a; type 333"))
                 .await;
