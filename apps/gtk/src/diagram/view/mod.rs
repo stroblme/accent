@@ -91,6 +91,8 @@ pub enum Edit {
         id: CellId,
         points: Vec<Point>,
     },
+    /// Turn edge `id`'s elbow the other way (draw.io's `Graph.flipEdge`).
+    FlipElbow(CellId),
     /// Go where a shape's link leads (draw.io's `link`).
     Follow(String),
 }
@@ -926,9 +928,12 @@ mod imp {
                         return;
                     }
                     let Some(sheet) = obj.sheet() else { return };
-                    // On a waypoint's handle it takes the waypoint away, as draw.io's does
-                    // (`dblClickRemoveEnabled`), and the drag its second press began goes with it.
-                    if let Some(edit) = obj.removed_waypoint(x, y, false) {
+                    // On a waypoint's handle it takes the waypoint away and on an elbow's it
+                    // turns the elbow the other way, as draw.io's do (`dblClickRemoveEnabled`,
+                    // `mxElbowEdgeHandler.createVirtualBend`), and the drag its second press
+                    // began goes with it.
+                    let handle = obj.removed_waypoint(x, y, false);
+                    if let Some(edit) = handle.or_else(|| obj.flipped_elbow(x, y)) {
                         glib::idle_add_local_once(move || {
                             obj.imp().drag.take();
                             obj.emit(edit);

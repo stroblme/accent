@@ -484,6 +484,26 @@ fn clear_waypoints_takes_them_off_the_edges_on_a_shape_and_puts_the_label_back()
     assert!(e.undo() && geometry(&e, "e").points == Some(vec![Point::new(70.0, 60.0)]));
 }
 
+/// An elbow turned the other way and back, each time one step, `elbow` written either way.
+#[test]
+fn an_elbow_flips_between_horizontal_and_vertical() {
+    let mut e = editor();
+    e.set_style(0, &list(&["e"]), "edgeStyle", Some("elbowEdgeStyle"))
+        .unwrap();
+    let elbow = |e: &Editor| {
+        let style = &e.page(0).unwrap().cell("e").unwrap().style;
+        style.get("elbow").map(str::to_string)
+    };
+    let steps = e.undo.len();
+    e.flip_edge(0, "e").unwrap();
+    assert_eq!(elbow(&e).as_deref(), Some("vertical"));
+    e.flip_edge(0, "e").unwrap();
+    assert_eq!(elbow(&e).as_deref(), Some("horizontal"));
+    assert_eq!(e.undo.len(), steps + 2);
+    assert!(e.undo() && elbow(&e).as_deref() == Some("vertical"));
+    assert!(matches!(e.flip_edge(0, "a"), Err(Error::Refused(_))));
+}
+
 #[test]
 fn a_line_turns_its_ends_and_waypoints_about_a_point() {
     let mut line = Cell::new_edge(

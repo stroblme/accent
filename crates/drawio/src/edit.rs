@@ -245,6 +245,11 @@ impl Editor {
         self.edit(page, |p, _| set_points(p, id, points))
     }
 
+    /// [`flip_edge`] on page `page`, as one step.
+    pub fn flip_edge(&mut self, page: usize, id: &str) -> Result<(), Error> {
+        self.edit(page, |p, _| flip_edge(p, id))
+    }
+
     /// [`clear_points`] on page `page`.
     pub fn clear_points(&mut self, page: usize, ids: &[CellId]) -> Result<(), Error> {
         self.edit(page, |p, _| clear_points(p, ids))
@@ -1302,6 +1307,22 @@ fn relative_point(points: &[Point], p: Point) -> (f64, f64) {
         false => 0.0,
     };
     (along, across)
+}
+
+/// Turn edge `id`'s elbow the other way, horizontal (as it is without `elbow`) to vertical and
+/// back, as draw.io's `Graph.flipEdge` does for a double click on an elbow's handle.
+// Graph.js 18524-18535
+pub fn flip_edge(page: &mut Page, id: &str) -> Result<(), Error> {
+    let cell = cell_mut(page, id)?;
+    if !cell.edge {
+        return Err(Error::Refused("only an edge has an elbow"));
+    }
+    let flipped = match cell.style.resolve(true).get("elbow") {
+        Some("horizontal") | None => "vertical",
+        Some(_) => "horizontal",
+    };
+    cell.style.set("elbow", Some(flipped));
+    Ok(())
 }
 
 /// Give edge `id` the waypoints `points`, absolute, none for an empty list

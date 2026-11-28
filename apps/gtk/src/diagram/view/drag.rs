@@ -330,6 +330,14 @@ impl DiagramView {
         Some(Edit::Points { id, points })
     }
 
+    /// The selected edge whose elbow's handle is under widget `(x, y)`, as the edit turning its
+    /// elbow the other way: what a double click on it does, as draw.io's (`Graph.flipEdge`).
+    pub(super) fn flipped_elbow(&self, x: f64, y: f64) -> Option<Edit> {
+        let sheet = self.sheet()?;
+        let (id, grip) = self.grip_under(&sheet, &self.selection(), self.page_at(x, y))?;
+        matches!(grip, Grip::Knob(Knob::Elbow)).then_some(Edit::FlipElbow(id))
+    }
+
     /// Edge `id` with a waypoint where widget `(x, y)` is, on the grid, in the segment nearest
     /// it: Add Waypoint, draw.io's (`mxEdgeHandler.addPointAt`).
     pub fn added_waypoint(&self, id: &str, x: f64, y: f64) -> Option<Edit> {

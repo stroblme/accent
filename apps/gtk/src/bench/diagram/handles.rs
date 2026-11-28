@@ -1,9 +1,10 @@
-//! An arrow's waypoints added and taken away, a resize with Shift held and a move resting at the
-//! canvas's edge, by XTEST (DESIGN.md, Diagram).
+//! An arrow's waypoints added and taken away, an elbow turned, a resize with Shift held and a move
+//! resting at the canvas's edge, by XTEST (DESIGN.md, Diagram).
 
 use super::*;
 
-/// Two boxes joined by a straight arrow with no waypoints, and a box of its own to resize.
+/// Two boxes joined by a straight arrow with no waypoints, an elbow arrow on no shape, and a box
+/// of its own to resize.
 const HANDLES: &str = r#"<mxfile host="accent">
   <diagram name="Handles" id="bench-handles">
     <mxGraphModel grid="1" gridSize="10" page="1" pageWidth="800" pageHeight="500">
@@ -14,6 +15,7 @@ const HANDLES: &str = r#"<mxfile host="accent">
         <mxCell id="b" value="B" style="whiteSpace=wrap;html=1;" parent="1" vertex="1"><mxGeometry x="400" y="100" width="80" height="60" as="geometry" /></mxCell>
         <mxCell id="e" style="endArrow=classic;html=1;" parent="1" source="a" target="b" edge="1"><mxGeometry relative="1" as="geometry" /></mxCell>
         <mxCell id="s" value="S" style="whiteSpace=wrap;html=1;" parent="1" vertex="1"><mxGeometry x="100" y="300" width="80" height="60" as="geometry" /></mxCell>
+        <mxCell id="w" style="edgeStyle=elbowEdgeStyle;endArrow=none;html=1;" parent="1" edge="1"><mxGeometry relative="1" as="geometry"><mxPoint x="500" y="250" as="sourcePoint" /><mxPoint x="700" y="330" as="targetPoint" /></mxGeometry></mxCell>
       </root>
     </mxGraphModel>
   </diagram>
@@ -23,9 +25,10 @@ const HANDLES: &str = r#"<mxfile host="accent">
 /// `ACCENT_BENCH_DIAGRAM=handles:<rel>` writes [`HANDLES`] to `<rel>` and prints the arrow's
 /// waypoints as the canvas's menu adds one on its line, a double click on its handle and Remove
 /// Waypoint take it away and Clear Waypoints from a shape it is on clears it, each with the menu
-/// offered and Undo after; then the box a right handle dragged with Shift held leaves, and where
-/// a band held on the sheet's corner leaves the canvas, and where a box lands that was held at the
-/// canvas's bottom edge for a second.
+/// offered and Undo after; the elbow a double click on an elbow arrow's handle turns, Undo after,
+/// and the label a double click elsewhere on it opens; then the box a right handle dragged with
+/// Shift held leaves, and where a band held on the sheet's corner leaves the canvas, and where a
+/// box lands that was held at the canvas's bottom edge for a second.
 pub(super) fn handles(app: &Rc<App>, rel: &str) {
     std::fs::write(app.root().join(rel), HANDLES).expect("write the diagram");
     let (app, rel) = (app.clone(), rel.to_string());
@@ -107,6 +110,29 @@ pub(super) fn handles(app: &Rc<App>, rel: &str) {
             waypoints(&labels)
         );
         say("cleared");
+
+        // A double click on the elbow's handle, halfway down its upright, turns it to run across
+        // as one step, its handle staying there, and one on the arrow's first stretch opens its
+        // label (`Graph.flipEdge`).
+        let elbow = || {
+            let cell = page().cell("w").cloned();
+            let points = cell.as_ref().and_then(|c| c.geometry.clone()?.points);
+            (
+                cell.and_then(|c| c.style.get("elbow").map(str::to_string)),
+                points,
+            )
+        };
+        tab.select(vec!["w".into()]);
+        xtest(&format!("move {}; down; up; down; up", at(600.0, 290.0))).await;
+        println!("bench diagram handles flipped {:?}", elbow());
+        tab.undo();
+        println!("bench diagram handles flip undone {:?}", elbow());
+        xtest(&format!("move {}; down; up; down; up", at(550.0, 250.0))).await;
+        println!(
+            "bench diagram handles elbow label {:?}",
+            tab.editing_label()
+        );
+        tab.finish_label();
 
         // Its right handle 40 units out, with Shift held: 120 wide, and as tall as that keeps it.
         let placed = |id: &str| {

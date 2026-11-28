@@ -906,6 +906,7 @@ impl DiagramTab {
                 self.edit_label();
             }
             Edit::Points { id, points } => self.edit(|e, page| e.set_points(page, &id, &points)),
+            Edit::FlipElbow(id) => self.edit(|e, page| e.flip_edge(page, &id)),
             Edit::LabelAt { id, at } => {
                 let shown = self.view.sheet().unwrap_or_default();
                 let route = shown.scene.route(&id).unwrap_or_default();
