@@ -1003,6 +1003,7 @@ fn piece_of(
         bounds,
         style: ink.style,
         cuttable: true,
+        ours: true,
     }
 }
 

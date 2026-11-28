@@ -1360,6 +1360,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Until then it shows nothing moved either, as a diagram's move waits, and once past it the press is a drag however near its start it comes back.
   With Ctrl a click adds a stroke or a text, a click on one held lets go of it, and a drag from one held drops a copy of all that is held where it is released, as one step, the originals staying (user decisions 2026-11-10); a lasso with Ctrl adds what it takes.
   A click on the paper lets go of everything, and so does `Escape`, a second `Escape` putting the tool down.
+  Select All Drawings holds every stroke, text and picture of ours on the page being read, another editor's strokes staying out of it, and picks Select up as a paste does.
 - What Select holds shows one box round it all with eight handles and the diagram's ring beyond the top-right corner, and a dashed box round each item when there are two or more.
   A drag inside the box moves the lot, stopping at the paper's edge and with Shift keeping to the axis it goes furthest along, an edge stretches one axis, a corner scales both alike, and the ring turns them about their middle, freely, or in steps of 15° with Shift.
   Away from its middle handle an edge gives way to what lies along it, so a click on a stroke there takes the stroke, and a drag from it moves what is held when the stroke is among it.
@@ -2445,6 +2446,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - Copy Selection, Copy Link to Selection, Export Highlights, Insert Sketch, Add Page Before, Add Page After and Delete Page are in the palette and the page's menu, Move Page Up and Move Page Down in the palette, all unbound: the thumbnail strip is where pages are organised by pointer.
 - Go to Source (the page's menu) and Show in PDF (a `.tex` tab's menu) are in the palette too, unbound: Ctrl+click is Go to Source's pointer, and no free chord says either.
 - Select's Cut Selection `Ctrl+X`, Copy Selection `Ctrl+C`, Paste into PDF `Ctrl+V`, Duplicate Selection `Ctrl+D` and Delete Selection `Delete` or `Backspace` are the tab's own keys, as Copy is, and `Ctrl+D` is Duplicate Line's chord, which a PDF in front leaves to the page.
+  Select All Drawings is `Ctrl+A` while Select is in hand, and in the palette.
   Paste into PDF pastes another application's picture too.
   While Select holds something the arrows move it a point, ten with Shift, each press a step for Undo, and `Escape` lets go of it, the arrows paging again, once it has put away the ring's Colour swatches if they were out.
   With Select in hand Ctrl+click adds a stroke or lets go of it, Ctrl+drag copies what Select holds and Shift+drag keeps a move to one axis, and Go to Source is the page's menu's.

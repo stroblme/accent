@@ -9,9 +9,10 @@
 //! text recoloured through the ring's Colour and through the
 //! palette's Recolour Selection, each against the file. Pictures of the lasso, the group and the
 //! Colour swatches, light and dark, go to `$TMPDIR`. Then a line drawn with Shift keeps to 45°,
-//! and last another editor's stroke, in a file of its own beside it, is recoloured and drawn again
-//! as ours. With `,<n>`, `n` strokes down the page's left edge first, and how long the render
-//! thread takes to move and delete them all. Writes the files.
+//! `Ctrl+A` holds all four, which `Delete` takes off and Undo puts back, and last another
+//! editor's stroke, in a file of its own beside it, is left out by `Ctrl+A`, recoloured and drawn
+//! again as ours. With `,<n>`, `n` strokes down the page's left edge first, and how long the
+//! render thread takes to move and delete them all. Writes the files.
 
 use super::pdf::{opened, written};
 use super::*;
@@ -617,6 +618,19 @@ pub(super) fn bench_pdf_select(app: &Rc<App>, arg: &str) {
         undo(false).await;
         app.pdf_mode(pdfview::Mode::Select);
 
+        // `Ctrl+A` holds every stroke and text of ours on the page, which `Delete` takes off as
+        // one step and one Undo puts back.
+        let all = filed(&path);
+        super::git::xtest("key ctrl+a").await;
+        let held = picked();
+        super::git::xtest("key Delete").await;
+        save().await;
+        let deleted = filed(&path).is_empty();
+        undo(false).await;
+        let undone = filed(&path) == all;
+        let of = all.len();
+        println!("bench select all picked={held} of={of} deleted={deleted} undone={undone}");
+
         if fill > 0 {
             timed(&app, &pdf, &reader, &path, fill).await;
         }
@@ -716,8 +730,9 @@ fn foreign_pdf() -> Vec<u8> {
     out.into_bytes()
 }
 
-/// Another editor's stroke beside `rel`, picked where its lines cross and recoloured black: it is
-/// drawn again as two strokes of ours, which Select holds in its place, and one Undo puts it back.
+/// Another editor's stroke beside `rel`, left out by `Ctrl+A`, picked where its lines cross and
+/// recoloured black: it is drawn again as two strokes of ours, which Select holds in its place, and
+/// one Undo puts it back.
 async fn foreign(app: &Rc<App>, rel: &str) {
     let rel = std::path::Path::new(rel).with_file_name("select-foreign.pdf");
     let path = app.root().join(&rel);
@@ -740,8 +755,13 @@ async fn foreign(app: &Rc<App>, rel: &str) {
     let p = graphene::Point::new(r.x() as f32, r.y() as f32);
     let p = view.compute_point(&app.window, &p).unwrap_or(p);
     let (x, y) = (f64::from(p.x()) + sx, f64::from(p.y()) + sy);
-    super::git::xtest(&format!("move {x:.0} {y:.0}; down; up; sleep 0.2")).await;
     let picked = || reader.picked_box().map_or(0, |(_, _, n)| n);
+    // `Ctrl+A` leaves another editor's stroke out, even one held.
+    super::git::xtest(&format!("move {x:.0} {y:.0}; down; up; sleep 0.2")).await;
+    let held = picked();
+    super::git::xtest("key ctrl+a").await;
+    println!("bench select foreign all held={held} picked={}", picked());
+    super::git::xtest(&format!("move {x:.0} {y:.0}; down; up; sleep 0.2")).await;
     println!(
         "bench select foreign picked={} {}",
         picked(),

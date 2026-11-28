@@ -305,13 +305,16 @@ impl PdfTab {
                         return glib::Propagation::Stop;
                     }
                 }
-                // The Select tool's: `Ctrl+X`, `Ctrl+V` and `Ctrl+D`, the last a chord of the
-                // window's (Duplicate Line) that a PDF in front leaves to the page.
+                // The Select tool's: `Ctrl+X`, `Ctrl+V`, `Ctrl+D`, the last a chord of the
+                // window's (Duplicate Line) that a PDF in front leaves to the page, and `Ctrl+A`
+                // with Select in hand.
                 if state.contains(crate::platform::PRIMARY_MODIFIER) {
+                    let select = tab.mode() == pdfview::Mode::Select;
                     let command = match key.to_lower() {
                         gtk::gdk::Key::x => Some("win.pdf-cut"),
                         gtk::gdk::Key::d => Some("win.pdf-duplicate"),
                         gtk::gdk::Key::v => Some("win.pdf-paste"),
+                        gtk::gdk::Key::a if select => Some("win.pdf-select-all"),
                         _ => None,
                     };
                     if let Some(action) = command {

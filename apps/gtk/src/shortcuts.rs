@@ -39,7 +39,7 @@ const SECTIONS: [&str; 20] = [
 /// (`wire::wire_window`), with these commands, which carry none in the table: a bare `space` or
 /// `Delete` there would be taken from every entry (DESIGN.md, PDF and Diagram). A presented
 /// diagram's paging keys are left out, being its only keys then.
-const TAB_KEYS: [(&str, &[&str]); 31] = [
+const TAB_KEYS: [(&str, &[&str]); 32] = [
     ("win.bib-undo", &["<Primary>z"]),
     ("win.bib-redo", &["<Primary><Shift>z", "<Primary>y"]),
     ("win.pdf-next-page", &["space", "n", "Right"]),
@@ -49,6 +49,7 @@ const TAB_KEYS: [(&str, &[&str]); 31] = [
     ("win.pdf-paste", &["<Primary>v"]),
     ("win.pdf-duplicate", &["<Primary>d"]),
     ("win.pdf-delete", &["Delete", "BackSpace"]),
+    ("win.pdf-select-all", &["<Primary>a"]),
     ("win.pdf-undo", &["<Primary>z"]),
     ("win.pdf-redo", &["<Primary><Shift>z", "<Primary>y"]),
     ("win.diagram-undo", &["<Primary>z"]),

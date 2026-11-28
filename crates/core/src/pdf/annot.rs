@@ -366,6 +366,7 @@ impl PdfDoc {
         Some(InkShape {
             at,
             cuttable: read.cuttable,
+            ours: read.ours,
             points: match read.ours || read.strokes.is_empty() {
                 true => flatten(&read.segs),
                 false => read.strokes.concat(),

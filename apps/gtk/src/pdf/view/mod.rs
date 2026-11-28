@@ -594,6 +594,24 @@ impl PdfView {
         self.picked_changed();
     }
 
+    /// Hold every stroke, text and picture of ours on `page`, as a lasso round the whole page
+    /// would but for another editor's strokes, which it leaves: Select All. Nothing is held where
+    /// the page has none.
+    pub fn pick_all(&self, page: usize) {
+        let items: Vec<Picked> = {
+            let (inks, texts) = (self.imp().inks.borrow(), self.imp().texts.borrow());
+            let pictures = self.imp().pictures.borrow();
+            let ours = (inks.get(&page).into_iter().flatten()).filter(|(_, ink)| ink.ours);
+            let strokes = ours.map(Picked::stroke);
+            let texts = texts.get(&page).into_iter().flatten().map(Picked::text);
+            let pictures = (pictures.get(&page).into_iter().flatten()).map(Picked::picture);
+            strokes.chain(texts).chain(pictures).collect()
+        };
+        let all = (!items.is_empty()).then(|| Selection::of(page, items));
+        self.imp().picked.replace(all);
+        self.picked_changed();
+    }
+
     /// Let go of what the Select tool holds; whether it held anything.
     pub fn clear_pick(&self) -> bool {
         let held = self.imp().picked.take().is_some();

@@ -256,6 +256,8 @@ pub struct InkShape {
     /// it did. One without an `/InkList`, which may draw in a space of its own, or whose paths
     /// differ in colour or width, is taken whole.
     pub cuttable: bool,
+    /// Whether it is a stroke of ours, which Select All takes, and not another editor's.
+    pub ours: bool,
 }
 
 /// What a cut did to one stroke: what it drew, the objects of the pieces drawn in its place, and

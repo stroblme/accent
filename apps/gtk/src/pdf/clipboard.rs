@@ -43,6 +43,12 @@ impl PdfTab {
         }
     }
 
+    /// Hold every stroke, text and picture of ours on the page being read: Select All, which
+    /// another editor's strokes stay out of.
+    pub fn select_all(&self) {
+        self.view.pick_all(self.current_page());
+    }
+
     /// What the Select tool holds pasted again a step down and right, as one step, the clipboard
     /// left alone: the copies are held after it, so another Duplicate steps on from them.
     pub fn duplicate(&self) {

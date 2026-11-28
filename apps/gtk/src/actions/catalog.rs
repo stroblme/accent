@@ -244,12 +244,13 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.image-invert", "Invert Image Colours", &[]),
     ("win.image-copy", "Copy Image", &[]),
     ("win.pdf-copy", "Copy Selection", &[]),
-    // The Select tool's, which the PDF tab's key controller fires on `Ctrl+X`, `Ctrl+V`, `Ctrl+D`
-    // and `Delete`, carrying none here for the paging commands' reason.
+    // The Select tool's, which the PDF tab's key controller fires on `Ctrl+X`, `Ctrl+V`, `Ctrl+D`,
+    // `Delete` and `Ctrl+A`, carrying none here for the paging commands' reason.
     ("win.pdf-cut", "Cut Selection", &[]),
     ("win.pdf-paste", "Paste into PDF", &[]),
     ("win.pdf-duplicate", "Duplicate Selection", &[]),
     ("win.pdf-delete", "Delete Selection", &[]),
+    ("win.pdf-select-all", "Select All Drawings", &[]),
     // The ring's Colour swatches by the names their tooltips give them, offered while Select holds
     // something a recolour reaches (`App::sync_recolour`).
     (
@@ -1031,6 +1032,7 @@ mod tests {
             "win.pdf-paste",
             "win.pdf-duplicate",
             "win.pdf-delete",
+            "win.pdf-select-all",
             "win.diagram-undo",
             "win.diagram-redo",
             "win.diagram-delete",
