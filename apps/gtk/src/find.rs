@@ -86,6 +86,9 @@ pub struct Wiring {
     pub ranked: Box<dyn Fn() -> bool>,
     /// Record where the reader is in this pane, so Back returns to where the search started.
     pub mark: Box<dyn Fn()>,
+    /// What takes the keyboard back from the bar where no editor is searched: the document the
+    /// pane shows, or the rendered note presented over it.
+    pub keyboard: Box<dyn Fn() -> Option<gtk::Widget>>,
 }
 
 /// Which row the bar shows, and whether the replace controls come with it.
@@ -404,6 +407,7 @@ impl Bar {
                         recall::remember(&QUERIES, &bar.query.text());
                     }
                     bar.clear();
+                    bar.hand_back();
                 }
             }
         ));
@@ -645,6 +649,23 @@ impl Bar {
         // giving the keyboard to nothing the reader can see.
         if let (false, Some(finder)) = (self.presenting(), self.finder()) {
             finder.view().grab_focus();
+        }
+    }
+
+    /// Hand the keyboard on as the bar goes, by Return, Escape or its close button, where it was
+    /// in the bar: to the editor searched, else to what the pane shows. Once the bar is hidden GTK
+    /// would give it to a widget outside the pane, where no document's keys reach.
+    fn hand_back(&self) {
+        let focus = self.bar.root().and_then(|root| root.focus());
+        if !focus.is_some_and(|focus| focus.is_ancestor(&self.bar)) {
+            return;
+        }
+        let target = match (self.presenting(), self.finder()) {
+            (false, Some(finder)) => Some(finder.view().clone().upcast()),
+            _ => self.wiring.get().and_then(|w| (w.keyboard)()),
+        };
+        if let Some(target) = target {
+            target.grab_focus();
         }
     }
 

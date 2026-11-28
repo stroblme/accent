@@ -225,6 +225,12 @@ impl Laser {
         }
     }
 
+    /// Call `pressed` as each press begins a stroke: the laser takes the press before the document
+    /// can, so the window answers for what a click there would have done with the keyboard.
+    pub fn connect_pressed(&self, pressed: impl Fn() + 'static) {
+        self.drag.connect_drag_begin(move |_, _, _| pressed());
+    }
+
     /// A stroke from `(x, y)`, with every stroke still up back at full strength, as a press
     /// before or during Xournal++'s fade brings them back.
     fn begin(&self, x: f64, y: f64) {

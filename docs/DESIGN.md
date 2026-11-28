@@ -1022,6 +1022,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - The unsaved mark is the `•` a dirty tab wears: one symbol, one meaning.
   A saved file shows nothing.
 - The branch (which syncs the document's repository) and the zoom (which resets it) are flat buttons held to the caption's line height (`.accent-bar-button`): Adwaita's button minimum would otherwise make the bar 46 px tall instead of 29.
+  A click on one leaves the keyboard on the document, as the laser toggle's does, so a presented page keeps its keys once the bar has gone again.
 - The zoom shown is the active tab's, never the window's document zoom over a tab it does not reach.
 - While presenting, Laser Pointer follows the zoom as a toggle of the same kind, on while the laser pointer is up, and a press puts it up or away as `L` does, the keyboard staying on what is presented (Views).
 - A secondary press on the bar does nothing: a footer of facts is not a title bar.
@@ -1137,6 +1138,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - One `GtkSearchBar` per pane, stacking the find/replace row and the go-to-line row.
   A pane owns its document, so the bar is the pane's: a row between the tab bar and the document, pushing the document down rather than covering it; a split searches two notes at once, each with its own query, mode and open state.
   `Ctrl+F` and its neighbours open the bar of the pane the reader is in.
+- Closing it by Return on the go-to row, by `Esc` or by its close button gives the keyboard back to what it addressed, the editor searched, a PDF, a diagram or the rendered note presented, so the next key reads the document again, a page presented with the laser up included (Views).
 - Over a shell the bar goes and the chord opens nothing: vte keeps its own scrollback.
 - F5 keeps the presented pane where it is, so its bar stays its own over the rendered note.
 - **A query is searched as it is typed** and its first match shown, everywhere alike: in a buffer the first from the caret, over a PDF the first on or after the page being read, wrapping round (or the page of the match shown while it is still on screen, so typing on does not move on from it), over a notebook the first from the selected cell's caret, through the cells in order, over a diagram the first label on or after the page shown, in the rendered preview the first from the selection or the top of the view.
@@ -2661,9 +2663,11 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   The drawing ring goes away meanwhile, a PDF's and a diagram's alike, and the tool in hand is put down (a PDF back to reading, a diagram to select), a diagram's label being edited finished and its selection let go, so a click never draws on what is presented; leaving brings the ring back as it was, with no tool in hand.
   A presented diagram is read only: a click selects nothing and follows a shape's link, a drag moves the page rather than what is on it, its menu stays shut and its keys do nothing but page, `Ctrl+G` going to a page and `Ctrl+F` finding a label as they do over a PDF, so only paging, finding, links, zoom and panning are left.
   What is presented has the keyboard, from F5 and from each tab a held `Ctrl+Tab` steps to — the rendered note, a source file, a PDF, a diagram, an image, a shell — so Space, Page Down, the arrows, Home and End read it as they do outside presentation and a shell takes typing; F5 and `Esc` still leave it, ahead of a presented shell too, which gets neither, though `Esc` closes the find bar first while it is up.
+  The find bar, a menu of the status bar and `F10`'s menu give it back as they close, and Back or Forward within a note presented rendered leaves it on the page rather than on the editor under it.
   Leaving gives the keyboard back to the document in front.
 - `L` puts a laser pointer over whatever is presented and takes it away again, as leaving presentation does, Xournal++'s laser highlighter (user decision 2026-11-18).
   A press and drag draws a translucent red stroke 12 px wide over the pane and never on the document, which meanwhile neither selects, follows a link nor moves its page, though the wheel and the keys still read it.
+  The press still gives what is presented the keyboard, as a click on it does, from wherever the find bar, a menu or the sidebar left it.
   The pointer meanwhile is the dot a press leaves, as wide and as red as a stroke, in place of whatever cursor the document would show (user decision 2026-11-25).
   It goes once the pointer has rested three seconds, as PowerPoint's Automatic pointer does, and comes back with the next move or press, a key being neither.
   The strokes stay half a second after the last one ends before they fade out together, unless a press brings them all back first.

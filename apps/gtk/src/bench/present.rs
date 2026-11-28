@@ -458,7 +458,8 @@ const PAGES: &str = r#"<mxfile host="accent">
 /// pages long and `wide.pdf`, eight pages much wider than tall, into a scratch vault, presents each
 /// and from a page in the middle presses each of [`PAGING`] by XTEST (a PDF's but Page Down and
 /// Page Up), printing the page shown
-/// before and after it (`bench paging <kind> <key> 2>3`). A wide page fitted to the view is
+/// before and after it (`bench paging <kind> <key> 2>3`), then turns the diagram and the PDF after
+/// Go to Page ([`go_to_page`]). A wide page fitted to the view is
 /// shorter than half of it, so the middle of the view lies on the next page, where a turn has to
 /// go on from the page at the top, and which the status bar names while presenting (`status=`).
 /// Last, `End` and `Left` on the wide deck (`wide end`). The wide deck is read at Fit Height before
@@ -554,6 +555,11 @@ pub(super) fn bench_paging(app: &Rc<App>) {
                     presented_page(&app)
                 );
             }
+            if kind != "wide" {
+                for case in ["Return", "Escape", "laser"] {
+                    go_to_page(&app, kind, case).await;
+                }
+            }
             if kind == "wide" {
                 super::git::xtest("key End").await;
                 let end = (presented_page(&app), status(&app));
@@ -605,6 +611,36 @@ pub(super) fn bench_paging(app: &Rc<App>) {
         }
         bench_quit(&app);
     });
+}
+
+/// `bench paging <kind> goto <case> 1>3`: from the first page, `Ctrl+G`, `2`, `Return` and at once
+/// `Right` by XTEST, so the page gone to is turned, the go-to row having given the keyboard back
+/// to the page as it closed; `Escape` for that case, leaving the first page to turn. With the laser
+/// up first (`laser`), `L` then takes it away (`on=false`).
+async fn go_to_page(app: &Rc<App>, kind: &str, case: &str) {
+    if let Some(tab) = app.active_diagram() {
+        tab.show_page(0);
+    }
+    if let Some(pdf) = app.active_pdf() {
+        pdf.goto_page(0);
+    }
+    if case == "laser" {
+        super::git::xtest("key l").await;
+    }
+    glib::timeout_future(Duration::from_millis(400)).await;
+    let before = presented_page(app);
+    let close = if case == "Escape" { "Escape" } else { "Return" };
+    let steps = format!("key ctrl+g; sleep 0.3; type 2; key {close}; key Right");
+    super::git::xtest(&steps).await;
+    let after = presented_page(app);
+    let laser = match case {
+        "laser" => {
+            super::git::xtest("key l").await;
+            format!(" on={}", laser_on(app))
+        }
+        _ => String::new(),
+    };
+    println!("bench paging {kind} goto {case} {before}>{after}{laser}");
 }
 
 /// The page shown, counted from one: the presented diagram's, or the PDF page whose top is at the

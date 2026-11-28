@@ -98,6 +98,18 @@ pub fn wire_pane(app: &Rc<App>, pane: &Rc<Pane>) {
                 }
             }
         )),
+        keyboard: Box::new(glib::clone!(
+            #[weak]
+            app,
+            #[weak]
+            pane,
+            #[upgrade_or]
+            None,
+            move || match app.presents_rendered(&pane) {
+                true => Some(app.preview.borrow().as_ref()?.focus_target().clone()),
+                false => app.key_target(&pane),
+            }
+        )),
     });
     // A tab may only go once its buffer is on disk. When the save fails the close stops here and
     // `AdwTabView` waits for `close_page_finish`, which the dialog calls with the user's answer.
@@ -854,6 +866,27 @@ pub fn wire_window(app: &Rc<App>) {
     ));
     app.statusbar.zoom().add_controller(fit);
 
+    // F10's menu hangs from the main header bar, hidden while presenting, so the keyboard GTK
+    // gives its button back as it closes reaches nothing: what is presented takes it instead.
+    app.menu.connect_active_notify(glib::clone!(
+        #[weak]
+        app,
+        move |menu| {
+            if menu.is_active() || app.presenting.get().is_none() {
+                return;
+            }
+            let (app, menu) = (Rc::downgrade(&app), menu.downgrade());
+            glib::idle_add_local_once(move || {
+                let (Some(app), Some(menu)) = (app.upgrade(), menu.upgrade()) else {
+                    return;
+                };
+                if app.focused().is_some_and(|f| f.is_ancestor(&menu)) {
+                    app.focus_presented();
+                }
+            });
+        }
+    ));
+
     // While presenting, a press GTK aims at the document although the status bar is up where
     // it lands (`App::bar_widget_at` says when) goes to the bar instead: a click activates the
     // control there, a right-click on the zoom readout opens its menu. On the content, in the
@@ -1224,6 +1257,22 @@ pub fn wire_window(app: &Rc<App>) {
             }
         ),
     );
+    // A note presented rendered keeps the keyboard on its page: a jump within the note, as Back
+    // and Forward make, would otherwise hand it to the editor hidden under the page.
+    app.window.connect_notify_local(
+        Some("focus-widget"),
+        glib::clone!(
+            #[weak]
+            app,
+            move |window, _| {
+                let focus = gtk::prelude::GtkWindowExt::focus(window);
+                let editor: Option<gtk::Widget> = app.active().map(|tab| tab.view.clone().upcast());
+                if focus.is_some() && focus == editor && app.presents_rendered(&app.pane()) {
+                    app.focus_presented();
+                }
+            }
+        ),
+    );
 
     // Dark mode, the accent colour and the document font are pure GNOME settings; we only
     // re-colour what we drew ourselves.
@@ -1358,14 +1407,30 @@ fn fit_menu(app: &Rc<App>) {
 }
 
 /// Open status menus upward. Keep the presentation status bar visible while open;
-/// recheck pointer hover on close (`App::hover_status`).
+/// recheck pointer hover on close (`App::hover_status`), and give the keyboard back to where it
+/// was.
 fn bar_menu(app: &Rc<App>, host: &impl IsA<gtk::Widget>, menu: &gio::Menu) {
+    let had = app.focused().map(|w| w.downgrade());
     let popover = crate::widgets::popup_menu(host, menu, None);
     popover.set_position(gtk::PositionType::Top);
     popover.connect_closed(glib::clone!(
         #[weak]
         app,
-        move |_| app.hover_status(app.pointer())
+        move |_| {
+            app.hover_status(app.pointer());
+            // GTK hands the keyboard to the button the menu hangs from once `closed` is over,
+            // past `popup_menu`'s giving it back, and under F5 the button goes with the bar.
+            let (app, had) = (Rc::downgrade(&app), had.clone());
+            glib::idle_add_local_once(move || {
+                let Some(app) = app.upgrade() else { return };
+                let bar = app.statusbar.widget();
+                if app.focused().is_some_and(|f| f.is_ancestor(bar))
+                    && let Some(had) = had.and_then(|w| w.upgrade())
+                {
+                    had.grab_focus();
+                }
+            });
+        }
     ));
 }
 

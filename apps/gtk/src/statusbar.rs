@@ -547,12 +547,15 @@ fn holds_popover(widget: &impl IsA<gtk::Widget>) -> bool {
 /// Build a flat label button matching the status bar's readouts.
 ///
 /// `.accent-bar-button` fixes the caption line height so normal button minimums cannot
-/// stretch the bar. Button focus, role and tooltip remain intact. `action` may be `None`
-/// when the window connects the handler directly.
+/// stretch the bar. Button focus, role and tooltip remain intact, but a click leaves the keyboard
+/// on the document, as the laser toggle's does: a presented page whose status bar has gone again
+/// would otherwise have lost its keys to a hidden button. `action` may be `None` when the window
+/// connects the handler directly.
 fn bar_button(child: &impl IsA<gtk::Widget>, action: Option<&str>, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::builder()
         .child(child)
         .tooltip_text(tooltip)
+        .focus_on_click(false)
         .valign(gtk::Align::Center)
         .visible(false)
         .build();

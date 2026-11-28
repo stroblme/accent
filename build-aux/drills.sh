@@ -931,17 +931,20 @@ drill_laser() {
 # turn has to go on from at the top and the status bar names while presenting, reading naming the
 # page under the middle. That deck read at Fit Height ends at its last page's bottom, and
 # presenting it shows each page alone and centred, the wheel, Up, Down, Page Up and Page Down
-# turning it too, while the page at the top stays there on the way in and out (DESIGN.md, Status
-# bar, Views and Zoom).
+# turning it too, while the page at the top stays there on the way in and out, and Go to Page
+# closed by Return or Escape, the laser up or not, leaves the keyboard on the page (DESIGN.md,
+# Find bar, Status bar, Views and Zoom).
 drill_paging() {
 	test -e "$pdfium" || { echo "SKIPPED the paging drill: no libpdfium"; return 0; }
-	launch 90 ACCENT_BENCH_CHROME=paging >"$dir/paging"
+	launch 120 ACCENT_BENCH_CHROME=paging >"$dir/paging"
 	for kind in diagram pdf; do
 		has "$dir/paging" \
 			"bench paging $kind Right 2>3" "bench paging $kind Left 2>1" \
 			"bench paging $kind space 2>3" "bench paging $kind shift+space 2>1" \
 			"bench paging $kind n 2>3" "bench paging $kind p 2>1" \
-			"bench paging $kind End 2>3" "bench paging $kind Home 2>1"
+			"bench paging $kind End 2>3" "bench paging $kind Home 2>1" \
+			"bench paging $kind goto Return 1>3" "bench paging $kind goto Escape 1>2" \
+			"bench paging $kind goto laser 1>3 on=false"
 	done
 	has "$dir/paging" \
 		'bench paging diagram Page_Down 2>3' 'bench paging diagram Page_Up 2>1' \

@@ -175,11 +175,22 @@ impl App {
     }
 
     /// Put presentation's laser pointer up over the presented document, or away (`laser.rs`).
-    pub(crate) fn toggle_laser(&self) {
+    pub(crate) fn toggle_laser(self: &Rc<Self>) {
         if self.presenting.get().is_none() {
             return;
         }
-        let laser = self.laser.get_or_init(laser::Laser::new);
+        let laser = self.laser.get_or_init(|| {
+            let laser = laser::Laser::new();
+            // A press under the laser gives what is presented the keyboard, as a click on the
+            // page does, from wherever a find bar, a menu or the sidebar left it.
+            let app = Rc::downgrade(self);
+            laser.connect_pressed(move || {
+                if let Some(app) = app.upgrade() {
+                    app.focus_presented();
+                }
+            });
+            laser
+        });
         match laser.is_on() {
             true => laser.take_off(),
             false => laser.lay_over(self.pane().area()),

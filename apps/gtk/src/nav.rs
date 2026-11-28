@@ -721,7 +721,7 @@ impl App {
     /// The widget of the document in front of `pane` that takes the keyboard: the document itself,
     /// as container focus may select a banner or a scroller that takes no input. Images and status
     /// pages use their page; blob comparisons use the right column.
-    fn key_target(&self, pane: &Pane) -> Option<gtk::Widget> {
+    pub(crate) fn key_target(&self, pane: &Pane) -> Option<gtk::Widget> {
         Some(match self.doc_of(pane)? {
             Doc::Text(tab) => tab.view.clone().upcast(),
             Doc::Terminal(term) => term.view.clone().upcast(),
