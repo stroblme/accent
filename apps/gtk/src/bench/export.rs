@@ -6,12 +6,14 @@ use std::path::Path;
 
 /// `pdf:<rel_pdf>`: see [`bench_export_pdf`]; `note:<rel_note>` and `notebook:<rel_notebook>`:
 /// see [`bench_export_html`]; `stall:<rel_note>,<rel_notebook>,<dir>[,flat]`: see
-/// [`bench_export_stall`], `flat` leaving the diagram's pictures out.
+/// [`bench_export_stall`], `flat` leaving the diagram's pictures out; `bar:<dir>`: see
+/// [`bench_export_bar`].
 pub(super) fn bench_export(app: &Rc<App>, arg: &str) {
     match arg.split_once(':') {
         Some(("pdf", rel)) => bench_export_pdf(app, rel),
         Some(("note", rel)) => bench_export_html(app, rel, "export_html"),
         Some(("notebook", rel)) => bench_export_html(app, rel, "export_notebook"),
+        Some(("bar", dir)) => bench_export_bar(app, Path::new(dir)),
         Some(("stall", rels)) => match rels.split(',').collect::<Vec<_>>()[..] {
             [note, notebook, dir, ref flat @ ..] => {
                 bench_export_stall(app, note, notebook, Path::new(dir), flat == ["flat"])
@@ -372,18 +374,61 @@ impl Watch {
     }
 }
 
-/// Whether the progress bar ends where the status bar begins, which it lies right above.
+/// How far above the status bar the progress bar ends, and its trough, which is what is drawn.
 fn place(app: &App) -> String {
     let bounds = |widget: &gtk::Widget| widget.compute_bounds(&app.window);
-    match (bounds(app.connect.widget()), bounds(app.statusbar.widget())) {
-        (Some(bar), Some(status)) => format!(
-            "above_status={} bar_bottom={} status_top={}",
-            (bar.y() + bar.height() - status.y()).abs() < 1.0,
-            bar.y() + bar.height(),
+    let bar = app.connect.widget();
+    let trough = bar.first_child().and_then(|trough| bounds(&trough));
+    match (bounds(bar), trough, bounds(app.statusbar.widget())) {
+        (Some(bar), Some(trough), Some(status)) => format!(
+            "gap={} trough_gap={} trough_height={} status_top={}",
+            status.y() - (bar.y() + bar.height()),
+            status.y() - (trough.y() + trough.height()),
+            trough.height(),
             status.y()
         ),
         _ => "not drawn".to_string(),
     }
+}
+
+/// The progress bar held over a note scrolled halfway, so the line its scroller draws against
+/// the status bar is under it: how far apart the two are ([`place`]), and the window pictured
+/// light and dark into `dir` (`bar-light.png`, `bar-dark.png`).
+fn bench_export_bar(app: &Rc<App>, dir: &Path) {
+    let rel = "Export bar.md";
+    if let Err(e) = std::fs::write(app.root().join(rel), "a line of the note\n".repeat(300)) {
+        println!("bench export_bar not_written {e}");
+        return bench_quit(app);
+    }
+    let (app, dir) = (app.clone(), dir.to_path_buf());
+    glib::spawn_future_local(async move {
+        app.open_path(rel);
+        let Some(tab) = until("export_bar", "note tab", 20_000, || app.active()).await else {
+            return bench_quit(&app);
+        };
+        glib::timeout_future(Duration::from_millis(1000)).await;
+        if let Some(scroll) = tab.view.vadjustment() {
+            scroll.set_value((scroll.upper() - scroll.page_size()) / 2.0);
+        }
+        app.connect.hold(Some(0.6));
+        // The system's scheme, as `make screenshots` takes its two halves.
+        let interface = gio::Settings::new("org.gnome.desktop.interface");
+        for (name, scheme) in [("light", "default"), ("dark", "prefer-dark")] {
+            let _ = interface.set_string("color-scheme", scheme);
+            let dark = scheme == "prefer-dark";
+            until("export_bar", name, 5000, || {
+                adw::StyleManager::default().is_dark() == dark
+            })
+            .await;
+            super::style::bench_painted(&app.window, String::new).await;
+            glib::timeout_future(Duration::from_millis(500)).await;
+            let shot = dir.join(format!("bar-{name}.png"));
+            let shot = super::diagram::shoot(app.window.upcast_ref(), &shot);
+            println!("bench export_bar {name} {} shot={shot}", place(&app));
+        }
+        app.connect.release();
+        bench_quit(&app);
+    });
 }
 
 /// Every export of a large diagram ([`stall_diagram`], written into the vault): as PDF, PNG and

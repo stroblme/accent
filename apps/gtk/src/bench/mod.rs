@@ -417,7 +417,8 @@ use user_commands::bench_commands;
 ///   `stall:<rel_note>,<rel_notebook>,<dir>[,flat]`: how long every export holds the main loop
 ///   and what the status bar and the progress bar above it say meanwhile, a large diagram it
 ///   writes into the vault exported and printed into `<dir>`, `flat` without its pictures
-///   (`export::bench_export_stall`).
+///   (`export::bench_export_stall`); `bar:<dir>`: the progress bar's gap above the status bar
+///   over a scrolled note, pictured light and dark into `<dir>` (`export::bench_export_bar`).
 /// - `ACCENT_BENCH_SAVE_AS=<rel_file>`: note/diagram/PDF/image Save As and errors.
 /// - `ACCENT_BENCH_MENU=<rel_file>`: tree context menus and modifier selections;
 ///   `press:<rel_file>`: hold for XTEST Ctrl/Shift clicks, for example

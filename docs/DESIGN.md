@@ -2139,7 +2139,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A background query whose answer replaces a list gets a `GtkProgressBar` across the top of that list, faded rather than hidden so nothing shifts, and only after 160 ms: a bar that appears and goes in one breath reads as a flash.
   It fades in on its first step and goes at once when the answer comes, a fade still running stopped with it.
   Between queries its place says what the answer holds — "12 results in 3 files", `+` on a number the cap may have cut — in `.caption` `.dimmed`.
-- **Every other bar is an operation's, and the window has one**, right above the status bar whatever pane started the work (user decision 2026-11-22), laid over the bottom of the document column so it reserves no height, and inset as the status bar's line is.
+- **Every other bar is an operation's, and the window has one**, right above the status bar whatever pane started the work (user decision 2026-11-22), laid over the bottom of the document column so it reserves no height, inset as the status bar's line is and lifted 4 px off the line a scrolled document draws against it.
   A remote vault's connection fills it, since that wait makes the whole column usable and can take seconds, measuring the upload of the server binary and pulsing through the rest, and fading in as the connection starts.
   A print or an export being made shows it once it has taken 160 ms, filling as a diagram's pages are drawn and pulsing for anything else, until its toast comes or its print dialog opens.
   While presenting it goes up with the toasts as the status bar comes up over the document (Views).

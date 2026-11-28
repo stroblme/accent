@@ -16,6 +16,10 @@ const PULSE: Duration = Duration::from_millis(80);
 /// Inset the bar as the status bar's padding insets its line beneath it (`.accent-statusbar`).
 const INSET: i32 = 12;
 
+/// Lift the bar off the line a scrolled document draws against the status bar, so the two read
+/// as apart rather than as one thick rule.
+const GAP: i32 = 4;
+
 pub struct Bar {
     bar: gtk::ProgressBar,
     pulse: Pulse,
@@ -31,6 +35,7 @@ impl Bar {
             .opacity(0.0)
             .margin_start(INSET)
             .margin_end(INSET)
+            .margin_bottom(GAP)
             .valign(gtk::Align::End)
             .can_target(false)
             .build();
