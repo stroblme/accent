@@ -97,6 +97,33 @@ fn labels_sit_where_draw_io_puts_them() {
     assert_eq!(anchor, Point::new(20.0, 240.0 + 2.0 + 5.0));
 }
 
+/// A label is told from a text its stencil draws, before it or with no label at all.
+#[test]
+fn a_cell_s_label_is_not_its_stencil_s_text() {
+    let xml = r#"<shape w="100" h="60"><foreground><rect x="0" y="0" w="100" h="60"/><fillstroke/><text str="Own" x="50" y="10" align="center"/></foreground></shape>"#;
+    let packed = crate::base64::encode(&miniz_oxide::deflate::compress_to_vec(xml.as_bytes(), 6));
+    let style = format!("shape=stencil({packed});");
+    let at = Rect::new(0.0, 0.0, 100.0, 60.0);
+    let p = page(vec![
+        Cell::new_vertex("s", "1", at, &style, "Label"),
+        Cell::new_vertex("u", "1", at.translate(0.0, 100.0), &style, ""),
+    ]);
+    let s = scene(&p);
+    let texts = |id: &str| -> Vec<(bool, String)> {
+        let of = s.prims.iter().filter(|p| p.cell() == id);
+        of.filter_map(|p| match p {
+            Prim::Text { runs, .. } => Some((p.is_label_of(id), label::runs_to_markdown(runs))),
+            _ => None,
+        })
+        .collect()
+    };
+    assert_eq!(
+        texts("s"),
+        [(false, "Own".to_string()), (true, "Label".to_string())]
+    );
+    assert_eq!(texts("u"), [(false, "Own".to_string())]);
+}
+
 #[test]
 fn label_text_is_set_where_draw_ios_canvas_sets_it() {
     let cell = |id: &str, y, style: &str, label: &str| {

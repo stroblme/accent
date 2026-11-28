@@ -686,14 +686,11 @@ impl DiagramTab {
             .scene
             .prims
             .iter()
+            .filter(|p| p.is_label_of(&id))
             .find_map(|p| match p {
                 accent_drawio::Prim::Text {
-                    cell,
-                    rect,
-                    font,
-                    valign,
-                    ..
-                } if *cell == id => Some((label_box(*rect, *valign, inside), font.size, *valign)),
+                    rect, font, valign, ..
+                } => Some((label_box(*rect, *valign, inside), font.size, *valign)),
                 _ => None,
             })
             .or_else(|| {

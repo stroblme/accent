@@ -303,6 +303,11 @@ impl Prim {
         }
     }
 
+    /// Whether it is the label of `id`, which a text its stencil draws is not.
+    pub fn is_label_of(&self, id: &str) -> bool {
+        matches!(self, Prim::Text { cell, snap: None, .. } if cell == id)
+    }
+
     /// The box it paints into, half the stroke included, for culling and selection.
     pub fn bounds(&self) -> Rect {
         match self {

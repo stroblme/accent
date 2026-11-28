@@ -11,7 +11,7 @@ mod preview;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use accent_drawio::{CellId, Color, Point, Prim, Rect};
+use accent_drawio::{CellId, Color, Point, Rect};
 use adw::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, graphene, gsk};
@@ -1023,13 +1023,11 @@ mod imp {
                     .frame(obj.upcast_ref(), Rect::new(sx, sy, w, h)),
             );
             cache.declare(prims);
-            // The label being edited: the last text its cell draws, after any its stencil does.
+            // The label being edited, none while it is empty, a text its stencil draws staying.
             let editing = self.editing.borrow();
-            let hidden = editing.as_ref().and_then(|id| {
-                prims
-                    .iter()
-                    .rposition(|p| matches!(p, Prim::Text { cell, .. } if cell == id))
-            });
+            let hidden = editing
+                .as_ref()
+                .and_then(|id| prims.iter().position(|p| p.is_label_of(id)));
             for (i, prim) in prims.iter().enumerate() {
                 if bounds[i].intersects(&visible) && Some(i) != hidden {
                     paint::prim(snapshot, obj.upcast_ref(), i, prim, &frame, cache, tint);
