@@ -76,13 +76,11 @@ async fn open_drill(app: &Rc<App>, rel: &str) {
         tab.bench_scroll(n);
     }
     // The pictures decode on workers: given the time they take.
-    for _ in 0..50 {
-        glib::timeout_future(Duration::from_millis(100)).await;
+    until_every("notebook", "recoloured", 5000, 100, First::Sleep, || {
         let (_, _, _, c) = tab.counts();
-        if c.recoloured == c.pictures {
-            break;
-        }
-    }
+        c.recoloured == c.pictures
+    })
+    .await;
     // A picture a screen at a time down the notebook: `<png>`, then `-1.png`, `-2.png`, ….
     if let Ok(path) = std::env::var("ACCENT_BENCH_NOTEBOOK_SHOT") {
         let mut shots = 0;
@@ -318,17 +316,14 @@ async fn hit_drill(app: &Rc<App>, ipynb: &str, marimo: &str) {
             if let Some(sidebar) = app.sidebar.get() {
                 sidebar.show_pane("search");
                 sidebar.set_search_text("binomial");
-                for _ in 0..100 {
-                    if sidebar
+                until_every("notebook", "hit row", 2000, 20, First::Look, || {
+                    sidebar
                         .search_state()
                         .1
                         .iter()
                         .any(|row| row == "hit.ipynb")
-                    {
-                        break;
-                    }
-                    glib::timeout_future(Duration::from_millis(20)).await;
-                }
+                })
+                .await;
                 if let (Some(view), Some(row)) = (
                     sidebar.search_view(),
                     sidebar
@@ -343,14 +338,11 @@ async fn hit_drill(app: &Rc<App>, ipynb: &str, marimo: &str) {
         } else if let Some(at) = at {
             app.open_note_at(rel, Some(sidebar::Target::Range(at, None)));
         }
-        let mut tab = None;
-        for _ in 0..100 {
-            tab = app.doc_for(rel).and_then(|d| d.notebook().cloned());
-            if tab.is_some() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
-        }
+        let what = format!("hit tab {rel}");
+        let tab = until_every("notebook", &what, 2000, 20, First::Look, || {
+            app.doc_for(rel).and_then(|d| d.notebook().cloned())
+        })
+        .await;
         glib::timeout_future(Duration::from_millis(300)).await;
         let (_, cell, selected) = tab.map(|tab| tab.bench_found()).unwrap_or_default();
         landed.push(format!("{}:{selected}", cell.map_or(-1, |n| n as i64)));
@@ -462,12 +454,10 @@ async fn big_drill(app: &Rc<App>, rel: &str) {
         handler.set(Some(id));
         clock.request_phase(gdk::FrameClockPhase::PAINT);
     }
-    for _ in 0..400 {
-        if drawn.get().is_some() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(5)).await;
-    }
+    until_every("notebook", "big drawn", 2000, 5, First::Look, || {
+        drawn.get().is_some()
+    })
+    .await;
     glib::timeout_future(Duration::from_millis(500)).await;
     let after = rss_mb();
     let built = tab.bench_built();

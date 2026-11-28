@@ -151,12 +151,11 @@ pub(super) fn bench_memory(app: &Rc<App>, arg: &str) {
 /// Open `rel` and wait for its tab, and a little more for what it loads after.
 async fn open(app: &Rc<App>, rel: &str) -> Option<Doc> {
     app.open_path(rel);
-    for _ in 0..30 {
-        glib::timeout_future(Duration::from_millis(100)).await;
-        if app.doc_for(rel).is_some() {
-            break;
-        }
-    }
+    let what = format!("open {rel}");
+    until_every("memory", &what, 3000, 100, First::Sleep, || {
+        app.doc_for(rel).is_some()
+    })
+    .await;
     glib::timeout_future(Duration::from_millis(800)).await;
     app.doc_for(rel)
 }

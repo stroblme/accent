@@ -417,12 +417,10 @@ async fn frames(app: &Rc<App>, tab: &Rc<Tab>, step: Step, map: &str) {
                 continue;
             }
         }
-        for _ in 0..100 {
-            glib::timeout_future(Duration::from_millis(2)).await;
-            if painted() > before {
-                break;
-            }
-        }
+        until_every("minimap", "paint", 200, 2, First::Sleep, || {
+            painted() > before
+        })
+        .await;
     }
     // The debounced restyle after the last key, and the frame it leaves.
     if step == Step::Key {

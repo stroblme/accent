@@ -1057,12 +1057,10 @@ fn bench_unfold_race(app: &Rc<App>, dir: &str) {
         if let Some(row) = tree::find_row(tree.model(), &race) {
             row.set_expanded(true);
         }
-        for _ in 0..300 {
-            if !listed(tree, &race).is_empty() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(10)).await;
-        }
+        until_every("unfold_race", "listed", 3000, 10, First::Look, || {
+            !listed(tree, &race).is_empty()
+        })
+        .await;
         let first = listed(tree, &race);
         scroll::in_vault(&app, &format!("echo 2 > {quoted}/second.md"));
         glib::timeout_future(Duration::from_secs(5)).await;

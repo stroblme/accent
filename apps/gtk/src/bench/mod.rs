@@ -1559,7 +1559,24 @@ async fn until<R: Ready>(
     ms: u64,
     ready: impl Fn() -> R,
 ) -> Option<R::Found> {
-    let t = Instant::now();
+    until_every(drill, what, ms, 50, First::Look, ready).await
+}
+
+/// [`until`] asking every `every` ms, which a wait timing a paint or a race shortens, and with
+/// [`First::Sleep`] only once the first interval has passed, for what holds until the change it
+/// waits on has begun.
+async fn until_every<R: Ready>(
+    drill: &str,
+    what: &str,
+    ms: u64,
+    every: u64,
+    first: First,
+    ready: impl Fn() -> R,
+) -> Option<R::Found> {
+    let (t, every) = (Instant::now(), Duration::from_millis(every));
+    if first == First::Sleep {
+        glib::timeout_future(every).await;
+    }
     loop {
         if let Some(found) = ready().found() {
             return Some(found);
@@ -1568,8 +1585,15 @@ async fn until<R: Ready>(
             println!("bench {drill} timeout {what}");
             return None;
         }
-        glib::timeout_future(Duration::from_millis(50)).await;
+        glib::timeout_future(every).await;
     }
+}
+
+/// Whether [`until_every`] asks before its first interval or after it.
+#[derive(Clone, Copy, PartialEq)]
+enum First {
+    Look,
+    Sleep,
 }
 
 /// What [`until`] waits on: an `Option` that turns `Some`, or a `bool` that turns true.

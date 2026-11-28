@@ -1265,12 +1265,10 @@ async fn reader(
     let Some(theirs) = pane_view(compare.widget(), true) else {
         return ("columns=none".to_string(), String::new());
     };
-    for _ in 0..100 {
-        if theirs.width() > 0 {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(5)).await;
-    }
+    until_every("compare_reader", "columns", 500, 5, First::Look, || {
+        theirs.width() > 0
+    })
+    .await;
     let kept = Rc::new(Cell::new(None));
     let asked = Rc::new(RefCell::new(None));
     if what == "drill" {
@@ -1348,12 +1346,11 @@ async fn reader(
         );
         // Until the input has come and been quiet for 400 ms, or ten seconds.
         let quiet = |t: std::time::Instant| t.elapsed() > Duration::from_millis(400);
-        for _ in 0..200 {
-            glib::timeout_future(Duration::from_millis(50)).await;
-            if last.get().is_some_and(quiet) {
-                break;
-            }
-        }
+        let waited = format!("{what} input");
+        until_every("compare_reader", &waited, 10_000, 50, First::Sleep, || {
+            last.get().is_some_and(quiet)
+        })
+        .await;
         app.window.remove_controller(&input);
     }
     settled(compare).await;

@@ -408,12 +408,10 @@ async fn bench_caret(tab: &Rc<Tab>, session: &Rc<Session>, step: &str, offset: u
 /// before probing settled output. A fixed wait for the look lost its ask under load.
 pub(super) async fn bench_settle(session: &Rc<Session>) {
     bench_idle().await;
-    for _ in 0..500 {
-        if session.settled() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(20)).await;
-    }
+    until_every("complete", "settled", 10_000, 20, First::Look, || {
+        session.settled()
+    })
+    .await;
     glib::timeout_future(Duration::from_millis(30)).await;
 }
 

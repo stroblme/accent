@@ -378,12 +378,11 @@ fn bench_filter(app: Rc<App>, queries: Vec<String>) {
             };
             sidebar.set_search_text(&query);
             glib::timeout_future(Duration::from_millis(200)).await;
-            for _ in 0..200 {
-                if sidebar.search_running() == 0 {
-                    break;
-                }
-                glib::timeout_future(Duration::from_millis(25)).await;
-            }
+            let what = format!("filter {query:?}");
+            until_every("search", &what, 5000, 25, First::Look, || {
+                sidebar.search_running() == 0
+            })
+            .await;
             let (page, rows, count) = sidebar.search_state();
             // The page saying why, found from the rows' list: both are on the body's stack.
             let why = (page == "invalid-search")

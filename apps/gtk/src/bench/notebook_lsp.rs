@@ -461,16 +461,10 @@ async fn marimo_drill(app: &Rc<App>, rel: &str) {
     );
     app.close_page(&tab.page);
     app.open_path(DRIVER);
-    for _ in 0..100 {
-        if app
-            .doc_for(DRIVER)
-            .and_then(|doc| doc.tab().cloned())
-            .is_some()
-        {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(20)).await;
-    }
+    until_every("notebook_lsp", "driver tab", 2000, 20, First::Look, || {
+        app.doc_for(DRIVER).and_then(|doc| doc.tab().cloned())
+    })
+    .await;
     app.open_at(&accent_api::Location {
         path: rel.to_string(),
         range: accent_api::Range {
@@ -485,16 +479,19 @@ async fn marimo_drill(app: &Rc<App>, rel: &str) {
         },
         ..Default::default()
     });
-    let mut landed = None;
-    for _ in 0..100 {
-        landed = app
-            .doc_for(rel)
+    let landed = || {
+        app.doc_for(rel)
             .and_then(|doc| doc.notebook().cloned())
-            .and_then(|tab| tab.bench_caret());
-        if landed == Some((1, 0, 0)) {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(20)).await;
-    }
-    println!("bench notebook_lsp marimo closed={landed:?}");
+            .and_then(|tab| tab.bench_caret())
+    };
+    until_every(
+        "notebook_lsp",
+        "marimo closed",
+        2000,
+        20,
+        First::Look,
+        || landed() == Some((1, 0, 0)),
+    )
+    .await;
+    println!("bench notebook_lsp marimo closed={:?}", landed());
 }

@@ -878,12 +878,10 @@ fn bench_follow_click(app: &Rc<App>, rel: &str) {
         let point = tab.view.compute_point(&app.window, &point).unwrap_or(point);
         println!("bench follow_click_aim {:.0} {:.0}", point.x(), point.y());
         let caret = || tab.buffer.iter_at_mark(&tab.buffer.get_insert()).line();
-        for _ in 0..100 {
-            glib::timeout_future(Duration::from_millis(100)).await;
-            if caret() != 0 {
-                break;
-            }
-        }
+        until_every("follow", "click", 10_000, 100, First::Sleep, || {
+            caret() != 0
+        })
+        .await;
         // Past the release and the scroll.
         glib::timeout_future(Duration::from_millis(1500)).await;
         let selected = tab
