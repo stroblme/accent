@@ -89,17 +89,23 @@ impl Terminal {
 }
 
 /// A vertex placed relative to the vertex it sits on, as a port is: a share of its parent's size
-/// in, then its offset (`mxGraphView.updateVertexState`).
+/// in, then its offset (`mxGraphView.updateCellState`), as the scene places it, a group with
+/// `transparentBounds=1` lending the size of what it holds from its stored corner.
 fn port_rect(page: &Page, cell: &Cell) -> Option<Rect> {
     let g = cell
         .geometry
         .as_ref()
         .filter(|g| cell.vertex && g.relative)?;
-    let parent = page.absolute_rect(cell.parent.as_deref()?)?;
+    let parent = page.cell(cell.parent.as_deref()?)?;
+    let corner = page.absolute_rect(&parent.id)?;
+    let (w, h) = match crate::edit::is_transparent(parent) {
+        true => crate::edit::bounds(page, parent).map_or((0.0, 0.0), |b| (b.w, b.h)),
+        false => (corner.w, corner.h),
+    };
     let o = g.offset.unwrap_or_default();
     Some(Rect::new(
-        parent.x + g.x * parent.w + o.x,
-        parent.y + g.y * parent.h + o.y,
+        corner.x + g.x * w + o.x,
+        corner.y + g.y * h + o.y,
         g.width,
         g.height,
     ))

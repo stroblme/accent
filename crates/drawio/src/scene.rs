@@ -628,7 +628,8 @@ impl<'a> Builder<'a> {
     }
 
     /// A vertex's absolute rectangle: its geometry from its parent's top-left, or for a
-    /// relative child a position on its parent (`mxGraphView.updateCellState`).
+    /// relative child a position on its parent (`mxGraphView.updateCellState`), a group with
+    /// `transparentBounds=1` lending it the size of what it holds from its stored corner still.
     fn vertex_rect(&self, cell: &Cell, origin: Point) -> Option<Rect> {
         let g = cell.geometry.as_ref()?;
         if !g.relative {
@@ -642,10 +643,17 @@ impl<'a> Builder<'a> {
             return Some(Rect::new(at.x, at.y, g.width, g.height));
         }
         let pg = parent.geometry.as_ref()?;
-        let parent_origin = Point::new(origin.x, origin.y);
+        // Graph.js gives such a group's state the size of its box and leaves its origin.
+        let (w, h) = match edit::is_transparent(parent) {
+            true => self
+                .boxes
+                .get(&parent.id)
+                .map_or((0.0, 0.0), |b| (b.w, b.h)),
+            false => (pg.width, pg.height),
+        };
         Some(Rect::new(
-            parent_origin.x + g.x * pg.width + offset.x,
-            parent_origin.y + g.y * pg.height + offset.y,
+            origin.x + g.x * w + offset.x,
+            origin.y + g.y * h + offset.y,
             g.width,
             g.height,
         ))

@@ -828,6 +828,36 @@ fn nested(depth: usize, style: &str) -> Page {
     File::from_bytes(xml.as_bytes()).unwrap().pages.remove(0)
 }
 
+/// A port on a group with `transparentBounds=1` takes its share of the size of what the group
+/// holds, from the group's stored corner, as draw.io's view places it (`updateCellState` with
+/// Graph.js's override), and an arrow leaves from it there.
+#[test]
+fn a_port_on_a_group_sized_by_what_it_holds_is_placed_by_that_size() {
+    let mut port = Cell::new_vertex("p", "t", Rect::new(1.0, 0.5, 10.0, 10.0), "", "");
+    let g = port.geometry.as_mut().unwrap();
+    (g.relative, g.offset) = (true, Some(Point::new(-5.0, -5.0)));
+    let held = Rect::new(100.0, 100.0, 80.0, 60.0);
+    let ends = (Some("p"), Point::default());
+    let p = page(vec![
+        Cell::new_vertex("t", "1", Rect::default(), "group;transparentBounds=1;", ""),
+        Cell::new_vertex("c", "t", held, "", ""),
+        port,
+        Cell::new_vertex("b", "1", Rect::new(300.0, 10.0, 40.0, 40.0), "", ""),
+        Cell::new_edge(
+            "e",
+            "1",
+            ends,
+            (Some("b"), Point::default()),
+            "endArrow=none;",
+        ),
+    ]);
+    let s = scene(&p);
+    // 80 × 1 and 60 × 0.5 in from 0,0, not from the held box's corner, less the offset.
+    assert_eq!(s.bounds_of("p"), Some(Rect::new(74.5, 24.5, 11.0, 11.0)));
+    let route = s.route("e").unwrap();
+    assert_eq!(route.first(), Some(&Point::new(85.0, 30.0)), "{route:?}");
+}
+
 /// Boxes nested deeper than a recursion over them has stack for are drawn, resized with what they
 /// hold, and as groups with `transparentBounds=1` measured by what they hold and drawn. A
 /// recursion ran out of a test thread's stack below 5,000 boxes drawn, 1,000 resized and 5,000
