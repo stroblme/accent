@@ -47,17 +47,23 @@ fun VaultPickerScreen(model: VaultModel, onFile: (Uri) -> Unit) {
     }
     val scope = rememberCoroutineScope()
 
-    /** Open a remembered file, or take it off Recent and say why when it cannot be read any more. */
+    /**
+     * Open a remembered file, or say why it cannot be, taking it off Recent only once it has gone
+     * for good ([gone]).
+     */
     fun reopen(entry: String) = scope.launch {
         val uri = Uri.parse(entry)
-        val gone = withContext(Dispatchers.IO) {
+        val failed = withContext(Dispatchers.IO) {
             // The call [LoosePdfScreen] reads it with, so a file it could open is never dropped.
             runCatching { context.contentResolver.openInputStream(uri)!!.close() }.exceptionOrNull()
+                ?.let { it to gone(context, uri, it) }
         }
-        if (gone == null) return@launch onFile(uri)
-        model.recents.drop(Recents.Kind.Opened, entry)
-        recent = model.recents.list(Recents.Kind.Opened)
-        model.said(failure("Cannot open this file", gone))
+        val (why, lost) = failed ?: return@launch onFile(uri)
+        if (lost) {
+            model.recents.drop(Recents.Kind.Opened, entry)
+            recent = model.recents.list(Recents.Kind.Opened)
+        }
+        model.said(failure("Cannot open this file", why))
     }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -147,6 +153,17 @@ private fun pathOf(uri: Uri): String = volumePath(
     android.provider.DocumentsContract.getTreeDocumentId(uri),
     Environment.getExternalStorageDirectory().absolutePath,
 )
+
+/**
+ * Whether a remembered file at [uri] that failed to open with [why] has gone for good: its path
+ * is no longer there, or the grant it was kept by has been taken back. A read that failed for any
+ * other reason, a provider that is offline among them, leaves it listed.
+ */
+private fun gone(context: Context, uri: Uri, why: Throwable): Boolean {
+    if (uri.scheme == "file") return !File(uri.path.orEmpty()).exists()
+    if (why is SecurityException) return true
+    return context.contentResolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission }
+}
 
 /** A row of Recent: the entry it opens, whether that is a vault, its name and where it is. */
 private class RecentRow(val entry: String, val vault: Boolean, val name: String, val where: String)

@@ -8,12 +8,15 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import java.io.File
+import java.net.URI
 
 /**
  * What a PDF opened from another app at [uri] is remembered by, so Recent can open it again: its
  * own path where all-files access reaches it, else [uri] under a grant the sending app let this
- * one keep ([flags] are its intent's), else nothing.
+ * one keep ([flags] are its intent's), else a path spelled out inside [uri] whose file is the one
+ * the sending app names ([matchedPath]), else nothing.
  */
 fun reopenable(context: Context, uri: Uri, flags: Int): String? {
     filePath(context, uri)?.let(::File)?.takeIf { it.canRead() }?.let { return Uri.fromFile(it).toString() }
@@ -23,7 +26,49 @@ fun reopenable(context: Context, uri: Uri, flags: Int): String? {
         val modes = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         resolver.takePersistableUriPermission(uri, flags and modes)
     }
-    return uri.toString().takeIf { resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission } }
+    if (resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }) return uri.toString()
+    return matchedPath(context, uri)?.let { Uri.fromFile(it).toString() }
+}
+
+/**
+ * The file at one of the paths a provider's own [uri] spells out ([candidates]) that all-files
+ * access reads and whose name and size are the ones the provider gives. A name alone is not
+ * enough: a provider that keeps its file's size to itself has none taken.
+ */
+private fun matchedPath(context: Context, uri: Uri): File? {
+    val (name, size) = runCatching {
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+            val named = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sized = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (named < 0 || sized < 0 || !cursor.moveToFirst() || cursor.isNull(sized)) null
+            else cursor.getString(named) to cursor.getLong(sized)
+        }
+    }.getOrNull() ?: return null
+    val primary = Environment.getExternalStorageDirectory().absolutePath
+    return candidates(uri.pathSegments, primary).map(::File)
+        .firstOrNull { it.isFile && it.canRead() && it.name == name && it.length() == size }
+}
+
+/**
+ * The paths a provider's own URI may spell out in its [segments], decoded: a segment that is a
+ * whole `file://` URI or path, the rest from a `storage` segment on, and the rest after the
+ * first segment from the root of the file system or of shared storage at [primary], the roots a
+ * file provider's `root-path` and `external-path` name. Each is only a place to look.
+ */
+internal fun candidates(segments: List<String>, primary: String): List<String> {
+    val whole = segments.mapNotNull { segment ->
+        when {
+            segment.startsWith("file://") -> runCatching { URI(segment).path }.getOrNull()
+                ?: segment.removePrefix("file://")
+            segment.startsWith("/") -> segment
+            else -> null
+        }
+    }
+    val storage = segments.indexOf("storage").takeIf { it >= 0 }
+        ?.let { "/" + segments.drop(it).joinToString("/") }
+    val rest = segments.drop(1).joinToString("/").takeIf { segments.size > 1 }
+    return (whole + listOfNotNull(storage, rest?.let { "/$it" }, rest?.let { "$primary/$it" })).distinct()
 }
 
 /**

@@ -17,8 +17,10 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 
 - A centred column: the name, one line of explanation, the permission if it is missing, one button, then Recent as plain rows.
   Recent lists the vaults and the PDFs opened from other apps together, last used first, each with a folder or a file before its name and the vault's path, or the folder the file is in, below it.
-  A file is listed only when it can be opened again, by its own path where all-files access reaches it and otherwise by a grant the sending app let Accent keep, so a file from an app that offers neither is not listed.
-  A tap on a file opens it as one sent by another app, with Back returning to Recent, and a file that has gone since is taken off the list with the `Snackbar` saying why.
+  A file is listed only when it can be opened again, by its own path where all-files access reaches it and otherwise by a grant the sending app let Accent keep.
+  A link of the sending app's own that offers neither is listed by a path spelled out inside it, once the file there has the name and size the app gives for it, and never by a name alone.
+  A tap on a file opens it as one sent by another app, with Back returning to Recent.
+  When it cannot be opened the `Snackbar` says why, and the row goes only once the file is gone from its path or its grant was taken back, so a provider that is offline keeps it.
 - A pick leaves it on the next frame, for the vault's own screen reading "Opening vault…" over the indeterminate bar while the core is still opening the index; a folder that cannot be opened comes back here and says why in a `Snackbar`.
   A picker that stays put after a tap reads as a tap that was lost.
 
