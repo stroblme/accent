@@ -106,6 +106,9 @@ mod imp {
         pub graph: RefCell<Graph>,
         /// Where each node is, in the layout's units, in the graph's order.
         pub at: RefCell<Vec<[f32; 2]>>,
+        /// Places the layout settled in one go, which the worker draws once the names a fit keeps
+        /// are worked out for them, the picture shown and `at` staying as they are until then.
+        pub naming: RefCell<Option<Vec<[f32; 2]>>>,
         pub camera: Cell<Camera>,
         /// The node lit: the one under the pointer, kept [`LINGER`] once the pointer left it.
         pub hover: Cell<Option<usize>>,
@@ -306,6 +309,7 @@ impl GraphView {
         let generation = imp.generation.get() + 1;
         imp.generation.set(generation);
         imp.settled.set(false);
+        imp.naming.take();
         #[cfg(feature = "bench")]
         {
             imp.frames.set(0);
@@ -352,6 +356,7 @@ impl GraphView {
         imp.graph.replace(Graph::default());
         imp.graph.borrow_mut().roots = roots;
         imp.at.borrow_mut().clear();
+        imp.naming.take();
         imp.mask.borrow_mut().clear();
         imp.hover.set(None);
         imp.dragging.take();
@@ -429,10 +434,24 @@ impl GraphView {
         let Some(frame) = frame else {
             return glib::ControlFlow::Continue;
         };
-        if frame.generation != imp.generation.get() || frame.at.len() != imp.at.borrow().len() {
+        let current =
+            frame.generation == imp.generation.get() && frame.at.len() == imp.at.borrow().len();
+        // Places to name: their fit's names are asked for before the worker draws them.
+        if frame.naming {
+            if current {
+                imp.naming.replace(Some(frame.at));
+                self.ask();
+            }
+            if let Some(worker) = imp.worker.borrow().as_ref() {
+                worker.named();
+            }
+            return glib::ControlFlow::Continue;
+        }
+        if !current {
             return glib::ControlFlow::Continue;
         }
         imp.at.replace(frame.at);
+        imp.naming.take();
         imp.settled.set(frame.settled);
         imp.placed.set(true);
         self.follow();
@@ -926,8 +945,8 @@ impl GraphView {
     /// What is shown fitted to the canvas with its names, as the layout's thread fits a fitting
     /// view.
     fn fitted(&self) -> Camera {
-        let names = self.fit_names();
         let imp = self.imp();
+        let names = self.own_fit_names();
         let (at, mask, graph) = (imp.at.borrow(), imp.mask.borrow(), imp.graph.borrow());
         let radius = |i: usize| model::radius(graph.adjacency[i].len());
         let reaches = camera::reaches(&at, &mask, &names, radius);
@@ -936,24 +955,24 @@ impl GraphView {
 
     /// The names a fit keeps on the canvas (DESIGN.md, Graph): those placed with nothing lit at
     /// the fit of the nodes alone, so the fit follows neither the pointer, the keyboard, the file
-    /// in front nor what an earlier frame showed. Each is a node and how many pixels its name
-    /// reaches past its disc. They are placed again only once the places, the canvas's size, the
-    /// generation or the names' style changed, so a still graph's frames place them once.
-    fn fit_names(&self) -> Vec<(usize, f64)> {
+    /// in front nor what an earlier frame showed, with the nodes at `at`. Each is a node and how
+    /// many pixels its name reaches past its disc. They are placed again only once the places, the
+    /// canvas's size, the generation or the names' style changed, so a still graph's frames place
+    /// them once.
+    fn fit_names(&self, at: &[[f32; 2]]) -> Vec<(usize, f64)> {
         let imp = self.imp();
         let graph = imp.graph.borrow();
-        let at = imp.at.borrow();
-        if at.len() != graph.nodes.len() || !imp.placed.get() {
+        if at.len() != graph.nodes.len() {
             return Vec::new();
         }
         let (generation, size) = (imp.generation.get(), self.size());
         if let Some(fit) = imp.fit.borrow().as_ref()
             && (fit.generation, fit.size) == (generation, size)
-            && fit.at == *at
+            && fit.at == at
         {
             return fit.names.clone();
         }
-        let alone = Camera::fit(camera::shown(&at, &imp.mask.borrow()), self.size());
+        let alone = Camera::fit(camera::shown(at, &imp.mask.borrow()), size);
         let screen: Vec<[f64; 2]> = at.iter().map(|&p| alone.to_screen(p)).collect();
         let radius = |i: usize| {
             (f64::from(model::radius(graph.adjacency[i].len())) * alone.zoom)
@@ -966,11 +985,21 @@ impl GraphView {
             .collect();
         imp.fit.replace(Some(Fit {
             generation,
-            at: at.clone(),
+            at: at.to_vec(),
             size,
             names: names.clone(),
         }));
         names
+    }
+
+    /// The names a fit keeps for the places the canvas shows, none before the layout has placed
+    /// them.
+    fn own_fit_names(&self) -> Vec<(usize, f64)> {
+        let imp = self.imp();
+        match imp.placed.get() {
+            true => self.fit_names(&imp.at.borrow()),
+            false => Vec::new(),
+        }
     }
 
     /// Zoomed a step in or out round the canvas's middle.
@@ -1249,9 +1278,11 @@ impl GraphView {
         if size[0] < 1.0 || size[1] < 1.0 {
             return;
         }
-        let names = match imp.camera.get().fitting {
-            true => self.fit_names(),
-            false => Vec::new(),
+        // For the places the worker waits to have named, else for those shown.
+        let names = match (imp.camera.get().fitting, imp.naming.borrow().as_deref()) {
+            (true, Some(at)) => self.fit_names(at),
+            (true, None) => self.own_fit_names(),
+            (false, _) => Vec::new(),
         };
         let view = {
             let graph = imp.graph.borrow();
@@ -1777,7 +1808,7 @@ impl GraphView {
     /// alone, where names may be cut.
     pub fn names_kept(&self) -> (bool, bool) {
         self.imp().fit.take();
-        let names = self.fit_names();
+        let names = self.own_fit_names();
         let imp = self.imp();
         let (at, mask, graph) = (imp.at.borrow(), imp.mask.borrow(), imp.graph.borrow());
         let size = self.size();

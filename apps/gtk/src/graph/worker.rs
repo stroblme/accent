@@ -10,7 +10,9 @@
 //! before the layout has taken a step, and a layout started from nothing shows its nodes before
 //! its links (user decision 2026-11-21). So a long draw neither slows the layout down nor holds
 //! the main loop, and a slow frame drops places rather than falling behind. With animations off
-//! the layout settles in one go. Both threads end when the canvas drops its [`Worker`].
+//! the layout settles in one go, and a fitting view's places so settled go to the canvas before
+//! they are drawn, so it works out the names their fit keeps for them rather than for the places
+//! before. Both threads end when the canvas drops its [`Worker`].
 
 #[cfg(any(test, feature = "bench"))]
 use std::sync::Weak;
@@ -66,6 +68,9 @@ pub struct Frame {
     pub settled: bool,
     /// None until the canvas has said how it wants the graph drawn.
     pub picture: Option<Picture>,
+    /// Places settled in one go, not drawn yet nor settled: the canvas works out the names a fit
+    /// keeps for them, then says so ([`Worker::named`]), and they are drawn after.
+    pub naming: bool,
     /// Whether the places moved since the last frame, for the drill.
     #[cfg(any(test, feature = "bench"))]
     pub moved: bool,
@@ -110,6 +115,8 @@ struct Draw {
     dirty: bool,
     /// Whether the canvas took the last frame, so the next may be drawn.
     taken: bool,
+    /// Whether the canvas is working out the names for the places last handed to it.
+    naming: bool,
     /// Whether the layout's thread has ended.
     done: bool,
 }
@@ -121,6 +128,7 @@ impl Default for Draw {
             view: None,
             dirty: false,
             taken: true,
+            naming: false,
             done: false,
         }
     }
@@ -136,6 +144,9 @@ struct Places {
     shape: Arc<Shape>,
     /// A layout started from nothing whose nodes are not drawn yet: they are, before its links.
     cold: bool,
+    /// Settled in one go, so the canvas has seen none of the places on the way: a fitting view
+    /// has them named before they are drawn.
+    at_once: bool,
     #[cfg(any(test, feature = "bench"))]
     moved: bool,
 }
@@ -184,6 +195,13 @@ impl Worker {
         self.shared.wake.notify_all();
     }
 
+    /// The canvas has worked out the names for the places of a frame handed to it for that, which
+    /// are drawn now.
+    pub fn named(&self) {
+        lock(&self.shared.draw).naming = false;
+        self.shared.wake.notify_all();
+    }
+
     /// The latest frame drawn, once; the next is drawn once this one is taken.
     pub fn take(&self) -> Option<Frame> {
         let frame = lock(&self.shared.slot).take();
@@ -227,30 +245,34 @@ fn lay_out(rx: &Receiver<Cmd>, shared: &Shared, spread: Spread) {
     // it would come back from once shown. A change meanwhile updates it.
     let mut pending = None::<Vec<bool>>;
     // The places, the node a drag holds at its pin, handed to the drawing thread.
-    let hand =
-        |force: &Force, generation, shape: &Arc<Shape>, held: Option<(usize, [f32; 2])>, cold| {
-            let mut at = force.positions().to_vec();
-            if let Some((i, p)) = held.filter(|&(i, _)| i < at.len()) {
-                at[i] = p;
-            }
-            let mut draw = lock(&shared.draw);
-            let undrawn = draw
-                .places
-                .take()
-                .filter(|p| p.cold && p.generation == generation);
-            draw.places = Some(Places {
+    let hand = |force: &Force,
                 generation,
-                at: Arc::new(at),
-                settled: force.settled(),
-                held: held.is_some(),
-                shape: shape.clone(),
-                cold: cold || undrawn.is_some(),
-                #[cfg(any(test, feature = "bench"))]
-                moved: true,
-            });
-            draw.dirty = true;
-            shared.wake.notify_all();
-        };
+                shape: &Arc<Shape>,
+                held: Option<(usize, [f32; 2])>,
+                [cold, at_once]: [bool; 2]| {
+        let mut at = force.positions().to_vec();
+        if let Some((i, p)) = held.filter(|&(i, _)| i < at.len()) {
+            at[i] = p;
+        }
+        let mut draw = lock(&shared.draw);
+        let undrawn = draw
+            .places
+            .take()
+            .filter(|p| p.cold && p.generation == generation);
+        draw.places = Some(Places {
+            generation,
+            at: Arc::new(at),
+            settled: force.settled(),
+            held: held.is_some(),
+            shape: shape.clone(),
+            cold: cold || undrawn.is_some(),
+            at_once,
+            #[cfg(any(test, feature = "bench"))]
+            moved: true,
+        });
+        draw.dirty = true;
+        shared.wake.notify_all();
+    };
     loop {
         // An empty layout, before the first change, has nothing to move.
         let moving = animate && !force.settled() && !force.positions().is_empty();
@@ -337,7 +359,7 @@ fn lay_out(rx: &Receiver<Cmd>, shared: &Shared, spread: Spread) {
         }
         // A change shows where its nodes were placed, before a step.
         if changed {
-            hand(&force, generation, &shape, held, cold);
+            hand(&force, generation, &shape, held, [cold, false]);
         }
         let t = Instant::now();
         let moving = animate && !force.settled() && !force.positions().is_empty();
@@ -347,12 +369,12 @@ fn lay_out(rx: &Receiver<Cmd>, shared: &Shared, spread: Spread) {
                 if unmask(&mut force, &mut pending) {
                     settle_all(&mut force);
                 }
-                hand(&force, generation, &shape, held, false);
+                hand(&force, generation, &shape, held, [false, true]);
             }
             (false, true) => {
                 force.step();
                 unmask(&mut force, &mut pending);
-                hand(&force, generation, &shape, held, false);
+                hand(&force, generation, &shape, held, [false; 2]);
                 std::thread::sleep(STEP.saturating_sub(t.elapsed()));
             }
             (false, false) => {}
@@ -413,7 +435,8 @@ fn draw(shared: &Shared) {
     loop {
         let (places, view, bare) = {
             let mut draw = lock(&shared.draw);
-            while !draw.done && !(draw.dirty && draw.taken && draw.places.is_some()) {
+            while !draw.done && !(draw.dirty && draw.taken && !draw.naming && draw.places.is_some())
+            {
                 draw = shared.wake.wait(draw).unwrap_or_else(|p| p.into_inner());
             }
             let draw = &mut *draw;
@@ -421,6 +444,22 @@ fn draw(shared: &Shared) {
                 return;
             };
             (draw.dirty, draw.taken) = (false, false);
+            // Places settled in one go go to a fitting view's canvas first, for the names it fits
+            // them with, and are drawn once it has worked those out.
+            let fitting = (draw.view.as_ref()).is_some_and(|(_, view)| view.camera.fitting);
+            if std::mem::take(&mut p.at_once) && fitting && !p.held {
+                (draw.naming, draw.dirty) = (true, true);
+                *lock(&shared.slot) = Some(Frame {
+                    generation: p.generation,
+                    at: p.at.to_vec(),
+                    settled: false,
+                    picture: None,
+                    naming: true,
+                    #[cfg(any(test, feature = "bench"))]
+                    moved: false,
+                });
+                continue;
+            }
             // A cold layout's nodes first, and its links in the next picture.
             let bare = p.cold && draw.view.is_some();
             if bare {
@@ -434,6 +473,7 @@ fn draw(shared: &Shared) {
                 held: p.held,
                 shape: p.shape.clone(),
                 cold: false,
+                at_once: false,
                 #[cfg(any(test, feature = "bench"))]
                 moved: std::mem::take(&mut p.moved),
             };
@@ -488,6 +528,7 @@ fn draw(shared: &Shared) {
             // Not while its links are still to come, so the canvas waits for them.
             settled: places.settled && !bare,
             picture,
+            naming: false,
             #[cfg(any(test, feature = "bench"))]
             moved: places.moved,
         });
@@ -521,7 +562,8 @@ mod tests {
     use gtk::prelude::*;
     use std::time::{Duration, Instant};
 
-    fn frame(worker: &Worker) -> Frame {
+    /// The next frame, one handed over to be named included.
+    fn next(worker: &Worker) -> Frame {
         let t = Instant::now();
         loop {
             if let Some(frame) = worker.take() {
@@ -529,6 +571,17 @@ mod tests {
             }
             assert!(t.elapsed() < Duration::from_secs(10), "no frame");
             std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// The next frame of places to show, one handed over to be named said named at once.
+    fn frame(worker: &Worker) -> Frame {
+        loop {
+            let frame = next(worker);
+            if !frame.naming {
+                return frame;
+            }
+            worker.named();
         }
     }
 
@@ -565,8 +618,9 @@ mod tests {
     }
 
     /// A change shows at once where its nodes were placed, a moving layout hands over places
-    /// on its own, drawn once there is a view, one without animations ends on one settled
-    /// frame, and the threads end with the sender.
+    /// on its own, drawn once there is a view, one without animations hands its settled places
+    /// over to be named and ends on one settled frame drawn with the view asked for them, and
+    /// the threads end with the sender.
     #[test]
     fn the_thread_steps_draws_settles_and_ends() {
         let worker = Worker::start(Spread::default());
@@ -584,15 +638,20 @@ mod tests {
         assert_eq!((drawn.texture.width(), drawn.texture.height()), (80, 60));
         // A change without animations, while the layout still moves.
         worker.send(change(2, 1, 4, false));
-        let settled = loop {
-            let f = frame(&worker);
-            if f.generation == 2 && f.settled {
+        let named = loop {
+            let f = next(&worker);
+            if f.naming {
                 break f;
             }
         };
-        assert!(settled.at.len() == 4 && settled.moved);
+        assert!(named.generation == 2 && !named.settled && named.picture.is_none());
+        worker.view(8, view());
+        worker.named();
+        let settled = frame(&worker);
+        assert!(settled.generation == 2 && settled.settled);
+        assert!(settled.at == named.at && settled.moved);
         let drawn = settled.picture.expect("a picture of the settled layout");
-        assert_eq!(drawn.serial, 7);
+        assert_eq!(drawn.serial, 8);
         std::thread::sleep(Duration::from_millis(50));
         assert!(worker.take().is_none(), "one frame a settle");
         // A new spread, animations still off, settles at once with the nodes further apart.
