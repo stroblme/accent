@@ -268,7 +268,12 @@ fn node_events<'a>(
                 }),
                 Mode::File { dir },
             ) if !is_external(dest_url) => {
-                let rel = resolve(dir, &percent_decode(dest_url));
+                let mut rel = resolve(dir, &percent_decode(dest_url));
+                // A note from outside a vault is known by its whole path, and so is a picture
+                // beside it, which the app holds to the note's folder.
+                if dir.starts_with('/') {
+                    rel.insert(0, '/');
+                }
                 out.push(Event::Start(Cm::Image {
                     link_type: *link_type,
                     dest_url: format!("accent://file/{}", percent_encode(&rel)).into(),
@@ -793,6 +798,12 @@ mod tests {
         );
         assert!(!h.to_ascii_lowercase().contains("<script"), "{h}");
         assert!(h.contains("<div>kept</div>"), "{h}");
+        // Outside a vault the note's folder is a whole path, which the picture keeps.
+        let loose = to_html_file("![a](img.png)", "/home/me/a/b.md");
+        assert!(
+            loose.contains("<img src=\"accent://file//home/me/a/img.png\" alt=\"a\" />"),
+            "{loose}"
+        );
         assert!(
             h.contains("<p>In line, <code>&lt;script&gt;</code> shown</p>"),
             "{h}"
