@@ -884,6 +884,27 @@ drill_coast() {
 	done
 }
 
+# One Alt notch of the real wheel scrolls a screenful, as far as Page Down does, in each scroller
+# the reader meets, within the pixel a list rounds: a note, its preview, a code file, a notebook,
+# the Files tree with Daily open, the switcher's list and Preferences (DESIGN.md, Motion). Each
+# file is long enough that the notch has a screenful to go.
+drill_wheel() {
+	awk 'BEGIN { for (i = 1; i <= 300; i++) print "Line " i " of a note that runs on for screens.\n" }' >"$vault/note.md"
+	awk 'BEGIN { for (i = 1; i <= 300; i++) print "x" i " = " i }' >"$vault/code.py"
+	awk 'BEGIN { printf "{\"cells\": ["
+		for (i = 1; i <= 60; i++) printf "%s{\"cell_type\": \"markdown\", \"metadata\": {}, \"source\": [\"Cell %d\\n\"]}", (i > 1 ? ", " : ""), i
+		print "], \"metadata\": {}, \"nbformat\": 4, \"nbformat_minor\": 5}" }' >"$vault/cells.ipynb"
+	mkdir "$vault/Daily"
+	for i in $(seq 10 70); do echo "# Day $i" >"$vault/Daily/day-$i.md"; done
+	launch 240 ACCENT_BENCH_WHEEL=note.md,code.py,cells.ipynb >"$dir/wheel"
+	for name in editor preview code.py cells.ipynb files palette preferences; do
+		awk -v name="$name" '/^bench wheel / && $3 == name && $4 == "alt" {
+				split($5, moved, "="); split($6, expected, "="); d = moved[2] - expected[2]
+				lines++; held += expected[2] > 0 && d <= 1 && d >= -1 }
+			END { exit !(lines == 1 && held == 1) }' "$dir/wheel" || { cat "$dir/wheel"; return 1; }
+	done
+}
+
 # The vault's root in each sort, with a folder left open staying open. Each file's creation time
 # is the order it was written in, c, a then B, apart by more than a coarse clock's tick.
 # Presentation's laser pointer over a presented diagram, PDF and note, put up and away by a real
