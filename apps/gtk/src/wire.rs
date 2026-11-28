@@ -105,10 +105,7 @@ pub fn wire_pane(app: &Rc<App>, pane: &Rc<Pane>) {
             pane,
             #[upgrade_or]
             None,
-            move || match app.presents_rendered(&pane) {
-                true => Some(app.preview.borrow().as_ref()?.focus_target().clone()),
-                false => app.key_target(&pane),
-            }
+            move || keyboard_of(&app, &pane)
         )),
     });
     // A tab may only go once its buffer is on disk. When the save fails the close stops here and
@@ -1342,9 +1339,20 @@ pub fn escape_first(app: &Rc<App>) -> bool {
         app.show_chrome();
         return false;
     }
-    // The find bar goes first, as wherever Escape is pressed, and what is presented has the
-    // keyboard back; the next Escape leaves.
+    // The sidebar a pane's chord brought up goes first while the keyboard is in it, else the find
+    // bar, as wherever Escape is pressed, and what is presented has the keyboard back; the next
+    // Escape leaves.
     let pane = app.pane();
+    let sidebar = &app.sidebar_column;
+    if sidebar.is_visible() && app.focused().is_some_and(|f| f.is_ancestor(sidebar)) {
+        sidebar.set_visible(false);
+        // At once, as the find bar hands it back: what is presented is on screen already, and a
+        // key pressed right after the Escape is its own.
+        if let Some(target) = keyboard_of(app, &pane) {
+            target.grab_focus();
+        }
+        return true;
+    }
     if pane.find.is_open() {
         pane.find.close();
         app.focus_presented();
@@ -1352,6 +1360,15 @@ pub fn escape_first(app: &Rc<App>) -> bool {
     }
     app.set_presenting(false);
     true
+}
+
+/// What takes the keyboard back in `pane` once what was over it lets go: the rendered note
+/// presented over it, else the document it shows.
+fn keyboard_of(app: &App, pane: &Pane) -> Option<gtk::Widget> {
+    match app.presents_rendered(pane) {
+        true => Some(app.preview.borrow().as_ref()?.focus_target().clone()),
+        false => app.key_target(pane),
+    }
 }
 
 /// Whether `event` is the chord Presentation Mode is bound to, as the table has it now.

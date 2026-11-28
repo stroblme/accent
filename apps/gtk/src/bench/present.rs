@@ -556,7 +556,7 @@ pub(super) fn bench_paging(app: &Rc<App>) {
                 );
             }
             if kind != "wide" {
-                for case in ["Return", "Escape", "laser"] {
+                for case in ["Return", "Escape", "laser", "sidebar"] {
                     go_to_page(&app, kind, case).await;
                 }
             }
@@ -616,7 +616,9 @@ pub(super) fn bench_paging(app: &Rc<App>) {
 /// `bench paging <kind> goto <case> 1>3`: from the first page, `Ctrl+G`, `2`, `Return` and at once
 /// `Right` by XTEST, so the page gone to is turned, the go-to row having given the keyboard back
 /// to the page as it closed; `Escape` for that case, leaving the first page to turn. With the laser
-/// up first (`laser`), `L` then takes it away (`on=false`).
+/// up first (`laser`), `L` then takes it away (`on=false`). For `sidebar`, `Ctrl+Shift+F` brings
+/// the sidebar up with the keyboard in its search, and `Escape` and `Right` turn the first page,
+/// the sidebar gone and presentation still on (`1>2 presenting=true sidebar=false`).
 async fn go_to_page(app: &Rc<App>, kind: &str, case: &str) {
     if let Some(tab) = app.active_diagram() {
         tab.show_page(0);
@@ -629,6 +631,24 @@ async fn go_to_page(app: &Rc<App>, kind: &str, case: &str) {
     }
     glib::timeout_future(Duration::from_millis(400)).await;
     let before = presented_page(app);
+    if case == "sidebar" {
+        super::git::xtest("key ctrl+shift+f").await;
+        let searching = || {
+            let focus = app.focused();
+            let sidebar = app.sidebar.get();
+            focus.zip(sidebar).is_some_and(|(f, s)| s.holds_search(&f))
+        };
+        until("paging", "sidebar search", 5_000, searching).await;
+        super::git::xtest("key Escape; key Right").await;
+        let (on, up) = (
+            app.presenting.get().is_some(),
+            app.sidebar_column.is_visible(),
+        );
+        let after = presented_page(app);
+        return println!(
+            "bench paging {kind} goto sidebar {before}>{after} presenting={on} sidebar={up}"
+        );
+    }
     let close = if case == "Escape" { "Escape" } else { "Return" };
     let steps = format!("key ctrl+g; sleep 0.3; type 2; key {close}; key Right");
     super::git::xtest(&steps).await;
