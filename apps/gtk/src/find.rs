@@ -164,15 +164,23 @@ fn hide_once_closed(bar: &gtk::SearchBar) {
 
 /// Hand the key `keys` holds to the widget with the keyboard where that is not on screen yet, to
 /// which GTK sends no key: the bar's box as the bar slides in, whose revealer shows it only from
-/// its first frame on, so a key typed a moment after the one that opened the bar is not lost.
-fn to_unmapped_focus(keys: &gtk::EventControllerKey) -> glib::Propagation {
+/// its second frame on, so a key typed a moment after the one that opened the bar is not lost.
+/// GTK runs no key binding on a widget that is not mapped (`gtkshortcutcontroller.c`), and the
+/// box's `activate` on Enter is one, so it is emitted here for a plain Enter the box left, which a
+/// quick Enter right after the letter that opened the bar would otherwise lose.
+fn to_unmapped_focus(keys: &gtk::EventControllerKey, plain_enter: bool) -> glib::Propagation {
     let focus = keys
         .widget()
         .and_then(|w| w.root())
         .and_then(|root| root.focus());
     match focus.filter(|focus| !focus.is_mapped()) {
         Some(focus) => {
-            keys.forward(&focus);
+            if !keys.forward(&focus)
+                && plain_enter
+                && let Some(text) = focus.downcast_ref::<gtk::Text>()
+            {
+                text.emit_by_name::<()>("activate", &[]);
+            }
             glib::Propagation::Stop
         }
         None => glib::Propagation::Proceed,
@@ -309,26 +317,6 @@ impl Bar {
             this,
             move |_| bar.step(true)
         ));
-        // Shift+Enter steps back, as in VS Code's find; the entry's `activate` takes Enter alone.
-        let back = gtk::EventControllerKey::new();
-        back.set_propagation_phase(gtk::PropagationPhase::Capture);
-        back.connect_key_pressed(glib::clone!(
-            #[weak(rename_to = bar)]
-            this,
-            #[upgrade_or]
-            glib::Propagation::Proceed,
-            move |_, key, _, state| match key {
-                gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
-                    if (state & gtk::accelerator_get_default_mod_mask())
-                        == gdk::ModifierType::SHIFT_MASK =>
-                {
-                    bar.step(false);
-                    glib::Propagation::Stop
-                }
-                _ => glib::Propagation::Proceed,
-            }
-        ));
-        query.add_controller(back);
         // A toggle changes what the query means, so the query is asked again.
         for button in &toggles {
             button.connect_toggled(glib::clone!(
@@ -379,8 +367,10 @@ impl Bar {
         // because `GtkSearchEntry` binds Escape to `stop-search` and would eat it first — so
         // Escape always closes the bar rather than first clearing the query, which is what the
         // key is for here. The window carries the other half, for an Escape pressed with the
-        // focus back in the document (`main.rs`). Any other key goes on to the box with the
-        // keyboard while that is not on screen yet ([`to_unmapped_focus`]).
+        // focus back in the document (`main.rs`). Shift+Enter in the query steps back, as in VS
+        // Code's find, since the entry's `activate` takes Enter alone. It is caught here rather
+        // than on the query, which gets no key while it is not on screen yet. Any other key goes
+        // on to the box with the keyboard while that is not on screen ([`to_unmapped_focus`]).
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         keys.connect_key_pressed(glib::clone!(
@@ -388,12 +378,27 @@ impl Bar {
             this,
             #[upgrade_or]
             glib::Propagation::Proceed,
-            move |keys, key, _, _| match key {
-                gdk::Key::Escape => {
-                    bar.close();
-                    glib::Propagation::Stop
+            move |keys, key, _, state| {
+                let enter = matches!(
+                    key,
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
+                );
+                let held = state & gtk::accelerator_get_default_mod_mask();
+                let focus = bar.bar.root().and_then(|root| root.focus());
+                match key {
+                    gdk::Key::Escape => {
+                        bar.close();
+                        glib::Propagation::Stop
+                    }
+                    _ if enter
+                        && held == gdk::ModifierType::SHIFT_MASK
+                        && focus.is_some_and(|focus| focus.is_ancestor(&bar.query)) =>
+                    {
+                        bar.step(false);
+                        glib::Propagation::Stop
+                    }
+                    _ => to_unmapped_focus(keys, enter && held.is_empty()),
                 }
-                _ => to_unmapped_focus(keys),
             }
         ));
         this.bar.add_controller(keys);
