@@ -376,7 +376,8 @@ impl PdfDoc {
     }
 
     /// Erase the painted stroke `at` within `radius` of the path from `from` to `to`. Replace the
-    /// original with straight `/Ink` segments at the end of `/Annots`, preserving its style.
+    /// original with straight `/Ink` segments where it stood among the page's annotations,
+    /// preserving its style.
     ///
     /// Return `None` without changes when the path misses or the stroke is not cuttable.
     ///
@@ -425,6 +426,7 @@ impl PdfDoc {
             area = area.union(piece);
             left.push(at);
         }
+        self.stand(page, slot(&was, at), &left)?;
         self.reopen()?;
         Ok(Some(Cut { was, left, area }))
     }
@@ -494,19 +496,37 @@ impl PdfDoc {
     ///
     /// Ours keep their place in `/Annots`, and a stroke its opacity and blend, so a highlighter
     /// stays one. Another editor's stroke is drawn again as ours along its `/InkList`, as the
-    /// partial eraser draws its pieces, at the end of `/Annots`; one the eraser takes whole keeps
-    /// its colour, and so does a picture.
+    /// partial eraser draws its pieces, where it stood among the page's annotations; one the
+    /// eraser takes whole keeps its colour, and so does a picture.
     pub fn recolour_inks(
         &mut self,
         page: usize,
         colours: &[(Ref, [u8; 3])],
     ) -> Result<Vec<Result<Recoloured>>> {
         let held: Vec<_> = colours.iter().map(|&(at, _)| self.hold(page, at)).collect();
-        let made = (colours.iter().zip(held))
+        let made: Vec<_> = (colours.iter().zip(held))
             .map(|(&(at, rgb), held)| held.and_then(|held| self.recoloured(page, at, rgb, held)))
             .collect();
+        // Once every stroke is off, each one's pieces go to its place, the last taken first so
+        // each place still holds. Put there at once, they would count in the places of the
+        // strokes taken after them, which Undo puts back with every piece already gone.
+        for (&(at, _), made) in colours.iter().zip(&made).rev() {
+            if let Ok(Recoloured::Redrawn { was, pieces, .. }) = made {
+                self.stand(page, slot(was, at), pieces)?;
+            }
+        }
         self.reopen()?;
         Ok(made)
+    }
+
+    /// `pieces`, drawn at the end of `page`'s `/Annots`, moved to stand from `slot` on in their
+    /// order: where what they are drawn in place of stood.
+    fn stand(&mut self, page: usize, slot: usize, pieces: &[Ref]) -> Result<()> {
+        let mut entries = self.cos.annots(page)?;
+        entries.retain(|e| !e.reference().is_some_and(|r| pieces.contains(&r)));
+        let at = slot.min(entries.len());
+        entries.splice(at..at, pieces.iter().map(|&r| Object::Ref(r)));
+        self.cos.set_annots(page, entries)
     }
 
     /// `held`, the object `at`, given `rgb` in the update, without opening the document again.
@@ -1091,6 +1111,17 @@ fn annotation<'a>(p: &'a PdfPage<'_>, page: usize, index: usize) -> Result<PdfPa
     (p.annotations())
         .get(index as PdfPageAnnotationIndex)
         .map_err(|e| Error::Pdf(format!("annotation {index} of page {page}: {e:?}")))
+}
+
+/// Where in its page's `/Annots` what is drawn in place of `at` stands once `was` took it off: its
+/// own index, less the entries taken with it from before it, as its popup may be.
+fn slot(was: &Drawn, at: Ref) -> usize {
+    match was {
+        Drawn::Ours { index, .. } => *index,
+        Drawn::Foreign { entries, .. } => (entries.iter().enumerate())
+            .find(|(_, (_, entry))| *entry == Object::Ref(at))
+            .map_or(usize::MAX, |(before, (index, _))| index - before),
+    }
 }
 
 /// The refusal of an annotation that is no ink stroke to take or move.

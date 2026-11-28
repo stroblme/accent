@@ -1338,6 +1338,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The stroke is a curve through the points the pointer reported, those GDK merges into a frame's last motion included (`gdk::Event::history`, a pen's as a mouse's), thinned to a pixel apart at the zoom it was drawn at and ending where the pen lifted, so what lands stays within about a pixel of what the hand drew, however small or however zoomed (`pdf::thin`).
 - Eraser takes every whole stroke whose edge the pointer's path comes within its reach of (3, 6 or 12 pt), testing between reports as well as at them so a quick pass cannot step over a thin line; one drag is one Undo step.
   Partial takes only what lies within reach and leaves the rest as strokes of their own in the same colour, width and opacity, drawn straight between flattened points (a spline would bow a rectangle's edges); a crumb under 1 pt goes.
+  The pieces stand where the stroke stood among the page's annotations, so what lay over it still does.
   Another editor's stroke is cut along its `/InkList`, where it shows, its pieces drawn as ours; one without an `/InkList`, or whose paths differ in colour or width, is taken whole rather than redrawn wrong.
   Another editor's stroke leaves `/Annots` with its popup, its dictionary untouched in the file, so Undo puts both back where they were, as they were, appearance stream and dates included.
   A text of ours goes whole, under either eraser, once the pass comes within reach of its box.
@@ -1385,7 +1386,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Each does what its swatch does.
   The file is given the swatch's own colour, the accent as it is at the click, so the page's recolouring shows it as it shows the pen's ink, and the pen keeps its own colour.
   A stroke or a text of ours takes the colour in its place among the page's annotations, and a highlighter keeps its opacity and `Multiply`.
-  Another editor's stroke is drawn again as ours along its `/InkList`, a stroke for each of its lines as the partial eraser draws its pieces, and Select holds those in its place.
+  Another editor's stroke is drawn again as ours along its `/InkList`, a stroke for each of its lines as the partial eraser draws its pieces, standing where it stood among the page's annotations, and Select holds those in its place.
   One the eraser takes whole keeps its colour, as a picture does, and both stay held.
   A recolour is one step for Undo, which puts another editor's stroke back as it was.
 - **Pictures come onto the page from the clipboard and from a drop** (user decisions 2026-11-03): Paste takes another application's picture when the clipboard holds no drawing of ours, and image files or an image dropped from another application, or an image's row from the Files tree, land on the page under the pointer.

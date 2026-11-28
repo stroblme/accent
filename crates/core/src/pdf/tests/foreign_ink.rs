@@ -319,3 +319,109 @@ fn a_foreign_stroke_of_two_colours_is_not_cut() {
     assert!(cut.unwrap().is_none());
     assert_eq!(doc.annotation_count(0).unwrap(), 2);
 }
+
+/// A 200 × 100 pt page whose `/Annots` hold, in order, a square (4), another editor's popup (5),
+/// its stroke (6) of two red lines at x 30 and 50, a square (8), another editor's stroke (9) of one
+/// red line at x 140, and a square (11): the page's other annotations, which the strokes stand
+/// among. Eleven objects, so one drawn in the session is numbered past them.
+fn stacked_pdf() -> Vec<u8> {
+    let square = |x: u32| {
+        let r = x + 10;
+        format!("<</Type/Annot/Subtype/Square/Rect[{x} 85 {r} 95]/C[0 0 0]/F 4>>")
+    };
+    let appearance = |bbox: &str, path: &str| {
+        let content = format!("1 0 0 RG 2 w {path}");
+        let length = content.len();
+        format!(
+            "<</Type/XObject/Subtype/Form/BBox[{bbox}]/Length {length}>>stream\n{content}\nendstream"
+        )
+    };
+    pdf_of(&[
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Annots[4 0 R 5 0 R 6 0 R 8 0 R 9 0 R 11 0 R]>>"
+            .to_string(),
+        square(10),
+        "<</Type/Annot/Subtype/Popup/Rect[60 50 100 90]/Parent 6 0 R>>".to_string(),
+        "<</Type/Annot/Subtype/Ink/Rect[20 20 60 80]/C[1 0 0]/InkList[[30 30 30 70][50 30 50 70]]\
+         /Popup 5 0 R/AP<</N 7 0 R>>/F 4>>"
+            .to_string(),
+        appearance("20 20 60 80", "30 30 m 30 70 l S 50 30 m 50 70 l S"),
+        square(90),
+        "<</Type/Annot/Subtype/Ink/Rect[120 20 160 80]/C[1 0 0]/InkList[[140 30 140 70]]\
+         /AP<</N 10 0 R>>/F 4>>"
+            .to_string(),
+        appearance("120 20 160 80", "140 30 m 140 70 l S"),
+        square(170),
+    ])
+}
+
+/// `/Annots` of `stacked_pdf`'s page as saved, each entry its object's number, or 0 for one drawn
+/// in the session.
+fn stacking(doc: &PdfDoc) -> Vec<u32> {
+    let file = doc.save().unwrap();
+    let list = match object(&file, 3).as_dict().unwrap().get(b"Annots") {
+        Some(&accent_pdf::Object::Ref(list)) => object(&file, list.num),
+        list => list.cloned().unwrap(),
+    };
+    let num = |e: &accent_pdf::Object| e.reference().map_or(u32::MAX, |r| r.num);
+    let list = list.as_array().unwrap().iter().map(num);
+    list.map(|n| if n > 11 { 0 } else { n }).collect()
+}
+
+/// Where each stroke of the page stands across it, in `/Annots` order.
+fn strokes_across(doc: &PdfDoc) -> Vec<i32> {
+    let inks = doc.inks(0).unwrap().into_iter();
+    inks.map(|i| ((i.bounds.left + i.bounds.right) / 2.0).round() as i32)
+        .collect()
+}
+
+/// The pieces a partial erase leaves of another editor's stroke stand where it stood among the
+/// page's other annotations, not on top of them, its popup gone from before it; Undo puts both
+/// back where they were and Redo the pieces where they stood.
+#[test]
+fn the_pieces_of_a_cut_stand_where_the_stroke_did() {
+    let Some((_dir, mut doc)) = open_pdf(&stacked_pdf()) else {
+        return;
+    };
+    let mut ink = Ink::default();
+    let (id, _) = ink.named(&doc, 0).remove(0);
+    let at = ink.at(id).unwrap();
+    // Across the line at x 30 alone, which leaves two pieces of it and the line at x 50 whole.
+    let cut = doc.cut_ink(0, at, (20.0, 50.0), (40.0, 50.0), 2.0);
+    let cut = cut.unwrap().expect("the pass crossed the line at x 30");
+    let left = cut.left.into_iter().map(|piece| (fresh_id(), piece));
+    ink.erased(0, at, cut.was, left.collect(), false);
+    let cut = vec![4, 0, 0, 0, 8, 9, 11];
+    assert_eq!(stacking(&doc), cut);
+    assert_eq!(strokes_across(&doc), [30, 30, 50, 140]);
+
+    ink.walk(&mut doc, false);
+    assert_eq!(stacking(&doc), [4, 5, 6, 8, 9, 11]);
+    ink.walk(&mut doc, true);
+    assert_eq!(stacking(&doc), cut);
+    assert_eq!(strokes_across(&doc), [30, 30, 50, 140]);
+}
+
+/// Two of another editor's strokes recoloured at once are each drawn again as ours where it stood
+/// among the page's other annotations, the first as a stroke for each of its two lines; one Undo
+/// puts both back where they were, popup included, and Redo the pieces where they stood.
+#[test]
+fn strokes_recoloured_stand_where_the_ones_they_replace_did() {
+    let Some((_dir, mut doc)) = open_pdf(&stacked_pdf()) else {
+        return;
+    };
+    let mut ink = Ink::default();
+    let ids: Vec<u32> = ink.named(&doc, 0).iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids.len(), 2);
+    ink.recolour(&mut doc, 0, &ids, [0, 0, 255]).unwrap();
+    let recoloured = vec![4, 0, 0, 8, 0, 11];
+    assert_eq!(stacking(&doc), recoloured);
+    assert_eq!(strokes_across(&doc), [30, 50, 140]);
+
+    ink.walk(&mut doc, false);
+    assert_eq!(stacking(&doc), [4, 5, 6, 8, 9, 11]);
+    ink.walk(&mut doc, true);
+    assert_eq!(stacking(&doc), recoloured);
+    assert_eq!(strokes_across(&doc), [30, 50, 140]);
+}
