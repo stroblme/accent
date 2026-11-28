@@ -398,7 +398,10 @@ private fun Pages(
     onFinding: (Boolean) -> Unit,
     /** A line for the snackbar. */
     onSay: (String) -> Unit,
-    /** Where the reader is: the page and the points down it at the top, the zoom and the pan. */
+    /**
+     * Where the reader is: the page and the points down it a bar's height below the top, where a
+     * jump back lands, the zoom and the pan.
+     */
     onPlace: (PdfPlace) -> Unit,
     onWent: () -> Unit,
 ) {
@@ -421,6 +424,10 @@ private fun Pages(
 
     val gap = with(density) { PAGE_GAP.toPx() }
     val pages = remember(doc) { Pagination(doc.sizes, gap) }
+    // The room the column keeps above its first page, the bar's height, so the document opens
+    // below the bar and that room scrolls away. State, since the tap and the gestures below
+    // capture what they read once.
+    val room by rememberUpdatedState(clear)
     val maxZoom = remember(viewport) { ceiling(viewport) }
 
     /** Collect composed pages' `/Link` boxes for tap hit-testing above the pages. */
@@ -477,7 +484,7 @@ private fun Pages(
     var followed by remember { mutableStateOf(Followed(1f, IntRect.Zero)) }
     LaunchedEffect(pages, viewport) {
         fun screen(): Followed {
-            val top = pages.above(list, viewport.width, zoom).roundToInt()
+            val top = pages.above(list, viewport.width, zoom, room).roundToInt()
             val left = (-panX).roundToInt()
             return Followed(zoom, IntRect(left, top, left + viewport.width, top + viewport.height))
         }
@@ -491,12 +498,15 @@ private fun Pages(
         val width = viewport.width
         if (width == 0) return@LaunchedEffect
         snapshotFlow {
-            val (page, top) = pages.place(pages.above(list, width, zoom), width, zoom)
+            val (page, top) = pages.here(list, width, zoom)
             PdfPlace(page, top, zoom, panX)
         }.collect { tell(it) }
     }
 
-    /** Scroll to [top] points down page [index] using zoom-aware [Pagination]. */
+    /**
+     * Scroll [top] points down page [index] to where the room above the first page ends, a bar's
+     * height down the screen and so below the bar, using zoom-aware [Pagination].
+     */
     fun goTo(index: Int, top: Float) {
         val (row, into) = pages.to(index, top, viewport.width, zoom)
         list.requestScrollToItem(row, into)
@@ -504,18 +514,19 @@ private fun Pages(
 
     /** Bring [rect] on page [index] below the bar if needed; [jumped] records Back history. */
     fun show(index: Int, rect: Rect, jumped: Boolean = false) {
-        val above = pages.above(list, viewport.width, zoom)
+        val above = pages.above(list, viewport.width, zoom, room)
         val to = pages.reveal(index, rect, above, panX, viewport, zoom, clear) ?: return
-        if (jumped) back += pages.place(above, viewport.width, zoom)
+        if (jumped) back += pages.here(list, viewport.width, zoom)
         panX = to.panX
-        list.requestScrollToItem(to.row, to.into)
+        val (row, into) = pages.scrolled(to.above, viewport.width, zoom, room)
+        list.requestScrollToItem(row, into)
     }
 
     /**
      * Perform [goTo] and record the previous position for Back; ordinary scrolling adds no history.
      */
     fun jump(index: Int, top: Float) {
-        back += pages.place(pages.above(list, viewport.width, zoom), viewport.width, zoom)
+        back += pages.here(list, viewport.width, zoom)
         goTo(index, top)
     }
 
@@ -540,7 +551,7 @@ private fun Pages(
 
     /** Where a point on the screen falls in the text: a page, and the glyph nearest it there. */
     fun caretAt(at: Offset): Caret? {
-        val above = pages.above(list, viewport.width, zoom)
+        val above = pages.above(list, viewport.width, zoom, room)
         val land = pages.on(at.x - panX, at.y + above, viewport.width, zoom) ?: return null
         val on = glyphs[land.page] ?: return null.also { need(land.page) }
         return nearest(on, land.point)?.let { Caret(land.page, it) }
@@ -548,7 +559,7 @@ private fun Pages(
 
     /** A long press: the word under the finger, once its page's glyphs are here. */
     fun pressed(at: Offset) {
-        val above = pages.above(list, viewport.width, zoom)
+        val above = pages.above(list, viewport.width, zoom, room)
         val land = pages.on(at.x - panX, at.y + above, viewport.width, zoom) ?: return
         scope.launch {
             val on = glyphs[land.page] ?: doc.glyphs(land.page).also { glyphs[land.page] = it }
@@ -568,7 +579,7 @@ private fun Pages(
         val scale = width * zoom / page.width
         val reach = with(density) { LOUPE.width.toPx() } / 2 / scale
         val at = loupeAt(on, caret.glyph, (x - panX) / scale, reach) ?: return Offset.Unspecified
-        val above = pages.above(list, width, zoom)
+        val above = pages.above(list, width, zoom, room)
         return pages.screen(caret.page, at.x, at.y, above, panX, width, zoom)
     }
 
@@ -578,7 +589,7 @@ private fun Pages(
         val first = chosen.firstOrNull { it.boxes.isNotEmpty() } ?: return null
         val last = chosen.lastOrNull { it.boxes.isNotEmpty() } ?: return null
         val (a, b) = first.boxes.first() to last.boxes.last()
-        val above = pages.above(list, viewport.width, zoom)
+        val above = pages.above(list, viewport.width, zoom, room)
         return pages.screen(first.page, a.left, a.bottom, above, panX, viewport.width, zoom) to
             pages.screen(last.page, b.right, b.bottom, above, panX, viewport.width, zoom)
     }
@@ -601,7 +612,7 @@ private fun Pages(
     /** The window rectangle the menu keeps clear of: what is on screen of the selection. */
     fun menuAround(): AndroidRect? {
         if (live != 1f) return null
-        val above = pages.above(list, viewport.width, zoom)
+        val above = pages.above(list, viewport.width, zoom, room)
         var box: Rect? = null
         val width = viewport.width
         for (piece in chosen) for (glyph in piece.boxes) {
@@ -654,7 +665,7 @@ private fun Pages(
             return true
         }
         if (inHand != Tool.Read || viewport.width == 0) return false
-        val scrolled = pages.above(list, viewport.width, zoom)
+        val scrolled = pages.above(list, viewport.width, zoom, room)
         val land = pages.on(at.x - panX, at.y + scrolled, viewport.width, zoom) ?: return false
         val slop = TAP_SLOP / land.scale
         hit(links[land.page].orEmpty(), land.point, slop)?.let {
@@ -662,7 +673,7 @@ private fun Pages(
             return true
         }
         markAt(marks[land.page].orEmpty(), land.point, slop)?.let {
-            val (page, top) = pages.place(scrolled, viewport.width, zoom)
+            val (page, top) = pages.here(list, viewport.width, zoom)
             openNote(it.link, PdfPlace(page, top, zoom, panX))
             return true
         }
@@ -725,7 +736,7 @@ private fun Pages(
         searched = false
         if (query.isBlank()) return@LaunchedEffect
         delay(FIND_AFTER_MS)
-        val middle = pages.above(list, viewport.width, zoom) + viewport.height / 2f
+        val middle = pages.above(list, viewport.width, zoom, room) + viewport.height / 2f
         val reading = pages.at(middle, viewport.width, zoom).first
         for (page in (reading until doc.pageCount) + (0 until reading)) {
             found = found.plus(page, doc.search(page, query))
@@ -752,11 +763,11 @@ private fun Pages(
 
     /** Take what the fingers did to the layer and lay the column out that way. */
     fun commit() {
-        val above = pages.above(list, viewport.width, zoom)
+        val above = pages.above(list, viewport.width, zoom, room)
         val to = pages.released(above, panX, pivot, shift, live, viewport.width, zoom, maxZoom)
         zoom = to.zoom
         panX = to.panX
-        val (page, into) = pages.at(to.above, viewport.width, zoom)
+        val (page, into) = pages.scrolled(to.above, viewport.width, zoom, room)
         list.requestScrollToItem(page, into)
         live = 1f
         shift = Offset.Zero
@@ -884,6 +895,8 @@ private fun Pages(
                         translationX = liveShift(pivot.x, live, panX, shift.x)
                         translationY = liveShift(pivot.y, live, 0f, shift.y)
                     },
+                // The column's position names the document pixel where this room ends.
+                contentPadding = PaddingValues(top = with(density) { room.toDp() }),
                 verticalArrangement = Arrangement.spacedBy(PAGE_GAP),
             ) {
                 items(doc.pageCount) { index ->
@@ -979,9 +992,24 @@ internal class Pagination(private val sizes: List<PageSize>, private val gap: Fl
         return y
     }
 
-    /** How much of the document is above the top of the screen, in pixels at [zoom]. */
-    fun above(list: LazyListState, width: Int, zoom: Float): Float =
+    /** The document pixel the column's position names, where the room above its first page ends. */
+    private fun position(list: LazyListState, width: Int, zoom: Float): Float =
         top(list.firstVisibleItemIndex, width, zoom) + list.firstVisibleItemScrollOffset
+
+    /**
+     * How much of the document is above the top of the screen, in pixels at [zoom]. The column
+     * keeps [room] above its first page, so this is below none while that room shows.
+     */
+    fun above(list: LazyListState, width: Int, zoom: Float, room: Float): Float =
+        position(list, width, zoom) - room
+
+    /** The row and offset that leave [above] pixels of the document above the top of the screen. */
+    fun scrolled(above: Float, width: Int, zoom: Float, room: Float): Pair<Int, Int> =
+        at(above + room, width, zoom)
+
+    /** The page, and the points down it, at the column's position: where a jump ([to]) lands. */
+    fun here(list: LazyListState, width: Int, zoom: Float): Pair<Int, Float> =
+        place(position(list, width, zoom), width, zoom)
 
     /** The page, and the offset into it, that [y] pixels from the start lands on at [zoom]. */
     fun at(y: Float, width: Int, zoom: Float): Pair<Int, Int> =
@@ -1072,8 +1100,7 @@ internal class Pagination(private val sizes: List<PageSize>, private val gap: Fl
         if (down && across) return null
         val y = if (down) above else (y0 + y1) / 2 - (clear + viewport.height) / 2
         val x = if (across) panX else viewport.width / 2f - (x0 + x1) / 2
-        val (row, into) = at(y, viewport.width, zoom)
-        return Reveal(row, into, holdXAt(x, viewport.width, zoom))
+        return Reveal(y, holdXAt(x, viewport.width, zoom))
     }
 
     /** Commit pinch zoom, pan, and scroll while preserving the point under the fingers. */
@@ -1097,8 +1124,8 @@ internal class Pagination(private val sizes: List<PageSize>, private val gap: Fl
 /** Where a pinch leaves the column: the zoom, the pan, and how far down the document it is. */
 internal data class Release(val zoom: Float, val panX: Float, val above: Float)
 
-/** Where the column has to be for something to be in view: the row, the offset into it, the pan. */
-internal data class Reveal(val row: Int, val into: Int, val panX: Float)
+/** Where the column has to be for something to be in view: how far down the document, the pan. */
+internal data class Reveal(val above: Float, val panX: Float)
 
 /** Where a point on the pages fell: which page, where on it in points, and at what scale. */
 internal data class Landing(val page: Int, val point: Point, val scale: Float)

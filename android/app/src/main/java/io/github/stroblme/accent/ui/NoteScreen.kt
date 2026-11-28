@@ -215,7 +215,8 @@ private fun Rendered(
     // reload is a scroll back to the top and a fling cut off mid-throw.
     val text = model.buffer.text
     // The bar's height in the page's CSS pixels, a dp each under its viewport. The page starts
-    // that far down, so the bar never covers the first line and the room scrolls away with it.
+    // that far down, so the bar never covers the first line and the room scrolls away with it,
+    // and a link to a heading brings the heading that far down too.
     val top = ceil(bar.value).toInt()
     val html = remember(text, colors, open.rel, top) {
         page(toHtml(text.toString(), open.rel), colors.onSurface, colors.surface, colors.primary, top)
@@ -472,15 +473,16 @@ internal fun pageRequest(
 }
 
 /**
- * Wrap `to_html` in the current app palette and optional Mermaid scripts, the text starting [top]
- * CSS pixels down: the bar a note is read under, and none on paper.
+ * Wrap `to_html` in the current app palette and optional Mermaid scripts, the text and every jump
+ * into it landing [top] CSS pixels down: the bar a note is read under, and none on paper.
  */
 internal fun page(body: String, fg: Color, bg: Color, accent: Color, top: Int = 0): String = """
 <!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${if (diagrams(body)) mermaid(if (bg.dark()) "dark" else "neutral") else ""}
 <style>
-  :root { color-scheme: ${if (bg.dark()) "dark" else "light"}; }
+  /* A jump to a heading or a block lands as far down as the text starts, below the bar. */
+  :root { color-scheme: ${if (bg.dark()) "dark" else "light"}; scroll-padding-top: ${top}px; }
   body {
     margin: 0 16px 96px; padding-top: ${top}px; color: ${fg.css()}; background: ${bg.css()};
     font-family: system-ui, sans-serif; font-size: 16px; line-height: 1.6;

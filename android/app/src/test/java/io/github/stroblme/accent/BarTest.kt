@@ -11,8 +11,15 @@ class BarTest {
     @Test
     fun `a note starts below its bar and paper starts at the top`() {
         val read = page("<h1>Title</h1>", Color.Black, Color.White, Color.Blue, top = 57)
-        assertTrue(read, "padding-top: 57px;" in read)
+        assertTrue(read, "96px; padding-top: 57px;" in read)
         val printed = page("<h1>Title</h1>", Color.Black, Color.White, Color.Blue)
-        assertTrue(printed, "padding-top: 0px;" in printed)
+        assertTrue(printed, "96px; padding-top: 0px;" in printed)
+    }
+
+    /** A link to a heading lands where the text starts, below the bar. */
+    @Test
+    fun `a jump to a heading lands below the bar`() {
+        val read = page("<h1 id=\"title\">Title</h1>", Color.Black, Color.White, Color.Blue, top = 57)
+        assertTrue(read, "scroll-padding-top: 57px;" in read)
     }
 }

@@ -1,5 +1,6 @@
 package io.github.stroblme.accent
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.unit.IntSize
 import io.github.stroblme.accent.ffi.Comment
 import io.github.stroblme.accent.ffi.LinkTarget
@@ -40,6 +41,23 @@ class NavigationTest {
     fun `a bookmark at the top of a page lands at the top of its row`() {
         assertEquals(0, pages.to(0, 0f, width, 1f).first)
         assertEquals(0, pages.to(0, 0f, width, 1f).second)
+    }
+
+    /**
+     * The column keeps a bar's height of room above its first page and its position names the
+     * pixel where that room ends, which is where a jump lands and a place is kept.
+     */
+    @Test
+    fun `the room above the first page lies between the screen's top and the position`() {
+        val room = 150f
+        assertEquals(-room, pages.above(LazyListState(), width, 1f, room), 0f)
+        assertEquals(0 to 0, pages.scrolled(-room, width, 1f, room))
+        // No more room than there is: a pull past it stops at the top.
+        assertEquals(0 to 0, pages.scrolled(-2 * room, width, 1f, room))
+        val list = LazyListState(firstVisibleItemIndex = 2, firstVisibleItemScrollOffset = 182)
+        assertEquals(2 to 182, pages.scrolled(pages.above(list, width, 1f, room), width, 1f, room))
+        val (page, top) = pages.here(list, width, 1f)
+        assertEquals(2 to 182, pages.to(page, top, width, 1f))
     }
 
     /** Back restores a paper position even after zoom changes at the destination. */
@@ -154,9 +172,8 @@ class NavigationTest {
     fun `a passage further down is brought to the middle`() {
         val rect = Rect(100f, 400f, 200f, 412f)
         val to = pages.reveal(3, rect, above = 0f, panX = 0f, screen, 1f, clear = 150f)!!
-        val above = pages.top(to.row, width, 1f) + to.into
         val middle = pages.top(3, width, 1f) + 406f * (1080f / 595f)
-        assertEquals((150f + 2000f) / 2, middle - above, 1f)
+        assertEquals((150f + 2000f) / 2, middle - to.above, 1f)
         assertEquals(0f, to.panX, 0f)
     }
 
@@ -168,7 +185,7 @@ class NavigationTest {
         val rect = Rect(400f, 400f, 440f, 412f)
         val to = pages.reveal(1, rect, above, panX = 0f, screen, 4f, clear = 0f)!!
         assertEquals(540f - 420f * scale, to.panX, 1f)
-        assertEquals(above, pages.top(to.row, width, 4f) + to.into, 1f)
+        assertEquals(above, to.above, 0f)
     }
 
     private fun mark(src: String, vararg quads: Rect) =
