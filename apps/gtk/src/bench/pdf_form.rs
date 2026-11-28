@@ -9,9 +9,10 @@
 //! field in pdf.js's order, its ring pictured as `form-focus.png`, Space on the check box it
 //! reaches, the form reset from the palette and by its push button, each undone, and Space after
 //! Return in a text field, which pages. Last, on a page turned by `/Rotate` and shown from a box
-//! whose corner is not 0 0, a text field's editor opened by a click where the field is drawn,
-//! turned with it, typed into, and a check box ticked, pictured as `form-turned-typing.png` and
-//! `form-turned.png`. Takes the files away again.
+//! whose corner is not 0 0, text fields turned a quarter, a half and three quarters, each one's
+//! editor opened by a click where the field is drawn, turned with it and typed into, and a check
+//! box ticked, pictured as `form-turned-typing.png` and `form-turned.png`. Takes the files away
+//! again.
 
 use super::pdf::{opened, written};
 use super::*;
@@ -282,7 +283,9 @@ pub(super) fn bench_pdf_form(app: &Rc<App>) {
 }
 
 /// A page turned a quarter clockwise by `/Rotate` and shown from the box `[50 100 450 400]`,
-/// whose corner is not 0 0: a text field and a check box whose on-state draws a red cross.
+/// whose corner is not 0 0: a text field, a check box whose on-state draws a red cross, and two
+/// text fields turned by their own `/MK /R`, which with the page's turn turns `up` three quarters
+/// and `flipped` a half.
 fn turned_objects() -> Vec<String> {
     let stream = |content: &str| {
         let length = content.len();
@@ -290,31 +293,36 @@ fn turned_objects() -> Vec<String> {
             "<</Type/XObject/Subtype/Form/BBox[0 0 16 16]/Length {length}>>stream\n{content}\nendstream"
         )
     };
-    [
-        "<</Type/Catalog/Pages 2 0 R/AcroForm 3 0 R>>",
-        "<</Type/Pages/Kids[4 0 R]/Count 1>>",
-        "<</Fields[5 0 R 6 0 R]/DA(/Helv 0 Tf 0 g)/DR<</Font<</Helv 7 0 R>>>>>>",
-        "<</Type/Page/Parent 2 0 R/MediaBox[50 100 450 400]/Rotate 90/Annots[5 0 R 6 0 R]>>",
-        "<</Type/Annot/Subtype/Widget/F 4/P 4 0 R/FT/Tx/T(turned)/DA(/Helv 12 Tf 0 g)\
-         /Rect[60 300 300 330]>>",
+    let text = |name: &str, rest: &str| {
+        format!(
+            "<</Type/Annot/Subtype/Widget/F 4/P 4 0 R/FT/Tx/T({name})/DA(/Helv 12 Tf 0 g){rest}>>"
+        )
+    };
+    vec![
+        "<</Type/Catalog/Pages 2 0 R/AcroForm 3 0 R>>".to_string(),
+        "<</Type/Pages/Kids[4 0 R]/Count 1>>".to_string(),
+        "<</Fields[5 0 R 6 0 R 10 0 R 11 0 R]/DA(/Helv 0 Tf 0 g)/DR<</Font<</Helv 7 0 R>>>>>>"
+            .to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[50 100 450 400]/Rotate 90\
+         /Annots[5 0 R 6 0 R 10 0 R 11 0 R]>>"
+            .to_string(),
+        text("turned", "/Rect[60 300 300 330]"),
         "<</Type/Annot/Subtype/Widget/F 4/P 4 0 R/FT/Btn/T(tick)/V/Off/AS/Off\
-         /Rect[340 300 356 316]/AP<</N<</Yes 8 0 R/Off 9 0 R>>>>>>",
-        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
-    ]
-    .map(String::from)
-    .into_iter()
-    .chain([
+         /Rect[340 300 356 316]/AP<</N<</Yes 8 0 R/Off 9 0 R>>>>>>"
+            .to_string(),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_string(),
         stream("1 0 0 RG 2 w 2 2 m 14 14 l 2 14 m 14 2 l S"),
         stream(""),
-    ])
-    .collect()
+        text("up", "/Rect[60 160 300 190]/MK<</R 180>>"),
+        text("flipped", "/Rect[310 120 340 280]/MK<</R 270>>"),
+    ]
 }
 
-/// The form drill's last part, on the page of [`turned_objects`]: its text field's editor opened
+/// The form drill's last part, on the page of [`turned_objects`]: each text field's editor opened
 /// by a real click where the page shows the field, turned with it and over its box, typed into and
-/// filled by Return, and its check box ticked by a click where it is drawn, each against the file,
-/// pictured as `form-turned-typing.png` while typing and as `form-turned.png` filled in. Takes the
-/// file away again.
+/// filled by Return, and the check box ticked by a click where it is drawn, each against the file,
+/// pictured as `form-turned-typing.png` while typing into the first and as `form-turned.png` filled
+/// in. Takes the file away again.
 async fn turned(app: &Rc<App>) {
     let rel = "form-turned.pdf";
     let path = app.root().join(rel);
@@ -331,15 +339,9 @@ async fn turned(app: &Rc<App>) {
     };
     // The whole page on the screen, its check box included.
     pdf.set_zoom(pdfview::PdfZoom::Scale(1.0));
-    let fields = until("form", "turned fields", 10_000, || pdf.fields_heard(0)).await;
-    let Some([text, tick]) = fields.and_then(|f| <[FormField; 2]>::try_from(f).ok()) else {
+    let Some(fields) = until("form", "turned fields", 10_000, || pdf.fields_heard(0)).await else {
         return println!("bench form turned no_fields");
     };
-    let r = text.rect;
-    println!(
-        "bench form turned field turn={} rect={:.0},{:.0},{:.0},{:.0}",
-        text.turn, r.left, r.top, r.right, r.bottom
-    );
     let (sx, sy) = app.window.surface_transform();
     let click = async |f: &FormField| {
         let Some(r) = reader.widget_rect(0, &f.rect) else {
@@ -355,28 +357,37 @@ async fn turned(app: &Rc<App>) {
         pdf.flush();
         written(app).await;
     };
-    click(&text).await;
     // The editor as it is shown against the field's box, both in the overlay's coordinates.
     let overlay = view.parent().and_then(|scroller| scroller.parent());
-    let over = pdf
-        .filling_at()
-        .zip(reader.widget_rect(0, &text.rect))
-        .zip(overlay);
-    let over = over.and_then(|(((at, _, focus), r), overlay)| {
+    let over = |f: &FormField| {
+        let ((at, _, focus), r) = pdf.filling_at().zip(reader.widget_rect(0, &f.rect))?;
         let p = graphene::Point::new(r.x() as f32, r.y() as f32);
-        let p = view.compute_point(&overlay, &p)?;
+        let p = view.compute_point(overlay.as_ref()?, &p)?;
         let near = |a: f64, b: f32| (a - f64::from(b)).abs() <= 1.0;
         let w = (r.width() as f32, r.height() as f32);
         let over = near(at.x, p.x()) && near(at.y, p.y()) && near(at.w, w.0) && near(at.h, w.1);
         Some((over, focus))
-    });
-    println!("bench form turned editing over={over:?}");
-    super::git::xtest("type Ada").await;
-    shot(&view, "form-turned-typing.png");
-    super::git::xtest("key Return").await;
+    };
+    let text = |f: &&FormField| matches!(f.kind, FieldKind::Text { .. });
+    for f in fields.iter().filter(text) {
+        click(f).await;
+        let over = over(f);
+        super::git::xtest(&format!("type {}", f.name)).await;
+        if f.name == "turned" {
+            shot(&view, "form-turned-typing.png");
+        }
+        super::git::xtest("key Return").await;
+        let r = f.rect;
+        println!(
+            "bench form turned {} turn={} rect={:.0},{:.0},{:.0},{:.0} over={over:?}",
+            f.name, f.turn, r.left, r.top, r.right, r.bottom
+        );
+    }
     save().await;
     println!("bench form turned typed {}", filed(&path));
-    click(&tick).await;
+    if let Some(tick) = fields.iter().find(|f| f.name == "tick") {
+        click(tick).await;
+    }
     save().await;
     println!("bench form turned ticked {}", filed(&path));
     shot(&view, "form-turned.png");
