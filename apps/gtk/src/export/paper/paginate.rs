@@ -51,15 +51,14 @@ const LINES: usize = 2;
 
 impl Group {
     fn total(&self) -> f64 {
-        let inner: f64 = self
-            .units
-            .iter()
-            .map(|u| u.above + u.height + u.below)
-            .sum();
-        inner
-            - self.units.first().map_or(0.0, |u| u.above)
-            - self.units.last().map_or(0.0, |u| u.below)
+        span(&self.units)
     }
+}
+
+/// How tall `units` are together, the room above the first and below the last left out.
+fn span(units: &[Unit]) -> f64 {
+    let inner: f64 = units.iter().map(|u| u.above + u.height + u.below).sum();
+    inner - units.first().map_or(0.0, |u| u.above) - units.last().map_or(0.0, |u| u.below)
 }
 
 /// The pages `groups` go on, each `room` pixels tall, in order; one page for none.
@@ -129,13 +128,14 @@ fn lines_cut(n: usize, from: usize) -> usize {
 }
 
 /// How tall what goes with group `g`'s start is: a group kept whole, all of it where it fits a
-/// page; a heading's, all of it and the lead of what follows; a paragraph's first two lines.
+/// page, else its head and the unit after it; a heading's, all of it and the lead of what follows;
+/// a paragraph's first two lines.
 fn lead(groups: &[Group], g: usize, room: f64) -> f64 {
     let group = &groups[g];
     let total = group.total();
     match group.keep {
         Keep::Whole if total <= room => total,
-        Keep::Whole => group.units.first().map_or(0.0, |u| u.height),
+        Keep::Whole => span(&group.units[..(group.head + 1).min(group.units.len())]),
         Keep::Next => match groups.get(g + 1) {
             Some(next) => {
                 let gap = group.units.last().map_or(0.0, |u| u.below)
@@ -144,16 +144,7 @@ fn lead(groups: &[Group], g: usize, room: f64) -> f64 {
             }
             None => total,
         },
-        Keep::Lines => {
-            let first = group.units.iter().take(LINES);
-            let inner: f64 = first.map(|u| u.above + u.height + u.below).sum();
-            let ends = group.units.first().map_or(0.0, |u| u.above)
-                + group
-                    .units
-                    .get(LINES.min(group.units.len()).saturating_sub(1))
-                    .map_or(0.0, |u| u.below);
-            inner - ends
-        }
+        Keep::Lines => span(&group.units[..LINES.min(group.units.len())]),
     }
 }
 
@@ -310,6 +301,22 @@ mod tests {
             [
                 vec!["0.0", "1.0", "1.1", "1.2"],
                 vec!["1.0*", "1.3", "1.4", "1.5"]
+            ]
+        );
+    }
+
+    /// A taller table's head never ends a page alone: it goes on with the row after it.
+    #[test]
+    fn a_tables_head_goes_with_its_first_row() {
+        let mut table = lines(6, Keep::Whole);
+        table.head = 1;
+        let pages = paginate(&[lines(3, Keep::Lines), table], 40.0);
+        assert_eq!(
+            shape(&pages),
+            [
+                vec!["0.0", "0.1", "0.2"],
+                vec!["1.0", "1.1", "1.2", "1.3"],
+                vec!["1.0*", "1.4", "1.5"]
             ]
         );
     }

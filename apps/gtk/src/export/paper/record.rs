@@ -174,6 +174,9 @@ fn record(set: &Typeset, pages: &[Vec<Placed>], sheet: &Sheet, title: String) ->
         if group.keep == Keep::Next && pair <= sheet.height {
             broken.push(format!("page {} ends with a heading", n + 1));
         }
+        if last.unit < group.head && !last.again && group.units.len() > group.head {
+            broken.push(format!("page {} ends with a table's head", n + 1));
+        }
     }
     for (g, group) in set.groups.iter().enumerate() {
         let total: f64 = group.units.iter().map(|u| u.height).sum();

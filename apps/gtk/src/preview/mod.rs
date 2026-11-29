@@ -312,7 +312,8 @@ impl Page {
     ) -> Rc<Page> {
         view.add_css_class("accent-doc");
         // A sheet's text is never shown, so no view holds it: GtkTextView lays out the text it
-        // holds in idle time even when it is never shown, 10 s of the 1 MB generated note's 22 s.
+        // holds in idle time even when it is never shown, about 19.5 s of the 1 MB generated
+        // note's 22 s.
         let buffer: gtk::TextBuffer = match &sheet {
             Some(_) => view::buffer().upcast(),
             None => view.buffer(),
