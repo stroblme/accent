@@ -165,26 +165,55 @@ fn hide_once_closed(bar: &gtk::SearchBar) {
 /// Hand the key `keys` holds to the widget with the keyboard where that is not on screen yet, to
 /// which GTK sends no key: the bar's box as the bar slides in, whose revealer shows it only from
 /// its second frame on, so a key typed a moment after the one that opened the bar is not lost.
-/// GTK runs no key binding on a widget that is not mapped (`gtkshortcutcontroller.c`), and the
-/// box's `activate` on Enter is one, so it is emitted here for a plain Enter the box left, which a
-/// quick Enter right after the letter that opened the bar would otherwise lose.
-fn to_unmapped_focus(keys: &gtk::EventControllerKey, plain_enter: bool) -> glib::Propagation {
-    let focus = keys
-        .widget()
-        .and_then(|w| w.root())
-        .and_then(|root| root.focus());
+/// GTK runs no key binding on a widget that is not mapped either (`gtkshortcutcontroller.c`), and
+/// a box takes Enter, BackSpace, Delete, the arrows and Ctrl+V by its bindings, so a key the box
+/// leaves goes to them here ([`run_binding`]).
+fn to_unmapped_focus(keys: &gtk::EventControllerKey) -> glib::Propagation {
+    let Some(bar) = keys.widget() else {
+        return glib::Propagation::Proceed;
+    };
+    let focus = bar.root().and_then(|root| root.focus());
     match focus.filter(|focus| !focus.is_mapped()) {
         Some(focus) => {
             if !keys.forward(&focus)
-                && plain_enter
-                && let Some(text) = focus.downcast_ref::<gtk::Text>()
+                && let Some(event) = keys.current_event()
             {
-                text.emit_by_name::<()>("activate", &[]);
+                run_binding(&focus, &bar, &event);
             }
             glib::Propagation::Stop
         }
         None => glib::Propagation::Proceed,
     }
+}
+
+/// Run the key binding `event` triggers on `widget` or on an ancestor below `bar`, the box's own
+/// `GtkText` and the entry round it, as their shortcut controllers would were they on screen.
+fn run_binding(widget: &gtk::Widget, bar: &gtk::Widget, event: &gdk::Event) -> bool {
+    let mut at = Some(widget.clone());
+    while let Some(widget) = at.filter(|w| w != bar) {
+        let controllers = widget.observe_controllers();
+        // Each list says it holds plain objects, which is what they are iterated as.
+        for controller in controllers.iter::<glib::Object>().flatten() {
+            let Ok(shortcuts) = controller.downcast::<gtk::ShortcutController>() else {
+                continue;
+            };
+            let shortcuts = shortcuts.iter::<glib::Object>().flatten();
+            for shortcut in shortcuts.filter_map(|s| s.downcast::<gtk::Shortcut>().ok()) {
+                let triggered = (shortcut.trigger())
+                    .is_some_and(|t| t.trigger(event, false) == gdk::KeyMatch::Exact);
+                let flags = gtk::ShortcutActionFlags::EXCLUSIVE;
+                let arguments = shortcut.arguments();
+                if triggered
+                    && (shortcut.action())
+                        .is_some_and(|action| action.activate(flags, &widget, arguments.as_ref()))
+                {
+                    return true;
+                }
+            }
+        }
+        at = widget.parent();
+    }
+    false
 }
 
 impl Bar {
@@ -397,7 +426,7 @@ impl Bar {
                         bar.step(false);
                         glib::Propagation::Stop
                     }
-                    _ => to_unmapped_focus(keys, enter && held.is_empty()),
+                    _ => to_unmapped_focus(keys),
                 }
             }
         ));

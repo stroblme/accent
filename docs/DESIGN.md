@@ -1166,6 +1166,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - One `GtkSearchBar` per pane, stacking the find/replace row and the go-to-line row.
   A pane owns its document, so the bar is the pane's: a row between the tab bar and the document, pushing the document down rather than covering it; a split searches two notes at once, each with its own query, mode and open state.
   `Ctrl+F` and its neighbours open the bar of the pane the reader is in.
+- A key typed as the bar slides in reaches its box, `BackSpace`, an arrow, `Ctrl+V` and `Enter` as much as a letter: GTK gives a widget off screen no key and runs no key binding on it, so until the slide's second frame puts the box on screen the bar hands it the key and runs the box's own binding for it.
 - Closing it by Return on the go-to row, by `Esc` or by its close button gives the keyboard back to what it addressed, the editor searched, a PDF, a diagram or the rendered note presented, so the next key reads the document again, a page presented with the laser up included (Views).
 - Over a shell the bar goes and the chord opens nothing: vte keeps its own scrollback.
 - F5 keeps the presented pane where it is, so its bar stays its own over the rendered note.

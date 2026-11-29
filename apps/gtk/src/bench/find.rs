@@ -17,13 +17,17 @@ type Step = Box<dyn Fn(&Rc<App>, &Rc<Bar>)>;
 /// All three cases must report `sel=Some((0, n))` both times.
 ///
 /// `ACCENT_BENCH_FIND=options[:<rel_pdf>]` is [`bench_find_options`] instead, and
-/// `ACCENT_BENCH_FIND=compare` [`bench_find_compare`].
+/// `ACCENT_BENCH_FIND=compare` [`bench_find_compare`], and `ACCENT_BENCH_FIND=keys`
+/// [`bench_find_keys`].
 pub(super) fn bench_find(app: &Rc<App>, rel: &str) {
     if let Some(pdf) = rel.strip_prefix("options") {
         return bench_find_options(app, pdf.strip_prefix(':'));
     }
     if rel == "compare" {
         return bench_find_compare(app);
+    }
+    if rel == "keys" {
+        return bench_find_keys(app);
     }
     app.open_path(rel);
     let (app, rel) = (app.clone(), rel.to_string());
@@ -479,4 +483,48 @@ fn state(label: &str, bar: &Rc<Bar>) {
         bar.replace_box().text(),
         bar.replace_box().selection_bounds(),
     );
+}
+
+/// `bench find keys <key> query=<text>` for a key a box binds, typed through XTEST in the same
+/// burst as the Ctrl+F that opens the bar, so it lands before the box is on screen: BackSpace and
+/// Delete over the selected query `alpha`, Left and then `x`, and Ctrl+V of `pasted`, and whether
+/// the box still has the keyboard once the bar is on screen (`kept`). Writes and removes its note.
+fn bench_find_keys(app: &Rc<App>) {
+    if let Err(e) = std::fs::write(app.root().join(NOTE), TEXT) {
+        println!("bench find keys wrote=false {e}");
+        return bench_quit(app);
+    }
+    app.open_path(NOTE);
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        let landed = || app.active().is_some_and(|tab| tab.rel() == NOTE);
+        until("find", "note", 10_000, landed).await;
+        super::git::xtest("move 700 400; focus").await;
+        until("find", "active", 10_000, || app.window.is_active()).await;
+        app.window.clipboard().set_text("pasted");
+        let bar = app.pane().find.clone();
+        let tap = |key: &str| format!("keydown {key}; keyup {key}");
+        for (name, keys) in [
+            ("BackSpace", tap("BackSpace")),
+            ("Delete", tap("Delete")),
+            ("Left", format!("{}; {}", tap("Left"), tap("x"))),
+            (
+                "ctrl+v",
+                format!("keydown Control_L; {}; keyup Control_L", tap("v")),
+            ),
+        ] {
+            bar.query_box().set_text("alpha");
+            bar.close();
+            // Slid shut and hidden, so the next Ctrl+F slides it in again.
+            glib::timeout_future(Duration::from_millis(800)).await;
+            let open = format!("keydown Control_L; {}; keyup Control_L", tap("f"));
+            super::git::xtest(&format!("{open}; {keys}")).await;
+            let query = bar.query_box();
+            let kept = app.focused().is_some_and(|f| f.is_ancestor(query));
+            println!("bench find keys {name} query={} kept={kept}", query.text());
+        }
+        bar.close();
+        let _ = std::fs::remove_file(app.root().join(NOTE));
+        bench_quit(&app);
+    });
 }

@@ -383,6 +383,17 @@ drill_find_compare() {
 		END { exit !(n == 9 && !bad) }' "$dir/find-compare" || { cat "$dir/find-compare"; return 1; }
 }
 
+# A key the find bar's box binds, typed in the same burst as the Ctrl+F that slides the bar in, so
+# it lands before the box is on screen, does what it does in a box on screen.
+drill_find_keys() {
+	launch 60 ACCENT_BENCH_FIND=keys >"$dir/find-keys"
+	has "$dir/find-keys" \
+		'bench find keys BackSpace query= kept=true' \
+		'bench find keys Delete query= kept=true' \
+		'bench find keys Left query=xalpha kept=true' \
+		'bench find keys ctrl+v query=pasted kept=true'
+}
+
 # The vault a repository: note.md committed twice, and untracked.md a row in Changes, which a
 # drill waits for.
 history_repo() {
