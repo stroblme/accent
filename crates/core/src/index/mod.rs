@@ -313,9 +313,10 @@ impl Index {
     /// read (a disk's damage), one an older build wrote, or a first index, which does not sync its
     /// writes, cut short by the machine stopping. Its files are then deleted and a new index
     /// started in their place, the index being only what the vault's files say, and the second
-    /// value says what was wrong with it. Deleting costs the same however large the file is,
-    /// where dropping the tables of a 15 GB index read all of it under the write lock for minutes
-    /// and checking every page of one took as long.
+    /// value says what was wrong with a damaged one, an older build's being replaced without a
+    /// word but the log's. Deleting costs the same however large the file is, where dropping the
+    /// tables of a 15 GB index read all of it under the write lock for minutes and checking every
+    /// page of one took as long.
     pub fn open_or_rebuild(db_path: &Path) -> Result<(Self, Option<String>)> {
         if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|e| Error::io(parent.display(), e))?;
@@ -330,16 +331,16 @@ impl Index {
         let started = unfinished
             .as_ref()
             .map(|f| std::io::read_to_string(f).unwrap_or_default());
-        let damage = match started {
+        let unusable = match started {
             // A marker from this boot is a process's crash, which loses no write, so the index
             // stays and the walk that follows carries on from it. From another boot, or where
             // the kernel names none, any page of it may be damaged.
-            Some(started) if boot_id().is_none_or(|id| started.trim() != id) => {
-                Some("a first index was cut short by the machine stopping".into())
-            }
+            Some(started) if boot_id().is_none_or(|id| started.trim() != id) => Some(
+                Unusable::Damaged("a first index was cut short by the machine stopping".into()),
+            ),
             _ => unusable(db_path),
         };
-        if let Some(why) = &damage {
+        if let Some(Unusable::Damaged(why) | Unusable::Older(why)) = &unusable {
             tracing::warn!("{}: {why}, building a new index", db_path.display());
             for suffix in ["", "-wal", "-shm"] {
                 let path = beside(db_path, suffix);
@@ -354,6 +355,10 @@ impl Index {
         if unfinished.is_some() {
             let _ = std::fs::remove_file(&marker);
         }
+        let damage = match unusable {
+            Some(Unusable::Damaged(why)) => Some(why),
+            _ => None,
+        };
         Ok((Self::open(db_path)?, damage))
     }
 
@@ -496,12 +501,22 @@ impl Index {
     }
 }
 
+/// Why an index is deleted and a new one started, each reason as the log says it.
+enum Unusable {
+    /// Pages that may be damaged, which the user is told of once: the walk that follows is a
+    /// first index.
+    Damaged(String),
+    /// The tables of an older build, which every update that changes the schema meets on its
+    /// first start: the log's alone.
+    Older(String),
+}
+
 /// What makes the index at `db_path` one this build cannot use, if anything: a header or schema
 /// SQLite cannot read, which is where garbage shows, or the tables of an older build. `None` for
 /// a new file, for one a newer build wrote, which [`Index::open`] refuses rather than this
 /// deleting it under that build, and for a file that cannot be opened at all, which
 /// [`Index::open`] reports as itself.
-fn unusable(db_path: &Path) -> Option<String> {
+fn unusable(db_path: &Path) -> Option<Unusable> {
     let conn = Connection::open(db_path).ok()?;
     match conn.query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
         r.get::<_, i64>(0)
@@ -510,11 +525,13 @@ fn unusable(db_path: &Path) -> Option<String> {
             e.sqlite_error_code(),
             Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
         )
-        .then(|| e.to_string()),
+        .then(|| Unusable::Damaged(e.to_string())),
         Ok(0) => None,
         Ok(_) => matches!(current(&conn), Ok(false)).then(|| {
             let version = schema_version(&conn).unwrap_or_default();
-            format!("it was built by an older accent (schema {version})")
+            Unusable::Older(format!(
+                "it was built by an older accent (schema {version})"
+            ))
         }),
     }
 }
@@ -645,7 +662,8 @@ mod tests {
     }
 
     /// An index an older build wrote is deleted and a new one started, which costs the same
-    /// however large it is, and a connection that meets one never migrates it in place.
+    /// however large it is, without a word but the log's, and a connection that meets one never
+    /// migrates it in place.
     #[test]
     fn an_index_from_the_previous_schema_is_replaced_by_a_new_one() {
         let (vault, db) = fixture();
@@ -664,7 +682,7 @@ mod tests {
         assert!(Index::open(&path).is_err(), "a plain open took it as it is");
 
         let (mut ix, why) = Index::open_or_rebuild(&path).unwrap();
-        assert!(why.is_some_and(|why| why.contains("older")));
+        assert_eq!(why, None, "an update's first start said it");
         assert_eq!(ix.stats().unwrap().files, 0, "a new index");
         ix.reconcile(vault.path(), |_| {}).unwrap();
         assert!(
