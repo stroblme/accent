@@ -153,9 +153,10 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   `--max-size PX` keeps a PNG's longer side within PX pixels, and pictures on the web are drawn as their boxes, since a download per export would tie what it writes to the network.
   It needs a display all the same, as GTK lays out the text it draws.
 - **GNOME's search** (user decisions 2026-11-29) is answered by `accent --search-provider`, a process of its own that owns `io.github.stroblme.Accent.SearchProvider`, never starts GTK and ends 30 s after its last answer, D-Bus starting it from the `.service` file installed beside the shell's `.ini`.
-  It asks the index of each local vault in the recent list, read alone as `--export` reads one, with the shell's terms joined by a space as the Search pane's query, so the text typed into the overview is found as one, and keeps five files a vault.
+  It asks the index of each local vault in the recent list, read alone as `--export` reads one, for the files holding every one of the shell's terms anywhere and in any order, each folded as search folds its text, as GNOME's own searches take the words typed into the overview, where the Search pane finds its text as one (user decision 2026-11-29).
+  A qualifier such as `tag:` is a word there like any other, and five files a vault are kept, first those a term starts a word in, by `bm25`, then the rest, smallest first.
   A host's vault, whose index is on the host, answers nothing, and neither does an index another accent version wrote.
-  A row is the file's title or name over the line that matched, or over its vault and folder where that line only repeats the name, with the icon of its type.
+  A row is the file's title or name over the line of the first term its body holds, or over its vault and folder where that line only repeats the name or the title alone holds the terms, with the icon of its type.
   Opening one runs `accent <vault> <file>` as a launch does, and the shell's More Results opens the app on its last vault, since no launch reaches the Search pane.
   Flatpak exports a provider switched off, so there it is switched on in Settings › Search.
 - **A master is adopted by a command, not by `ssh -O check`**, which asks only the process on this machine: one that is up but opens no session on the host (a session too many, a login that has lapsed since, as a cluster's key unlocked for hours does) would send every one-shot to a connection of its own that `BatchMode` refuses.

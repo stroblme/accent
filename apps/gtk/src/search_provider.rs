@@ -5,7 +5,7 @@
 //! without writing to it, and ends once nobody has asked anything for a while.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -123,10 +123,10 @@ fn register(app: &gio::Application) -> Result<(), glib::Error> {
     Ok(())
 }
 
-/// The ids of the files `terms` find, vault by vault, the one opened last first. A vault never
-/// indexed, or indexed by an older or a newer accent, answers nothing, and so does a host's.
+/// The ids of the files holding every one of `terms`, in any order, as GNOME's search finds them
+/// (`Index::files_holding_all`), vault by vault, the one opened last first. A vault never indexed,
+/// or indexed by an older or a newer accent, answers nothing, and so does a host's.
 fn search(terms: &[String], found: &Found) -> Vec<String> {
-    let query = terms.join(" ");
     let config = Config::read(&accent_core::config::config_path()).unwrap_or_default();
     let mut ids = Vec::new();
     for root in config
@@ -137,15 +137,10 @@ fn search(terms: &[String], found: &Found) -> Vec<String> {
         let Ok(index) = Index::open_read_only(&default_db_path(root)) else {
             continue;
         };
-        // Rows are occurrences, several to a file, so more are asked for than are kept.
-        let Ok(hits) = index.search(&query, 4 * FILES, false) else {
+        let Ok(hits) = index.files_holding_all(terms, FILES) else {
             continue;
         };
-        let mut seen = HashSet::new();
-        let files = hits
-            .into_iter()
-            .filter(|hit| seen.insert(hit.rel_path.clone()));
-        for hit in files.take(FILES) {
+        for hit in hits {
             let Ok(id) = serde_json::to_string(&(root, &hit.rel_path)) else {
                 continue;
             };

@@ -1166,8 +1166,9 @@ drill_graph() {
 }
 
 # GNOME Shell's search (`accent --search-provider`) asked as the shell asks it: the files the
-# vault's index answers, a host's address in the recent vaults answering nothing, their rows, and
-# a row opened as `accent <vault> <file>` opens it.
+# vault's index answers, its terms in any order, a host's address in the recent vaults answering
+# nothing, their rows, and a row opened as `accent <vault> <file>` opens it. Each line is said
+# with the call it answers.
 drill_search_provider() {
 	cli=$(dirname "$accent")/accent-cli
 	test -x "$cli" || { echo "SKIPPED the search provider drill: no accent-cli"; return 0; }
@@ -1181,6 +1182,7 @@ drill_search_provider() {
 	ask() {
 		method=$1
 		shift
+		printf '%s ' "$method"
 		gdbus call --session --dest $name --object-path /io/github/stroblme/Accent/SearchProvider \
 			--method "org.gnome.Shell.SearchProvider2.$method" "$@" |
 			sed "s|$vault|VAULT|g; s|'gicon': <'[^']*'>|'gicon': <icon>|g"
@@ -1192,22 +1194,23 @@ drill_search_provider() {
 	{
 		ask GetInitialResultSet '["swims"]'
 		ask GetInitialResultSet '["again"]'
-		ask GetSubsearchResultSet "[$a, $b]" '["zebrafish", "swims"]'
+		ask GetSubsearchResultSet "[$a, $b]" '["swims", "zebrafish"]'
 		ask GetResultMetas "[$a, $b]"
 		ask ActivateResult "$a" '["swims"]' 0
 		gdbus wait --session --timeout 30 io.github.stroblme.Accent
 	} >"$dir/provider"
 	# What the provider started, its one child.
 	app=$(cat /proc/$provider/task/*/children | tr -d ' \n')
-	echo "opened $(tr '\0' ' ' </proc/"$app"/cmdline | cut -d' ' -f2- | sed "s|$vault|VAULT|; s| $||")" \
+	echo "Opened $(tr '\0' ' ' </proc/"$app"/cmdline | cut -d' ' -f2- | sed "s|$vault|VAULT|; s| $||")" \
 		>>"$dir/provider"
 	kill "$app" $provider
 	has "$dir/provider" \
-		"(['[\"VAULT\",\"a.md\"]'],)" \
-		"(['[\"VAULT\",\"sub/b.md\"]'],)" \
-		"([{'description': <'The zebrafish swims.'>, 'gicon': <icon>, 'id': <'[\"VAULT\",\"a.md\"]'>, 'name': <'Alpha'>}, {'description': <'zebrafish again'>, 'gicon': <icon>, 'id': <'[\"VAULT\",\"sub/b.md\"]'>, 'name': <'Beta'>}],)" \
-		"()" \
-		"opened VAULT a.md"
+		"GetInitialResultSet (['[\"VAULT\",\"a.md\"]'],)" \
+		"GetInitialResultSet (['[\"VAULT\",\"sub/b.md\"]'],)" \
+		"GetSubsearchResultSet (['[\"VAULT\",\"a.md\"]'],)" \
+		"GetResultMetas ([{'description': <'The zebrafish swims.'>, 'gicon': <icon>, 'id': <'[\"VAULT\",\"a.md\"]'>, 'name': <'Alpha'>}, {'description': <'zebrafish again'>, 'gicon': <icon>, 'id': <'[\"VAULT\",\"sub/b.md\"]'>, 'name': <'Beta'>}],)" \
+		"ActivateResult ()" \
+		"Opened VAULT a.md"
 }
 
 if [ -n "${HEADLESS_DIR-}" ]; then

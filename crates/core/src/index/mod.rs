@@ -16,6 +16,7 @@ mod schema;
 mod search;
 mod similar;
 mod symbols;
+mod words;
 
 use crate::walk::FileKind;
 use crate::{Error, Result};
