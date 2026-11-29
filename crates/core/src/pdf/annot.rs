@@ -8,6 +8,7 @@ use accent_pdf::{Content, Dict, Object, Ref, form};
 use pdfium_render::prelude::*;
 
 use super::cos::{Objects, dict, name, number, real, reals, text};
+use super::doc::Space;
 use super::ink::{
     Drawn, IDENTITY, Seg, apply, catmull_rom, cut, flatten, points_of, polyline, segments_of, then,
     thin, transformed,
@@ -97,19 +98,17 @@ impl PdfDoc {
     /// Existing `/Highlight` annotations on one page.
     pub fn highlights_on(&self, page: usize) -> Result<Vec<Highlight>> {
         let _guard = lock();
-        Ok(highlights_of(page, &self.page(page)?))
+        Ok(highlights_of(page, &self.page(page)?, self.space(page)?))
     }
 
     /// Existing `/Highlight` annotations across the whole document.
     pub fn highlights(&self) -> Result<Vec<Highlight>> {
         let _guard = lock();
-        Ok(self
-            .doc()
-            .pages()
-            .iter()
-            .enumerate()
-            .flat_map(|(page, p)| highlights_of(page, &p))
-            .collect())
+        let mut out = Vec::new();
+        for (page, p) in self.doc().pages().iter().enumerate() {
+            out.extend(highlights_of(page, &p, self.space(page)?));
+        }
+        Ok(out)
     }
 
     /// What other readers wrote on one page: each viewable annotation's `/Contents`, in `/Annots`
@@ -119,7 +118,7 @@ impl PdfDoc {
         use PdfPageAnnotationType::{FreeText, Link, Popup, Widget, XfaWidget};
         let _guard = lock();
         let p = self.page(page)?;
-        let height = p.height().value;
+        let space = self.space(page)?;
         Ok(p.annotations()
             .iter()
             .filter(|a| {
@@ -132,7 +131,7 @@ impl PdfDoc {
             .filter_map(|a| {
                 let text = a.contents().filter(|t| !t.trim().is_empty())?;
                 Some(Comment {
-                    areas: areas(&a, height),
+                    areas: areas(&a, space),
                     text,
                     author: a.creator().filter(|t| !t.trim().is_empty()),
                 })
@@ -149,8 +148,8 @@ impl PdfDoc {
     /// Nothing reaches the disk here: [`PdfDoc::save_to`] is the second half.
     pub fn add_highlights(&mut self, highlights: &[Highlight]) -> Result<usize> {
         let new = self.new_highlights(highlights)?;
-        for (h, height) in &new {
-            self.cos.put_highlight(h, *height)?;
+        for (h, space) in &new {
+            self.cos.put_highlight(h, *space)?;
         }
         if !new.is_empty() {
             self.reopen()?;
@@ -167,8 +166,8 @@ impl PdfDoc {
             return self.save();
         }
         let mut copy = self.cos.clone();
-        for (h, height) in &new {
-            copy.put_highlight(h, *height)?;
+        for (h, space) in &new {
+            copy.put_highlight(h, *space)?;
         }
         let mut bytes = self.base_bytes()?;
         bytes.extend(copy.update.section());
@@ -176,28 +175,33 @@ impl PdfDoc {
     }
 
     /// Those of `highlights` no highlight on their page already covers, nor one before them, each
-    /// with its page's height.
-    fn new_highlights<'h>(&self, highlights: &'h [Highlight]) -> Result<Vec<(&'h Highlight, f32)>> {
+    /// with its page's space.
+    fn new_highlights<'h>(
+        &self,
+        highlights: &'h [Highlight],
+    ) -> Result<Vec<(&'h Highlight, Space)>> {
         let _guard = lock();
         // What each page already carries, read once for that page and kept up to date as the
         // list grows. Asking the page again per highlight walked its `/Annots` array for every one
         // of them, which on a page with many is quadratic.
-        let mut known: HashMap<usize, (Vec<Vec<Rect>>, f32)> = HashMap::new();
+        let mut known: HashMap<usize, (Vec<Vec<Rect>>, Space)> = HashMap::new();
         let mut new = Vec::new();
         for h in highlights {
-            let (existing, height) = match known.entry(h.page) {
+            let (existing, space) = match known.entry(h.page) {
                 Entry::Occupied(found) => found.into_mut(),
                 Entry::Vacant(slot) => {
-                    let p = self.page(h.page)?;
-                    let quads = highlights_of(h.page, &p).into_iter().map(|e| e.quads);
-                    slot.insert((quads.collect(), p.height().value))
+                    let (p, space) = (self.page(h.page)?, self.space(h.page)?);
+                    let quads = highlights_of(h.page, &p, space)
+                        .into_iter()
+                        .map(|e| e.quads);
+                    slot.insert((quads.collect(), space))
                 }
             };
             if existing.iter().any(|quads| same_quads(quads, &h.quads)) {
                 continue;
             }
             existing.push(h.quads.clone());
-            new.push((h, *height));
+            new.push((h, *space));
         }
         Ok(new)
     }
@@ -254,8 +258,8 @@ impl PdfDoc {
         style: InkStyle,
         into: Option<Ref>,
     ) -> Result<(Rect, Ref)> {
-        let (_, height) = self.page_size(page)?;
-        let drawn = self.cos.put_ink(page, height, segs, style, into)?;
+        let space = self.space(page)?;
+        let drawn = self.cos.put_ink(page, space, segs, style, into)?;
         self.reopen()?;
         Ok(drawn)
     }
@@ -336,12 +340,12 @@ impl PdfDoc {
     // strokes answers to the pointer too, as `flatten` joins two sub-paths.
     pub fn inks(&self, page: usize) -> Result<Vec<InkShape>> {
         let _guard = lock();
-        let p = self.page(page)?;
+        let (p, space) = (self.page(page)?, self.space(page)?);
         let annots = self.cos.annots(page).unwrap_or_default();
         Ok(p.annotations()
             .iter()
             .zip(&annots)
-            .filter_map(|(a, entry)| self.shape(&p, &a, entry.reference()?))
+            .filter_map(|(a, entry)| self.shape(space, &a, entry.reference()?))
             .collect())
     }
 
@@ -357,12 +361,13 @@ impl PdfDoc {
         let Ok(a) = p.annotations().get(index as PdfPageAnnotationIndex) else {
             return Ok(None);
         };
-        Ok(self.shape(&p, &a, at))
+        Ok(self.shape(self.space(page)?, &a, at))
     }
 
-    /// The annotation `a`, the object `at`, as the tools see a stroke. The caller holds the lock.
-    fn shape(&self, p: &PdfPage<'_>, a: &PdfPageAnnotation<'_>, at: Ref) -> Option<InkShape> {
-        let read = self.read(p, a, Some(&Object::Ref(at)))?;
+    /// The annotation `a`, the object `at`, on a page shown as `space` says, as the tools see a
+    /// stroke. The caller holds the lock.
+    fn shape(&self, space: Space, a: &PdfPageAnnotation<'_>, at: Ref) -> Option<InkShape> {
+        let read = self.read(space, a, Some(&Object::Ref(at)))?;
         Some(InkShape {
             at,
             cuttable: read.cuttable,
@@ -419,11 +424,11 @@ impl PdfDoc {
             return Ok(None);
         }
         let (was, mut area) = self.take(page, at)?;
-        let (_, height) = self.page_size(page)?;
+        let space = self.space(page)?;
         let mut left = Vec::with_capacity(runs.len());
         for run in runs {
             let segs = polyline(&run);
-            let (piece, at) = self.cos.put_ink(page, height, &segs, read.style, None)?;
+            let (piece, at) = self.cos.put_ink(page, space, &segs, read.style, None)?;
             area = area.union(piece);
             left.push(at);
         }
@@ -532,13 +537,13 @@ impl PdfDoc {
 
     /// `held`, the object `at`, given `rgb` in the update, without opening the document again.
     fn recoloured(&mut self, page: usize, at: Ref, rgb: [u8; 3], held: Held) -> Result<Recoloured> {
-        let (_, height) = self.page_size(page)?;
+        let space = self.space(page)?;
         let read = match held {
             Held::Text(typed, bounds) => {
                 let was = typed.style.rgb;
                 let style = TextStyle { rgb, ..typed.style };
                 let typed = Typed { style, ..typed };
-                let (now, _) = self.cos.put_text(page, height, &typed, Some(at))?;
+                let (now, _) = self.cos.put_text(page, space, &typed, Some(at))?;
                 let area = bounds.union(now);
                 return Ok(Recoloured::InPlace { was, area });
             }
@@ -551,9 +556,7 @@ impl PdfDoc {
             ..read.style
         };
         if read.ours {
-            let (now, _) = self
-                .cos
-                .put_ink(page, height, &read.segs, style, Some(at))?;
+            let (now, _) = self.cos.put_ink(page, space, &read.segs, style, Some(at))?;
             let area = read.bounds.union(now);
             return Ok(Recoloured::InPlace {
                 was: [r, g, b],
@@ -571,7 +574,7 @@ impl PdfDoc {
         for stroke in strokes {
             let (piece, at) = self
                 .cos
-                .put_ink(page, height, &polyline(&stroke), style, None)?;
+                .put_ink(page, space, &polyline(&stroke), style, None)?;
             area = area.union(piece);
             pieces.push(at);
         }
@@ -592,28 +595,26 @@ impl PdfDoc {
 
     /// `held`, the object `at`, moved by `m` in the update, without opening the document again.
     fn moved(&mut self, page: usize, at: Ref, m: Matrix, held: Held) -> Result<Rect> {
-        let (_, height) = self.page_size(page)?;
+        let space = self.space(page)?;
         let read = match held {
             Held::Text(typed, was) => {
                 let moved = Typed {
                     at: apply(m, typed.at),
                     ..typed
                 };
-                let (now, _) = self.cos.put_text(page, height, &moved, Some(at))?;
+                let (now, _) = self.cos.put_text(page, space, &moved, Some(at))?;
                 return Ok(was.union(now));
             }
             Held::Picture(placed, image) => {
                 let place = then(placed.place, m);
-                let (now, _) = (self.cos).put_stamp(page, height, image, place, Some(at))?;
+                let (now, _) = (self.cos).put_stamp(page, space, image, place, Some(at))?;
                 return Ok(placed.bounds.union(now));
             }
             Held::Ink(read) => read,
         };
         if read.ours {
             let segs = transformed(&read.segs, m);
-            let (now, _) = self
-                .cos
-                .put_ink(page, height, &segs, read.style, Some(at))?;
+            let (now, _) = self.cos.put_ink(page, space, &segs, read.style, Some(at))?;
             return Ok(read.bounds.union(now));
         }
         let was = read.bounds;
@@ -622,18 +623,18 @@ impl PdfDoc {
             .collect();
         let now = match m[1] == 0.0 && m[2] == 0.0 {
             true => was.under(m),
-            false => (self.cos.turn(at, height, m)?).unwrap_or(was.under(m)),
+            false => (self.cos.turn(at, space, m)?).unwrap_or(was.under(m)),
         };
-        self.cos.place(at, height, now, &strokes)?;
+        self.cos.place(at, space, now, &strokes)?;
         Ok(was.union(now))
     }
 
     /// The `/Ink` annotation `at` on a page, as [`Read`]; refused for anything else.
     fn read_at(&self, page: usize, at: Ref) -> Result<Read> {
         let _guard = lock();
-        let p = self.page(page)?;
+        let (p, space) = (self.page(page)?, self.space(page)?);
         let index = self.cos.index_of(page, at)?;
-        (self.read(&p, &annotation(&p, page, index)?, Some(&Object::Ref(at))))
+        (self.read(space, &annotation(&p, page, index)?, Some(&Object::Ref(at))))
             .ok_or_else(|| not_drawn(page, at))
     }
 
@@ -698,24 +699,24 @@ impl PdfDoc {
         Ok((drawn, read.bounds))
     }
 
-    /// The annotation `a`, at `entry` of its page's `/Annots`, as [`Read`]; `None` for a hidden
-    /// one, any other kind of annotation, or one without a path. The caller holds the lock.
+    /// The annotation `a`, at `entry` of its page's `/Annots`, on a page shown as `space` says,
+    /// as [`Read`]; `None` for a hidden one, any other kind of annotation, or one without a path.
+    /// The caller holds the lock.
     fn read(
         &self,
-        p: &PdfPage<'_>,
+        space: Space,
         a: &PdfPageAnnotation<'_>,
         entry: Option<&Object>,
     ) -> Option<Read> {
         if a.is_hidden() {
             return None;
         }
-        let height = p.height().value;
-        let (segs, mut style) = read_ink(a, height)?;
-        let bounds = Rect::from_pdf(a.bounds().ok()?, height);
+        let (segs, mut style) = read_ink(a, space)?;
+        let bounds = Rect::from_pdf(a.bounds().ok()?, space);
         let dict = (entry.and_then(|e| self.cos.resolve(e).ok()))
             .and_then(|o| o.as_dict().cloned())
             .unwrap_or_default();
-        let strokes = self.ink_list(&dict, height);
+        let strokes = self.ink_list(&dict, space);
         let named = matches!(dict.get(b"NM"), Some(Object::String(nm)) if nm.starts_with(OURS));
         let points = flatten(&segs);
         let inside = bounds.grow(1.0);
@@ -743,9 +744,9 @@ impl PdfDoc {
         })
     }
 
-    /// The strokes of an annotation's `/InkList`, in top-left page points; none for one that has
-    /// none.
-    fn ink_list(&self, annot: &Dict, height: f32) -> Vec<Vec<(f32, f32)>> {
+    /// The strokes of an annotation's `/InkList` on a page shown as `space` says, in top-left
+    /// page points; none for one that has none.
+    fn ink_list(&self, annot: &Dict, space: Space) -> Vec<Vec<(f32, f32)>> {
         let resolved = |o: &Object| self.cos.resolve(o).ok();
         let Some(Object::Array(strokes)) = annot.get(b"InkList").and_then(resolved) else {
             return Vec::new();
@@ -756,7 +757,7 @@ impl PdfDoc {
                     .filter_map(|v| number(&resolved(v)?))
                     .collect();
                 let points: Vec<(f32, f32)> = (values.as_chunks::<2>().0.iter())
-                    .map(|&[x, y]| (x, height - y))
+                    .map(|&[x, y]| space.shown((x, y)))
                     .collect();
                 (!points.is_empty()).then_some(points)
             })
@@ -769,9 +770,9 @@ impl PdfDoc {
 pub(super) const OURS: &[u8] = b"accent-";
 
 impl Objects {
-    /// One stroke of ours, `segs` in top-left page points on a page `height` points tall, written
-    /// into the stroke `into` in its place or a new one at the end of the page's `/Annots`: the
-    /// box it covers, and its object.
+    /// One stroke of ours, `segs` in top-left points of a page shown as `space` says, written into
+    /// the stroke `into` in its place or a new one at the end of the page's `/Annots`: the box it
+    /// covers, and its object.
     ///
     /// The appearance stream draws in the page's own space, its `/BBox` being the `/Rect`, so a
     /// reader fits it where it was drawn; the `/InkList`, the flattened path, is what another
@@ -779,7 +780,7 @@ impl Objects {
     pub(super) fn put_ink(
         &mut self,
         page: usize,
-        height: f32,
+        space: Space,
         segs: &[Seg],
         style: InkStyle,
         into: Option<Ref>,
@@ -792,7 +793,7 @@ impl Objects {
         let Some(&Seg::Move(first)) = segs.first() else {
             return Err(Error::Invalid("an ink path starts with a move".to_string()));
         };
-        let up = |(x, y): (f32, f32)| (x, height - y);
+        let up = |p: (f32, f32)| space.own(p);
         // Control points included: a Bézier stays inside its control polygon, so this box holds
         // the curve without evaluating it.
         let bounds = points_of(segs)
@@ -800,12 +801,7 @@ impl Objects {
                 r.union(Rect::from_corners(p, p))
             })
             .grow(width / 2.0 + 1.0);
-        let rect = [
-            bounds.left,
-            height - bounds.bottom,
-            bounds.right,
-            height - bounds.top,
-        ];
+        let rect = space.edges(bounds);
         let [r, g, b, alpha] = rgba.map(|c| f32::from(c) / 255.0);
 
         let mut drawing = Content::default();
@@ -873,40 +869,37 @@ impl Objects {
         Ok(())
     }
 
-    /// One `/Highlight` over `h.quads` on a page `height` points tall, at the end of its page's
+    /// One `/Highlight` over `h.quads` on a page shown as `space` says, at the end of its page's
     /// `/Annots`, its quote its `/Contents`.
     ///
     /// Its appearance stream is the one pdfium generates for a highlight without one: each quad
     /// filled in `/C`, multiplied onto the page at `/CA`, so it reads as it did when pdfium drew it.
-    pub(super) fn put_highlight(&mut self, h: &Highlight, height: f32) -> Result<()> {
+    pub(super) fn put_highlight(&mut self, h: &Highlight, space: Space) -> Result<()> {
         let bounds = h
             .quads
             .iter()
             .copied()
             .reduce(Rect::union)
             .unwrap_or(Rect::ZERO);
-        let rect = [
-            bounds.left,
-            height - bounds.bottom,
-            bounds.right,
-            height - bounds.top,
-        ];
+        let rect = space.edges(bounds);
         let [r, g, b, alpha] = h.color.map(|c| f32::from(c) / 255.0);
         let mut fill = Content::default();
         fill.state(b"GS").fill_rgb([r, g, b]);
         let mut corners = Vec::with_capacity(h.quads.len() * 8);
         for q in &h.quads {
-            let (top, bottom) = (height - q.top, height - q.bottom);
-            fill.move_to((q.left, top))
-                .line_to((q.right, top))
-                .line_to((q.right, bottom))
-                .line_to((q.left, bottom))
+            // Corner by corner, so they keep the order the text reads in on a turned page.
+            let [top_left, top_right, bottom_left, bottom_right] =
+                q.quad_corners().map(|q| space.own(q));
+            fill.move_to(top_left)
+                .line_to(top_right)
+                .line_to(bottom_right)
+                .line_to(bottom_left)
                 .close()
                 .fill();
             corners.extend(
-                q.quad_corners()
+                [top_left, top_right, bottom_left, bottom_right]
                     .into_iter()
-                    .flat_map(|(x, y)| [x, height - y]),
+                    .flat_map(<[f32; 2]>::from),
             );
         }
         let state = dict([
@@ -939,12 +932,12 @@ impl Objects {
         self.append_annot(h.page, annot, None).map(drop)
     }
 
-    /// The appearance of the annotation `at`, on a page `height` points tall, turned by `m`
+    /// The appearance of the annotation `at`, on a page shown as `space` says, turned by `m`
     /// (top-left page points) as a picture is turned: each stream of its `/AP` swapped for a copy
     /// whose `/Matrix` puts the form straight where `m` takes it, so the `/Rect` round it has
     /// nothing left to fit (ISO 32000-1 §12.5.5). The box the turned appearance covers, or `None`
     /// with no stream to turn, a reader drawing one from the `/InkList`.
-    pub(super) fn turn(&mut self, at: Ref, height: f32, m: Matrix) -> Result<Option<Rect>> {
+    pub(super) fn turn(&mut self, at: Ref, space: Space, m: Matrix) -> Result<Option<Rect>> {
         let mut annot = self.dict(at)?;
         let ap = annot.get(b"AP").map(|ap| self.resolve(ap)).transpose()?;
         let (Some(mut ap), Some(rect)) = (
@@ -953,9 +946,8 @@ impl Objects {
         ) else {
             return Ok(None);
         };
-        // In the file's space, y up: flipped into the page's, turned, and flipped back.
-        let flip = [1.0, 0.0, 0.0, -1.0, 0.0, height];
-        let turn = then(then(flip, m), flip);
+        // In the file's space: onto the page as it is shown, turned, and back.
+        let turn = then(then(space.matrix, m), space.back);
         let mut turned = None;
         for key in [&b"N"[..], b"D", b"R"] {
             let Some(&Object::Ref(r)) = ap.get(key) else {
@@ -976,9 +968,7 @@ impl Objects {
         }
         annot.set(b"AP", Object::Dict(ap));
         self.update.set(at, Object::Dict(annot));
-        let down =
-            |b: Rect| Rect::from_corners((b.left, height - b.top), (b.right, height - b.bottom));
-        Ok(turned.map(down))
+        Ok(turned.map(|b| space.rect([b.left, b.top, b.right, b.bottom])))
     }
 
     /// The box of the form `stream` and the matrix that puts it on the page, in the file's space:
@@ -1025,26 +1015,20 @@ impl Objects {
         Some(Rect::from_corners((x0, y0), (x1, y1)))
     }
 
-    /// The annotation `at` moved where `rect` and `strokes` say, in top-left page points on a page
-    /// `height` points tall, and nothing else of it changed: its `/Rect`, which every reader fits
+    /// The annotation `at` moved where `rect` and `strokes` say, in top-left points of a page
+    /// shown as `space` says, and nothing else of it changed: its `/Rect`, which every reader fits
     /// its appearance stream into, and its `/InkList`, unless it has none.
     pub(super) fn place(
         &mut self,
         at: Ref,
-        height: f32,
+        space: Space,
         rect: Rect,
         strokes: &[Vec<(f32, f32)>],
     ) -> Result<()> {
         let mut annot = self.dict(at)?;
-        let edges = [
-            rect.left,
-            height - rect.bottom,
-            rect.right,
-            height - rect.top,
-        ];
-        annot.set(b"Rect", reals(edges));
+        annot.set(b"Rect", reals(space.edges(rect)));
         if !strokes.is_empty() {
-            let up = |&(x, y): &(f32, f32)| [x, height - y];
+            let up = |&p: &(f32, f32)| <[f32; 2]>::from(space.own(p));
             let list = strokes
                 .iter()
                 .map(|s| reals(s.iter().flat_map(up)))
@@ -1148,8 +1132,7 @@ fn not_drawn(page: usize, at: Ref) -> Error {
 // `FPDF_ANNOTATION` handle that pdfium-render keeps private).
 /// The `/Highlight` annotations of one loaded page. Shared by the whole-document read, the
 /// per-page one and the export's own "is this already here" check, so the three cannot drift.
-fn highlights_of(page: usize, p: &PdfPage<'_>) -> Vec<Highlight> {
-    let page_height = p.height().value;
+fn highlights_of(page: usize, p: &PdfPage<'_>, space: Space) -> Vec<Highlight> {
     let mut out = Vec::new();
     for a in p.annotations().iter() {
         if a.annotation_type() != PdfPageAnnotationType::Highlight {
@@ -1158,7 +1141,7 @@ fn highlights_of(page: usize, p: &PdfPage<'_>) -> Vec<Highlight> {
         let c = annotation_color(&a).unwrap_or(PdfColor::new(255, 255, 0, 255));
         out.push(Highlight {
             page,
-            quads: areas(&a, page_height),
+            quads: areas(&a, space),
             color: [c.red(), c.green(), c.blue(), c.alpha()],
             contents: a.contents(),
         });
@@ -1166,18 +1149,22 @@ fn highlights_of(page: usize, p: &PdfPage<'_>) -> Vec<Highlight> {
     out
 }
 
-/// Where an annotation sits: its `/QuadPoints`, or its `/Rect` for one without — not every
-/// producer writes quads, and most kinds of annotation have none.
-fn areas(a: &PdfPageAnnotation<'_>, page_height: f32) -> Vec<Rect> {
+/// Where an annotation sits on a page shown as `space` says: its `/QuadPoints`, or its `/Rect`
+/// for one without — not every producer writes quads, and most kinds of annotation have none —
+/// upright where it does not turn with the page, as a sticky note's icon does not.
+fn areas(a: &PdfPageAnnotation<'_>, space: Space) -> Vec<Rect> {
     let mut quads: Vec<Rect> = a
         .attachment_points()
         .iter()
-        .map(|q| Rect::from_pdf(q.to_rect(), page_height))
+        .map(|q| Rect::from_pdf(q.to_rect(), space))
         .collect();
     if quads.is_empty()
         && let Ok(b) = a.bounds()
     {
-        quads.push(Rect::from_pdf(b, page_height));
+        quads.push(match a.is_rotatable() {
+            true => Rect::from_pdf(b, space),
+            false => space.unturned([b.left(), b.bottom(), b.right(), b.top()].map(|e| e.value)),
+        });
     }
     quads
 }
@@ -1190,9 +1177,10 @@ fn annotation_color(a: &PdfPageAnnotation<'_>) -> Option<PdfColor> {
 }
 
 /// An `/Ink` annotation's paths and the style of the first, read back out of its appearance
-/// stream; `None` for any other annotation, or one without a path. pdfium reports a cubic as
-/// three consecutive Bézier points — two controls, then the end.
-fn read_ink(a: &PdfPageAnnotation<'_>, height: f32) -> Option<(Vec<Seg>, InkStyle)> {
+/// stream as a page shown as `space` says has them; `None` for any other annotation, or one
+/// without a path. pdfium reports a cubic as three consecutive Bézier points — two controls, then
+/// the end.
+fn read_ink(a: &PdfPageAnnotation<'_>, space: Space) -> Option<(Vec<Seg>, InkStyle)> {
     if a.annotation_type() != PdfPageAnnotationType::Ink {
         return None;
     }
@@ -1208,7 +1196,7 @@ fn read_ink(a: &PdfPageAnnotation<'_>, height: f32) -> Option<(Vec<Seg>, InkStyl
         style = style.or(Some(drawn));
         let mut controls = Vec::new();
         for s in path.segments().iter() {
-            let p = (s.x().value, height - s.y().value);
+            let p = space.shown((s.x().value, s.y().value));
             match s.segment_type() {
                 PdfPathSegmentType::MoveTo => segs.push(Seg::Move(p)),
                 PdfPathSegmentType::LineTo => segs.push(Seg::Line(p)),

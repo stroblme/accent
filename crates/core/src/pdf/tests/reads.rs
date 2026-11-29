@@ -93,8 +93,10 @@ fn by_pdfium(doc: &PdfDocument<'_>) -> Pdfium {
                 } else {
                     continue;
                 };
+                let (x, y) = (bounds.left().value, bounds.top().value);
+                let (right, bottom) = (bounds.right().value, bounds.bottom().value);
                 out.push(Link {
-                    rect: Rect::from_pdf(bounds, height),
+                    rect: Rect::from_corners((x, height - y), (right, height - bottom)),
                     target,
                 });
             }

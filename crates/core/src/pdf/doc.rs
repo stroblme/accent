@@ -5,6 +5,7 @@
 //! ([`Objects`]), and pdfium is opened again over the file with that update after it ([`Tail`]),
 //! which is also what a save writes: the file's bytes as they were read, then one section.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -13,12 +14,12 @@ use std::sync::{Arc, Mutex};
 use super::cos::{Objects, number};
 use super::refused;
 use crate::{Error, Result};
-use accent_pdf::{Pdf, Ref, Source};
+use accent_pdf::{Object, Pdf, Ref, Source};
 use pdfium_render::prelude::*;
 
 use super::{
     Elsewhere, Glyph, Info, Link, LinkTarget, Matrix, Outline, Rect, Remote, RgbaImage, Theme,
-    apply, lock, parse_date, pdfium,
+    apply, invert, lock, parse_date, pdfium, then,
 };
 use crate::fs::Etag;
 use crate::recolour::recolour;
@@ -31,6 +32,10 @@ pub struct PdfDoc {
     /// The last page rendered, retaining its parsed paths and decoded images across tiles.
     /// Closed under CALLS before the document is replaced or dropped.
     rendered: Mutex<Option<(usize, PdfPage<'static>)>>,
+    /// What each node of the page tree gives the pages under it of what a [`Space`] is read from
+    /// ([`PdfDoc::given`]), by its object, read once: nothing in a session changes a page's boxes
+    /// or turn.
+    nodes: Mutex<HashMap<Ref, Given>>,
     /// The file the document was read from, and what it looked like when it was opened. See
     /// [`PdfDoc::intact`].
     file: (Arc<File>, Etag),
@@ -179,6 +184,7 @@ impl PdfDoc {
         let mut made = PdfDoc {
             doc: Some(doc),
             rendered: Mutex::new(None),
+            nodes: Mutex::default(),
             file: (file, etag),
             base_len: base.size(),
             base,
@@ -271,20 +277,50 @@ impl PdfDoc {
     /// them (`CPDF_Page`).
     pub(super) fn space(&self, page: usize) -> Result<Space> {
         let at = self.cos.page(page)?;
+        let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+        let [media, crop, rotate] = self.given(at, &mut nodes, 0)?;
         // `[left, bottom, right, top]`, its y up.
-        let edges = |key: &[u8]| {
-            let r = self.cos.area(&self.cos.inherited(at, key).ok()??)?;
+        let edges = |o: Option<Object>| {
+            let r = self.cos.area(&o?)?;
             (r.width() > 0.0 && r.height() > 0.0).then_some([r.left, r.top, r.right, r.bottom])
         };
-        let media = edges(b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
+        let media = edges(media).unwrap_or([0.0, 0.0, 612.0, 792.0]);
         let [l, b, r, t] = media;
-        let shown = edges(b"CropBox").map_or(media, |[cl, cb, cr, ct]| {
+        let shown = edges(crop).map_or(media, |[cl, cb, cr, ct]| {
             [cl.max(l), cb.max(b), cr.min(r), ct.min(t)]
         });
-        let rotate = (self.cos.inherited(at, b"Rotate")?)
-            .and_then(|o| number(&self.cos.resolve(&o).ok()?))
-            .map_or(0, |n| n as i64);
+        let rotate = rotate.and_then(|o| number(&self.cos.resolve(&o).ok()?));
+        let rotate = rotate.map_or(0, |n| n as i64);
         Ok(Space::new(shown, (rotate / 90).rem_euclid(4) as u16 * 90))
+    }
+
+    /// The `/MediaBox`, `/CropBox` and `/Rotate` the page tree's node `at` gives a page under it,
+    /// or is as a page: its own, else what the node above it gives (ISO 32000-1 §7.7.3.4), each
+    /// node read once into `nodes`. A node's dictionary lists every page under it, so reading it
+    /// again for each page took 1.8 ms a page on a flat tree of 2000 pages, where this takes 5 µs
+    /// (2026-11-29).
+    fn given(&self, at: Ref, nodes: &mut HashMap<Ref, Given>, depth: usize) -> Result<Given> {
+        if let Some(given) = nodes.get(&at) {
+            return Ok(given.clone());
+        }
+        // Deeper than any page tree but one that loops.
+        if depth > 1024 {
+            return Err(Error::Pdf("the page tree loops".to_string()));
+        }
+        let node = self.cos.dict(at)?;
+        let mut given = [&b"MediaBox"[..], b"CropBox", b"Rotate"].map(|key| node.get(key).cloned());
+        if let Some(parent) = node.get(b"Parent").and_then(Object::reference)
+            && given.iter().any(Option::is_none)
+        {
+            let above = self.given(parent, nodes, depth + 1)?;
+            for (own, above) in given.iter_mut().zip(above) {
+                if own.is_none() {
+                    *own = above;
+                }
+            }
+        }
+        nodes.insert(at, given.clone());
+        Ok(given)
     }
 
     /// Every page's size in points, in one pass and without loading a single page.
@@ -401,7 +437,7 @@ impl PdfDoc {
     /// [`Self::page_text`] without taking `CALLS`, for callers that already hold it.
     fn page_text_locked(&self, page: usize) -> Result<Vec<Glyph>> {
         let p = self.page(page)?;
-        let page_height = p.height().value;
+        let space = self.space(page)?;
         let text = p
             .text()
             .map_err(|e| Error::Pdf(format!("text page {page}: {e:?}")))?;
@@ -414,7 +450,7 @@ impl PdfDoc {
             let rect = c
                 .loose_bounds()
                 .or_else(|_| c.tight_bounds())
-                .map(|r| Rect::from_pdf(r, page_height))
+                .map(|r| Rect::from_pdf(r, space))
                 .unwrap_or(Rect::ZERO);
             out.push(Glyph {
                 ch: c.unicode_char().unwrap_or(char::REPLACEMENT_CHARACTER),
@@ -575,7 +611,7 @@ impl PdfDoc {
         }
         let _guard = lock();
         let p = self.page(page)?;
-        let page_height = p.height().value;
+        let space = self.space(page)?;
         let text = p
             .text()
             .map_err(|e| Error::Pdf(format!("text page {page}: {e:?}")))?;
@@ -591,7 +627,7 @@ impl PdfDoc {
             .iter(PdfSearchDirection::SearchForward)
             .map(|hit| {
                 hit.iter()
-                    .map(|s| Rect::from_pdf(s.bounds(), page_height))
+                    .map(|s| Rect::from_pdf(s.bounds(), space))
                     .collect()
             })
             .collect())
@@ -600,12 +636,17 @@ impl PdfDoc {
 
 /// How a page's own space, its y up (ISO 32000-1 §8.3.2.3), lies on the page as it is shown:
 /// turned by its `/Rotate` and with the corner of the box shown at the top left, in the top-left
-/// points every [`Rect`] is in. It is pdfium's page matrix (`CPDF_Page`) with its y turned down.
+/// points every [`Rect`] is in. It is pdfium's page matrix (`CPDF_Page`) with its y turned down,
+/// and what everything read off a page and written onto it goes through.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Space {
-    matrix: Matrix,
+    /// From the page's own space to the page as it is shown, and back.
+    pub(super) matrix: Matrix,
+    pub(super) back: Matrix,
     /// The page's `/Rotate`, clockwise: 0, 90, 180 or 270.
     pub turn: u16,
+    /// How tall the page shows.
+    height: f32,
 }
 
 impl Space {
@@ -618,12 +659,58 @@ impl Space {
             270 => [0.0, -1.0, -1.0, 0.0, t, r],
             _ => [1.0, 0.0, 0.0, -1.0, -l, t],
         };
-        Space { matrix, turn }
+        let height = match turn % 180 {
+            0 => t - b,
+            _ => r - l,
+        };
+        Space {
+            matrix,
+            back: invert(matrix),
+            turn,
+            height,
+        }
+    }
+
+    /// Where the page as it is shown has the point `p` of its own space.
+    pub(super) fn shown(&self, p: (f32, f32)) -> (f32, f32) {
+        apply(self.matrix, p)
+    }
+
+    /// The point of the page's own space that the page as it is shown has at `p`.
+    pub(super) fn own(&self, p: (f32, f32)) -> (f32, f32) {
+        apply(self.back, p)
     }
 
     /// The rectangle `[x0, y0, x1, y1]` of the page's space as it is shown.
     pub(super) fn rect(&self, [x0, y0, x1, y1]: [f32; 4]) -> Rect {
-        Rect::from_corners(apply(self.matrix, (x0, y0)), apply(self.matrix, (x1, y1)))
+        Rect::from_corners(self.shown((x0, y0)), self.shown((x1, y1)))
+    }
+
+    /// The rectangle `[left, bottom, right, top]` of the page's space as a mark that does not turn
+    /// with the page shows it (`/F` NoRotate, ISO 32000-1 §12.5.3): as large as it is, upright,
+    /// from the corner its top left turns to, as pdfium draws it.
+    pub(super) fn unturned(&self, [l, b, r, t]: [f32; 4]) -> Rect {
+        let (x, y) = self.shown((l, t));
+        Rect::from_corners((x, y), (x + r - l, y + t - b))
+    }
+
+    /// The rectangle `r` of the page as it is shown in the page's own space, as a file writes one:
+    /// `[left, bottom, right, top]`.
+    pub(super) fn edges(&self, r: Rect) -> [f32; 4] {
+        let (a, b) = (self.own((r.left, r.top)), self.own((r.right, r.bottom)));
+        [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
+    }
+
+    /// What puts a drawing set upright as the page is shown into the page's own space: from the
+    /// space of an unturned page as tall as this one shows, its corner 0 0 and its y up, where
+    /// [`Space::up`] takes a point. The identity on a page shown unturned from 0 0.
+    pub(super) fn upright(&self) -> Matrix {
+        then([1.0, 0.0, 0.0, -1.0, 0.0, self.height], self.back)
+    }
+
+    /// The point `p` of the page as it is shown in the space [`Space::upright`] draws from.
+    pub(super) fn up(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        (x, self.height - y)
     }
 
     /// How far down the page as it is shown the y `y` of its space lies: nowhere in particular on
@@ -631,9 +718,13 @@ impl Space {
     pub(super) fn top(&self, y: f32) -> Option<f32> {
         self.turn
             .is_multiple_of(180)
-            .then(|| apply(self.matrix, (0.0, y)).1)
+            .then(|| self.shown((0.0, y)).1)
     }
 }
+
+/// A page tree node's `/MediaBox`, `/CropBox` and `/Rotate`, its own or inherited, as
+/// [`PdfDoc::given`] reads them.
+type Given = [Option<Object>; 3];
 
 /// A4 in points, portrait: the paper a blank document starts on unless another shape is picked.
 pub const A4: (f32, f32) = (595.28, 841.89);

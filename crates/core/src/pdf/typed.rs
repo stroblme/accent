@@ -2,13 +2,14 @@
 //! every reader has, so none is embedded. Its appearance stream is written here, so every reader
 //! draws it as accent does, and its `/Contents` and `/DA` are what Firefox and Acrobat edit it by.
 
-use accent_pdf::{Content, Object, Ref, form, helvetica_width, winansi};
+use accent_pdf::{Content, Dict, Object, Ref, form, helvetica_width, winansi};
 use serde::{Deserialize, Serialize};
 
 use super::annot::{OURS, PRINT};
 use super::cos::{Objects, decoded, dict, helvetica, name, reals, text};
+use super::doc::Space;
 use super::form::Da;
-use super::{PdfDoc, Rect};
+use super::{IDENTITY, PdfDoc, Rect};
 use crate::{Error, Result};
 
 /// How typed text is set: its size in points, and its colour.
@@ -114,10 +115,10 @@ impl PdfDoc {
 
     /// Every text of ours on `page`, in `/Annots` order.
     pub fn texts(&self, page: usize) -> Result<Vec<TypedText>> {
-        let (_, height) = self.page_size(page)?;
+        let space = self.space(page)?;
         Ok((self.cos.annots(page)?.iter())
             .filter_map(|entry| {
-                let (at, typed, bounds) = self.cos.typed(entry, height)?;
+                let (at, typed, bounds) = self.cos.typed(entry, space)?;
                 Some(TypedText { at, typed, bounds })
             })
             .collect())
@@ -126,9 +127,9 @@ impl PdfDoc {
     /// The text of ours `at` on `page`: what it is, and its `/Rect`. Refused for anything else, so
     /// a stroke cannot be retyped, nor a text that left the page.
     pub(super) fn typed_at(&self, page: usize, at: Ref) -> Result<(Typed, Rect)> {
-        let (_, height) = self.page_size(page)?;
+        let space = self.space(page)?;
         self.cos.index_of(page, at)?;
-        let (_, typed, bounds) = (self.cos.typed(&Object::Ref(at), height))
+        let (_, typed, bounds) = (self.cos.typed(&Object::Ref(at), space))
             .ok_or_else(|| Error::Pdf(format!("object {} of page {page} is no text", at.num)))?;
         Ok((typed, bounds))
     }
@@ -141,45 +142,47 @@ impl PdfDoc {
         typed: &Typed,
         into: Option<Ref>,
     ) -> Result<(Rect, Ref)> {
-        let (_, height) = self.page_size(page)?;
-        let written = self.cos.put_text(page, height, typed, into)?;
+        let written = self.cos.put_text(page, self.space(page)?, typed, into)?;
         self.reopen()?;
         Ok(written)
     }
 }
 
 impl Objects {
-    /// `typed` as a `/FreeText` of ours on page `page`, `height` points tall: written over the
+    /// `typed` as a `/FreeText` of ours on page `page`, shown as `space` says: written over the
     /// annotation `into`, keeping what else it carries but the rich text an editor may have
     /// added, which would contradict it; or for `None` added at the end of the page's `/Annots`.
     /// The box it covers, and its object.
     ///
     /// The appearance draws in the page's own space, its `/BBox` being the `/Rect`, as an ink
-    /// stroke's does; `/DA` says the font, size and colour, which an editor sets it again in.
+    /// stroke's does, its text set upright as the page is shown, where it was typed; `/DA` says
+    /// the font, size and colour, which an editor sets it again in, and on a turned page `/Rotate`
+    /// says the turn its text is upright at, as pdf.js writes it.
     pub(super) fn put_text(
         &mut self,
         page: usize,
-        height: f32,
+        space: Space,
         typed: &Typed,
         into: Option<Ref>,
     ) -> Result<(Rect, Ref)> {
         let bounds = typed.bounds();
-        let rect = [
-            bounds.left,
-            height - bounds.bottom,
-            bounds.right,
-            height - bounds.top,
-        ];
+        let rect = space.edges(bounds);
         let TextStyle { size, rgb } = typed.style;
         let colour = rgb.map(|c| f32::from(c) / 255.0);
         let set = |content: &mut Content| {
             content.font(FONT, size).fill_rgb(colour);
         };
         let mut drawing = Content::default();
-        drawing.save().begin_text();
+        drawing.save();
+        let upright = space.upright();
+        if upright != IDENTITY {
+            drawing.transform(upright);
+        }
+        drawing.begin_text();
         set(&mut drawing);
         let pad = PADDING * size;
-        drawing.next_line((bounds.left + pad, rect[3] - pad - BASELINE * size));
+        let baseline = (bounds.left + pad, bounds.top + pad + BASELINE * size);
+        drawing.next_line(space.up(baseline));
         for (i, line) in typed.text.split('\n').enumerate() {
             if i > 0 {
                 drawing.next_line((0.0, -LEADING * size));
@@ -209,24 +212,31 @@ impl Objects {
             (b"F", Object::Int(PRINT)),
             (b"AP", Object::Dict(dict([(b"N", Object::Ref(appearance))]))),
         ];
-        let Some(at) = into else {
-            let at = self.append_annot(page, dict(written), None)?;
-            self.name_ours(at)?;
-            return Ok((bounds, at));
+        let mut annot = match into {
+            Some(at) => self.dict(at)?,
+            None => Dict::default(),
         };
-        let mut annot = self.dict(at)?;
         for (key, value) in written {
             annot.set(key, value);
         }
         annot.remove(b"RC");
         annot.remove(b"DS");
+        match space.turn {
+            0 => annot.remove(b"Rotate"),
+            turn => annot.set(b"Rotate", Object::Int(i64::from(turn))),
+        }
+        let Some(at) = into else {
+            let at = self.append_annot(page, annot, None)?;
+            self.name_ours(at)?;
+            return Ok((bounds, at));
+        };
         self.update.set(at, Object::Dict(annot));
         Ok((bounds, at))
     }
 
-    /// The annotation `entry` names as a text of ours, on a page `height` points tall: its
+    /// The annotation `entry` names as a text of ours, on a page shown as `space` says: its
     /// object, what it says and how, and its `/Rect`. `None` for any other, or one hidden.
-    pub(super) fn typed(&self, entry: &Object, height: f32) -> Option<(Ref, Typed, Rect)> {
+    pub(super) fn typed(&self, entry: &Object, space: Space) -> Option<(Ref, Typed, Rect)> {
         let at = entry.reference()?;
         let annot = self.dict(at).ok()?;
         let ours = matches!(annot.get(b"NM"), Some(Object::String(nm)) if nm.starts_with(OURS));
@@ -235,10 +245,7 @@ impl Objects {
             return None;
         }
         let file = self.area(annot.get(b"Rect")?)?;
-        let bounds = Rect::from_corners(
-            (file.left, height - file.bottom),
-            (file.right, height - file.top),
-        );
+        let bounds = space.rect([file.left, file.top, file.right, file.bottom]);
         let string = |key: &[u8]| match self.resolve(annot.get(key)?).ok()? {
             Object::String(s) => Some(s),
             _ => None,

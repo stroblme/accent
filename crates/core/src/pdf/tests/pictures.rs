@@ -42,8 +42,10 @@ fn close(a: Rect, b: Rect) -> bool {
 
 /// The image the picture `at` of the second page paints.
 fn image_of(doc: &PdfDoc, at: accent_pdf::Ref) -> accent_pdf::Ref {
-    let (_, height) = doc.page_size(1).unwrap();
-    doc.cos.picture(&Object::Ref(at), height).unwrap().1
+    doc.cos
+        .picture(&Object::Ref(at), doc.space(1).unwrap())
+        .unwrap()
+        .1
 }
 
 /// A picture survives the file where it was put, its clear half clear, drawn by pdfium; it is no

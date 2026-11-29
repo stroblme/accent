@@ -316,6 +316,18 @@ drill_pdf_form() {
 		'bench form turned ticked turned="turned" tick=true up="up" flipped="flipped"'
 }
 
+# On a page turned by /Rotate and shown from a box whose corner is not 0 0, its line selected by a
+# drag, and a pen stroke and a typed text each in the file where the pointer put them and drawn
+# there by pdfium (DESIGN.md, PDF).
+drill_pdf_turned() {
+	test -e "$pdfium" || { echo "SKIPPED the turned PDF drill: no libpdfium"; return 0; }
+	launch 60 ACCENT_BENCH_PDF=turned >"$dir/turned"
+	has "$dir/turned" \
+		'bench turned selected="Hello"' \
+		'bench turned stroke under=true drawn=true' \
+		'bench turned typed under=true drawn=true'
+}
+
 # Its shells are real, so under a scratch HOME, running `true`, `false`, `pwd` and `sleep`.
 drill_commands() {
 	export HOME="$dir/home" SHELL=/bin/sh

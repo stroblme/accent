@@ -66,26 +66,26 @@ impl PdfDoc {
         if clips.is_empty() {
             return Err(Error::Invalid("nothing to paste".to_string()));
         }
-        let (_, height) = self.page_size(page)?;
+        let space = self.space(page)?;
         let mut area: Option<Rect> = None;
         let mut objects = Vec::with_capacity(clips.len());
         for clip in clips {
             let (covers, at) = match clip {
                 Clip::Ink { points, style } => {
                     let points: Vec<_> = points.iter().map(|&p| apply(m, p)).collect();
-                    (self.cos).put_ink(page, height, &polyline(&points), *style, None)?
+                    (self.cos).put_ink(page, space, &polyline(&points), *style, None)?
                 }
                 Clip::Text(typed) => {
                     let moved = Typed {
                         at: apply(m, typed.at),
                         ..typed.clone()
                     };
-                    self.cos.put_text(page, height, &moved, None)?
+                    self.cos.put_text(page, space, &moved, None)?
                 }
                 // Moved by its place alone, its bytes not copied.
                 Clip::Image { place, picture } => {
                     let image = self.cos.put_picture(picture);
-                    (self.cos).put_stamp(page, height, image, then(*place, m), None)?
+                    (self.cos).put_stamp(page, space, image, then(*place, m), None)?
                 }
             };
             area = Some(area.map_or(covers, |a| a.union(covers)));

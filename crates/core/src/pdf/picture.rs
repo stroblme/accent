@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::annot::{OURS, PRINT};
 use super::cos::{Objects, dict, name, reals};
+use super::doc::Space;
 use super::ink::{Matrix, apply, then};
 use super::{PdfDoc, Rect};
 use crate::{Error, Result};
@@ -265,18 +266,17 @@ impl Objects {
     }
 
     /// A picture of ours painting `image` where `place` puts its unit square on page `page`,
-    /// `height` points tall: written over the stamp `into`, which keeps its place in `/Annots`,
+    /// shown as `space` says: written over the stamp `into`, which keeps its place in `/Annots`,
     /// or for `None` added at the end of them. The box it covers, and its object.
     pub(super) fn put_stamp(
         &mut self,
         page: usize,
-        height: f32,
+        space: Space,
         image: Ref,
         place: Matrix,
         into: Option<Ref>,
     ) -> Result<(Rect, Ref)> {
-        let flip = [1.0, 0.0, 0.0, -1.0, 0.0, height];
-        let matrix = then(then(UNIT_DOWN, place), flip);
+        let matrix = then(then(UNIT_DOWN, place), space.back);
         let file = picture_bounds(matrix);
         let rect = [file.left, file.top, file.right, file.bottom];
         let mut drawing = Content::default();
@@ -307,10 +307,10 @@ impl Objects {
         Ok((bounds, at))
     }
 
-    /// The annotation `entry` names as a picture of ours, on a page `height` points tall, where
+    /// The annotation `entry` names as a picture of ours, on a page shown as `space` says, where
     /// it shows, and its image; `None` for any other, or one hidden. Read from the stamp and its
     /// form, never the image.
-    pub(super) fn picture(&self, entry: &Object, height: f32) -> Option<(PlacedPicture, Ref)> {
+    pub(super) fn picture(&self, entry: &Object, space: Space) -> Option<(PlacedPicture, Ref)> {
         let at = entry.reference()?;
         let stamp = self.dict(at).ok()?;
         let ours = matches!(stamp.get(b"NM"), Some(Object::String(nm)) if nm.starts_with(OURS));
@@ -329,8 +329,7 @@ impl Objects {
         let resources = resolved(appearance.dict.get(b"Resources")?)?;
         let images = resolved(resources.as_dict()?.get(b"XObject")?)?;
         let image = images.as_dict()?.get(IMAGE)?.reference()?;
-        let flip = [1.0, 0.0, 0.0, -1.0, 0.0, height];
-        let place = then(then(UNIT_DOWN, matrix), flip);
+        let place = then(then(UNIT_DOWN, matrix), space.matrix);
         let bounds = picture_bounds(place);
         Some((PlacedPicture { at, place, bounds }, image))
     }
@@ -370,9 +369,9 @@ impl Objects {
 impl PdfDoc {
     /// Every picture of ours on `page`, in `/Annots` order, read without its image.
     pub fn pictures(&self, page: usize) -> Result<Vec<PlacedPicture>> {
-        let (_, height) = self.page_size(page)?;
+        let space = self.space(page)?;
         Ok((self.cos.annots(page)?.iter())
-            .filter_map(|entry| self.cos.picture(entry, height))
+            .filter_map(|entry| self.cos.picture(entry, space))
             .map(|(placed, _)| placed)
             .collect())
     }
@@ -380,9 +379,9 @@ impl PdfDoc {
     /// The picture of ours `at` on `page`, and its image. Refused for anything else, or one that
     /// left the page.
     pub(super) fn picture_at(&self, page: usize, at: Ref) -> Result<(PlacedPicture, Ref)> {
-        let (_, height) = self.page_size(page)?;
+        let space = self.space(page)?;
         self.cos.index_of(page, at)?;
-        (self.cos.picture(&Object::Ref(at), height))
+        (self.cos.picture(&Object::Ref(at), space))
             .ok_or_else(|| Error::Pdf(format!("object {} of page {page} is no picture", at.num)))
     }
 }

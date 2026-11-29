@@ -2,9 +2,10 @@
 //! CLI and Android: pdfium renders and reads the text, `accent_pdf` reads the outline, links and
 //! information dictionary and writes every edit (`cos`).
 //!
-//! All [`Rect`]s use page points with a top-left origin and downward y. [`Rect::from_pdf`]
-//! converts pdfium's bottom-left coordinate space at the boundary, and the writers flip y as they
-//! write.
+//! All [`Rect`]s use points of the page as it is shown, with a top-left origin and downward y.
+//! Everything read off a page comes from its own space, bottom-left and turned by its `/Rotate`,
+//! through its `Space` (`doc.rs`), as [`Rect::from_pdf`] brings pdfium's rectangles, and the
+//! writers take what they write back through it.
 
 mod annot;
 mod appearance;
@@ -159,13 +160,9 @@ impl Rect {
         (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
     }
 
-    pub(super) fn from_pdf(r: PdfRect, page_height: f32) -> Self {
-        Rect {
-            left: r.left().value,
-            top: page_height - r.top().value,
-            right: r.right().value,
-            bottom: page_height - r.bottom().value,
-        }
+    /// A rectangle pdfium reads in the page's own space, as `space` shows it.
+    fn from_pdf(r: PdfRect, space: doc::Space) -> Self {
+        space.rect([r.left(), r.bottom(), r.right(), r.top()].map(|e| e.value))
     }
 
     /// The same rectangle with `by` points of room on every side, which is the grip a hit test
