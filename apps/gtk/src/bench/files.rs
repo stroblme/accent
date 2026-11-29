@@ -882,6 +882,99 @@ pub(super) fn bench_transfer(app: &Rc<App>, rel: &str) {
     });
 }
 
+/// The host folder `rel` downloaded three times into `$TMPDIR/downloaded` past its chooser
+/// (`fileops::download_into`): whole, then beside itself as "(2)", then stopped once the host's
+/// count is on the status line, which must leave nothing. Prints each one's lines and toasts, what
+/// the folder holds after each, and every entry of the first download (its kind, then its size or
+/// its link's target), which a caller holds against the host's own listing; the downloads stay.
+pub(super) fn bench_download_folder(app: &Rc<App>, rel: &str) {
+    let Some(ops) = app.ops().cloned() else {
+        return bench_quit(app);
+    };
+    let into = std::env::temp_dir().join("downloaded");
+    let _ = std::fs::remove_dir_all(&into);
+    let _ = std::fs::create_dir_all(&into);
+    let (app, rel) = (app.clone(), rel.to_string());
+    let held = {
+        let into = into.clone();
+        move || {
+            let mut names: Vec<String> = std::fs::read_dir(&into)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
+    };
+    let toasts = |app: &App| -> Vec<String> {
+        let shown = app.toasts.shown().into_iter();
+        shown.filter(|t| t.starts_with("Download")).collect()
+    };
+    glib::spawn_future_local(async move {
+        until("download", "reconciled", WAIT, || app.reconciled.get()).await;
+        for round in ["whole", "again", "stopped"] {
+            // Each round's toast is its own, and other toasts come and go meanwhile.
+            let before = toasts(&app);
+            fileops::download_into(&ops, vec![(rel.clone(), true)], into.clone());
+            if round == "stopped" {
+                // "Downloading notes… 0/3010 files": the host has begun to send.
+                let stop = app.statusbar.transfer_stop().clone();
+                let counting = |line: &str| line.ends_with(" files") && stop.is_visible();
+                let t = Instant::now();
+                let mut line = app.statusbar.progress_text();
+                while !counting(&line) && t.elapsed() < Duration::from_millis(WAIT) {
+                    glib::timeout_future(Duration::from_millis(5)).await;
+                    line = app.statusbar.progress_text();
+                }
+                stop.emit_clicked();
+                println!(
+                    "bench transfer_folder_pressed line={line:?} held={:?}",
+                    held()
+                );
+            }
+            let toasted = || toasts(&app).iter().any(|t| !before.contains(t));
+            let lines = lines_until(&app, toasted).await;
+            say_lines(&format!("folder_{round}"), &lines);
+            println!(
+                "bench transfer_folder_{round} toasts={:?} held={:?}",
+                toasts(&app),
+                held()
+            );
+        }
+        let first = into.join(accent_core::path::basename(&rel));
+        let mut entries = Vec::new();
+        let mut dirs = vec![first.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let (path, kind) = (entry.path(), entry.file_type().ok());
+                let at = path
+                    .strip_prefix(&first)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
+                entries.push(match kind {
+                    Some(k) if k.is_symlink() => {
+                        let to = std::fs::read_link(&path).unwrap_or_default();
+                        format!("l {at} {}", to.display())
+                    }
+                    Some(k) if k.is_dir() => {
+                        dirs.push(path);
+                        format!("d {at}")
+                    }
+                    _ => format!("f {at} {}", entry.metadata().map_or(0, |m| m.len())),
+                });
+            }
+        }
+        entries.sort();
+        for entry in entries {
+            println!("bench transfer_folder_entry {entry}");
+        }
+        bench_quit(&app);
+    });
+}
+
 /// `ACCENT_BENCH_CARRY=<local vault>`, launched on a remote vault: rows carried between this window
 /// and one opened on the local vault (`fileops::carry_in`), as a drop from the other window's tree
 /// hands them over — down and up, a second time onto the names now taken (Cancel, then Replace),

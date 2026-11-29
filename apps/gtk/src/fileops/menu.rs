@@ -3,7 +3,8 @@
 
 use super::clipboard::{self, can_paste};
 use super::{
-    Ops, download, move_to, new_drawing, new_file, new_folder, rename, trash, trash_all, upload,
+    Ops, download, download_all, move_to, new_drawing, new_file, new_folder, rename, trash,
+    trash_all, upload,
 };
 use super::{copy_absolute_path, copy_name, copy_relative_path, show_in_files};
 use crate::actions::{label_of, print_actions};
@@ -74,6 +75,7 @@ const LABELS: &[(&str, &str)] = &[
     ("copy-abs", "win.copy-absolute-path"),
     ("show", "win.show-in-files"),
     ("download", "Download…"),
+    ("download-folder", "Download…"),
     ("reveal", "win.reveal-in-sidebar"),
     ("print", "win.print"),
     ("export-pdf", "win.export-pdf"),
@@ -142,8 +144,9 @@ fn trash_verb(remote: bool) -> &'static str {
 }
 
 /// Copy Name, the two Copy Paths and the way out of the app: Show in Files, or Download… for a
-/// host's file, which no file manager here can show. Reveal in Sidebar ends it on a menu that is
-/// not the tree's own, and a file deleted from the working tree has only its name and paths left.
+/// host's file or folder, which no file manager here can show. Reveal in Sidebar ends it on a menu
+/// that is not the tree's own, and a file deleted from the working tree has only its name and
+/// paths left.
 /// The name first: it is the shortest answer to "what is this file called".
 fn names(f: &Facts) -> Vec<&'static str> {
     let mut verbs = vec!["copy-name", "copy-rel", "copy-abs"];
@@ -153,7 +156,7 @@ fn names(f: &Facts) -> Vec<&'static str> {
     match (f.remote, f.dir) {
         (false, _) => verbs.push("show"),
         (true, false) => verbs.push("download"),
-        (true, true) => {}
+        (true, true) => verbs.push("download-folder"),
     }
     if f.at != At::Tree {
         verbs.push("reveal");
@@ -335,9 +338,10 @@ pub fn whole_menu(
 
 /// Multi-file menu containing only actions that apply to the whole marked set. `dir` is the
 /// paste destination from [`row_dir`]; `paste` indicates available clipboard content, and
-/// `remote` a vault with no trash, where the set is deleted. A set holding a dependency tree
-/// (`whole`) offers only what the tree's top folder's own menu does, Move to… and Move to Trash
-/// ([`dependency_model`]). Omit single-file actions rather than silently using one selected row.
+/// `remote` a host's vault, whose set is downloaded and, with no trash, deleted. A set holding a
+/// dependency tree (`whole`) offers only what the tree's top folder's own menu does, Move to…,
+/// Download… and Move to Trash ([`dependency_model`]). Omit single-file actions rather than
+/// silently using one selected row.
 fn marked_menu(
     marked: &[(String, bool)],
     dir: &str,
@@ -356,6 +360,12 @@ fn marked_menu(
         clip.append_item(&verb("paste", dir));
     }
     menu.append_section(None, &clip);
+    // The way out of the app, as a row's names section ends with it.
+    if remote {
+        let out = gio::Menu::new();
+        out.append_item(&many(label("download"), "download-many", marked));
+        menu.append_section(None, &out);
+    }
     // Its own section, so the one destructive item is never next to Copy by accident.
     let danger = gio::Menu::new();
     danger.append_item(&many(label(trash_verb(remote)), "trash-many", marked));
@@ -451,6 +461,7 @@ fn run(verb: &str) -> Option<Run> {
         "copy-abs" => Box::new(copy_absolute_path),
         "show" => Box::new(show_in_files),
         "download" => Box::new(download),
+        "download-folder" => Box::new(|ops, rel| download_all(ops, vec![(rel.to_string(), true)])),
         "reveal" => Box::new(|ops, rel| (ops.reveal)(rel)),
         "print" => Box::new(|ops, rel| (ops.make)(rel, None)),
         "export-pdf" => Box::new(|ops, rel| (ops.make)(rel, Some(Export::Pdf))),
@@ -480,7 +491,7 @@ pub fn actions(ops: &Rc<Ops>) -> gio::SimpleActionGroup {
         group.add_action(&action);
     }
 
-    // The marked set's four, which take the whole list rather than one path; Move to… takes a
+    // The marked set's five, which take the whole list rather than one path; Move to… takes a
     // single row's as a list of one.
     let add_many = |name: &str, run: RunMany| {
         let ty = glib::VariantTy::new(PATHS).expect("a valid variant type");
@@ -503,6 +514,7 @@ pub fn actions(ops: &Rc<Ops>) -> gio::SimpleActionGroup {
         Box::new(|ops, marked| clipboard::copy_all(ops, &marked)),
     );
     add_many("move-to", Box::new(move_to));
+    add_many("download-many", Box::new(download_all));
     add_many(
         "trash-many",
         Box::new(|ops, marked| trash_all(ops, marked.into_iter().map(|(rel, _)| rel).collect())),
@@ -539,6 +551,15 @@ mod tests {
         assert_eq!(
             labels(marked_menu(&marked, "", true, false, true).upcast_ref()),
             ["Move to…", "Move to Trash"]
+        );
+        // On a host, the set's way out is Download…, and it is deleted for good.
+        assert_eq!(
+            labels(marked_menu(&marked, "", false, true, false).upcast_ref()),
+            ["Cut", "Copy", "Move to…", "Download…", "Delete…"]
+        );
+        assert_eq!(
+            labels(marked_menu(&marked, "", false, true, true).upcast_ref()),
+            ["Move to…", "Download…", "Delete…"]
         );
     }
 
@@ -578,6 +599,11 @@ mod tests {
         assert_eq!(
             menu(".venv/pyvenv.cfg", false, true),
             [&["Open"][..], &paths, &["Download…"]].concat()
+        );
+        // A host's folder downloads whole, as its file does.
+        assert_eq!(
+            menu("node_modules/a", true, true),
+            [&["Open in Terminal", "Reload"][..], &paths, &["Download…"]].concat()
         );
     }
 
@@ -657,6 +683,12 @@ mod tests {
             ]
             .concat()
         );
+        let host = Facts {
+            remote: true,
+            ..folder
+        };
+        let tail = part("Notes", host).split_off(10);
+        assert_eq!(tail, ["Download…", "Delete…"]);
         let git = Facts {
             at: At::Git,
             prints: Some(Kind::Diagram),

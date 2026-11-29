@@ -105,8 +105,9 @@ use diagnostics::bench_diagnostics;
 use diagram::bench_diagram;
 use export::bench_export;
 use files::{
-    bench_carry, bench_clip, bench_clip_outside, bench_clip_stop, bench_close, bench_hidden,
-    bench_paths, bench_save_as, bench_templates, bench_transfer,
+    bench_carry, bench_clip, bench_clip_outside, bench_clip_stop, bench_close,
+    bench_download_folder, bench_hidden, bench_paths, bench_save_as, bench_templates,
+    bench_transfer,
 };
 use find::bench_find;
 use folders::{
@@ -412,6 +413,8 @@ use user_commands::bench_commands;
 ///   paste stopped from the status bar.
 /// - `ACCENT_BENCH_TRANSFER=<rel_pdf>`: remote open/download/upload byte counts, after a tab
 ///   closed a second into its download, which over a link slower than the file stops it.
+///   `folder:<rel_dir>`: a host folder's Download… whole, again as "(2)", and stopped
+///   (`files::bench_download_folder`).
 /// - `ACCENT_BENCH_CARRY=<local vault>`: on a remote vault, rows carried to and from a second
 ///   window on the local vault, as another window's tree drop hands them over.
 /// - `ACCENT_BENCH_ATTACH=<rel_note>,<rel_vault_png>,<rel_code>`: image paste/drop.
@@ -925,7 +928,10 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             };
         }
         if let Some(rel) = transfer {
-            return bench_transfer(&app, &rel);
+            return match rel.strip_prefix("folder:") {
+                Some(dir) => bench_download_folder(&app, dir),
+                None => bench_transfer(&app, &rel),
+            };
         }
         if let Some(local) = carry {
             return bench_carry(&app, &local);

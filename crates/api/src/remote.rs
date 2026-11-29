@@ -72,6 +72,20 @@ pub fn edited_name(rel: &str, nth: usize) -> String {
     }
 }
 
+/// `name` the `n`th time a download keeps it beside what already holds it: itself first, then
+/// `notes (2)` for a folder and `a (2).pdf` for a file, whose extension stays last.
+pub fn numbered(name: &str, is_dir: bool, n: usize) -> String {
+    let (stem, ext) = match name.rfind('.') {
+        // A leading dot names a file rather than starting its extension.
+        Some(dot) if dot > 0 && !is_dir => name.split_at(dot),
+        _ => (name, ""),
+    };
+    match n {
+        1 => name.to_string(),
+        n => format!("{stem} ({n}){ext}"),
+    }
+}
+
 /// Last-resort local copy beside the cache, with its extension preserved
 /// and a name no fetch overwrites. Prefer a vault conflict copy when upload succeeds.
 fn kept_path(dest: &Path) -> PathBuf {
@@ -179,6 +193,142 @@ fn receive_from(
         let _ = std::fs::remove_file(&part);
     }
     finished
+}
+
+/// Create a hidden folder in `into` for one download of the folder `name`,
+/// `.<name>.<pid>-<n>.part`, claimed with `create_dir`: one already there, another download's or
+/// anyone's, is never written into.
+fn part_folder(into: &Path, name: &str) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let part = into.join(format!(".{name}.{}-{n}.part", std::process::id()));
+        match std::fs::create_dir(&part) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            made => return made.map(|()| part),
+        }
+    }
+}
+
+/// Rename the finished folder `part` to `name` in `into`, or to the first of `name (2)`,
+/// `name (3)`… nothing holds there ([`rename_new`](accent_core::fs::rename_new)), so whatever is
+/// already there stays as it was. Answers where it landed.
+fn land_folder(part: &Path, into: &Path, name: &str) -> Result<PathBuf> {
+    for n in 1.. {
+        let dest = into.join(numbered(name, true, n));
+        match accent_core::fs::rename_new(part, &dest) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            landed => return landed.map(|()| dest).map_err(|e| cached(part, e)),
+        }
+    }
+    unreachable!("a folder cannot hold every name")
+}
+
+/// Unpack what [`ssh::tree_cmd`] sends into `dest`: the count on its first line, then the archive,
+/// telling `progress` each file that lands of how many. Folders get their own mode and date last,
+/// deepest first, as `tar::Archive::unpack` does, so a read-only one never stands in the way of
+/// what goes into it, nor of taking the lot away again after a stop. `unpack_in` keeps every
+/// member inside `dest`, and a link is made as the link it was.
+fn unpack(
+    mut stream: impl BufRead,
+    dest: &Path,
+    progress: &dyn Fn(usize, usize),
+) -> std::io::Result<()> {
+    let mut count = String::new();
+    stream.read_line(&mut count)?;
+    let total = count
+        .trim()
+        .parse()
+        .map_err(|_| std::io::Error::other("the host sent no count"))?;
+    progress(0, total);
+    {
+        let mut archive = tar::Archive::new(&mut stream);
+        let (mut dirs, mut done) = (Vec::new(), 0);
+        for entry in archive.entries()? {
+            let mut entry = entry?;
+            if entry.header().entry_type().is_dir() {
+                dirs.push(entry);
+                continue;
+            }
+            entry.unpack_in(dest)?;
+            done += 1;
+            progress(done, total);
+        }
+        dirs.sort_by(|a, b| b.path_bytes().cmp(&a.path_bytes()));
+        for mut dir in dirs {
+            dir.unpack_in(dest)?;
+        }
+    }
+    // The zeros `tar` pads its last record with, so ssh writes all it has and ends of itself.
+    std::io::copy(&mut stream, &mut std::io::sink())?;
+    Ok(())
+}
+
+/// Stream `child`'s [`ssh::tree_cmd`] into a hidden folder of its own in `into`
+/// ([`part_folder`]), and once all of it is there and the host's `tar` said it all went, rename
+/// it to `name` or the next free `name (2)` ([`land_folder`]). Anything short of that, a stop, a
+/// lost link or a file `tar` could not read, takes the hidden folder away: nothing is left.
+fn receive_tree(
+    mut child: Child,
+    into: &Path,
+    name: &str,
+    progress: &dyn Fn(usize, usize),
+    stop: &link::Stop,
+) -> Result<PathBuf> {
+    let part = match part_folder(into, name) {
+        Ok(part) => part,
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(cached(into, e));
+        }
+    };
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    // Read beside the stream, so a host that says much, `tar` naming each file it cannot read,
+    // never fills the pipe and stalls it. Its first line is the reason given.
+    let said = std::thread::spawn(move || {
+        let stderr = stderr.map(std::io::BufReader::new);
+        let mut lines = stderr
+            .into_iter()
+            .flat_map(|s| s.lines().map_while(Result::ok));
+        let first = lines.next().unwrap_or_default();
+        lines.for_each(drop);
+        first.trim().to_string()
+    });
+    let (mut child, unpacked) = stop.holding(child, || -> std::io::Result<()> {
+        let stdout = stdout.ok_or_else(|| std::io::Error::other("ssh has no stdout"))?;
+        unpack(std::io::BufReader::new(stdout), &part, progress)
+    });
+    let status = child.wait().map_err(link::no_ssh)?;
+    let said = said.join().unwrap_or_default();
+    let finished = match (unpacked, status.success()) {
+        (Ok(()), true) => land_folder(&part, into, name),
+        // A lost link or a file `tar` could not read: the host or ssh says why, which is more
+        // than what the stream it cut short made of it here.
+        (_, false) if !said.is_empty() => Err(Error::Remote(said)),
+        (Err(e), _) => Err(cached(&part, e)),
+        (Ok(()), false) => Err(Error::Remote(format!("the host's tar {status}"))),
+    };
+    if finished.is_err() {
+        remove_part(&part);
+    }
+    finished
+}
+
+/// Take a download's hidden folder away, its folders made writable first: a stream cut short
+/// can still end as an archive does, and the read-only folders it then set stand in the way.
+fn remove_part(part: &Path) {
+    fn writable(dir: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                writable(&entry.path());
+            }
+        }
+    }
+    writable(part);
+    let _ = std::fs::remove_dir_all(part);
 }
 
 /// A name for a write-back staged on the host ([`ssh::stage_cmd`]) that no other transfer's is,
@@ -1105,6 +1255,31 @@ impl Remote {
         self.receive(rel, dest, size, replace, progress, stop)
     }
 
+    /// Copy the host folder `rel` into the folder `into` on this machine, everything on disk
+    /// under it as `scp -r` takes it, links kept as links, telling `progress` the files landed so
+    /// far and how many there are, until `stop`. One `tar` stream over the master
+    /// ([`ssh::tree_cmd`]) fills a hidden folder that only a whole download renames into place
+    /// ([`receive_tree`]), under the folder's name or, that being taken, `name (2)`…; answers
+    /// where it landed.
+    pub fn download_folder(
+        &self,
+        rel: &str,
+        into: &Path,
+        progress: &dyn Fn(usize, usize),
+        stop: &link::Stop,
+    ) -> Result<PathBuf> {
+        let command = ssh::tree_cmd(&self.remote_path(rel));
+        let child = self
+            .ssh(&ssh::run(&self.url, &self.ctl, &command))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(link::no_ssh)?;
+        let name = accent_core::path::basename(rel);
+        receive_tree(child, into, name, progress, stop)
+    }
+
     /// Copy host `rel` to `to_rel` on `to`'s host, piped through this machine: this host's `cat`
     /// into the other's upload ([`ssh::put_cmd`]), so neither host has to reach the other. A stop
     /// kills the upload, and the `cat` ends on the pipe it then writes into.
@@ -1483,7 +1658,8 @@ fn drain(stream: impl Read + Send + 'static) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Stamp, Stamped, carry, edited_name, kept_path, land, receive_from, uncache, unsent,
+        Stamp, Stamped, carry, edited_name, kept_path, land, numbered, receive_from, receive_tree,
+        uncache, unsent,
     };
     use accent_core::fs::rename_new;
     use std::path::Path;
@@ -1516,6 +1692,147 @@ mod tests {
         assert!(received.is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs");
+    }
+
+    /// `command` run as a host's shell runs it, its stdout piped as ssh's is.
+    fn host_tree(command: &str) -> std::process::Child {
+        use std::process::{Command, Stdio};
+        Command::new("sh")
+            .args(["-c", command])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    /// A folder downloads whole, dot files, a gitignored file and a read-only folder included,
+    /// each link as the link it was, wherever it leads; a second download of it lands beside the
+    /// first as "notes (2)", and neither leaves a hidden folder behind.
+    #[test]
+    fn a_folder_downloads_whole_and_again_beside_itself() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("host/notes");
+        std::fs::create_dir_all(notes.join("sub/deep")).unwrap();
+        std::fs::create_dir_all(notes.join("ro")).unwrap();
+        std::fs::write(notes.join("a.md"), "a").unwrap();
+        std::fs::write(notes.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(notes.join("build.log"), "ignored").unwrap();
+        std::fs::write(notes.join("sub/deep/b.md"), "b").unwrap();
+        std::fs::write(notes.join("ro/c.md"), "c").unwrap();
+        symlink("a.md", notes.join("inside")).unwrap();
+        symlink("/etc/hostname", notes.join("out")).unwrap();
+        symlink("gone", notes.join("dangling")).unwrap();
+        let ro = std::fs::Permissions::from_mode(0o555);
+        std::fs::set_permissions(notes.join("ro"), ro).unwrap();
+
+        let into = dir.path().join("Downloads");
+        std::fs::create_dir(&into).unwrap();
+        let path = notes.to_string_lossy();
+        let counted = std::cell::Cell::new((0, 0));
+        let progress = |done, total| counted.set((done, total));
+        let stop = crate::link::Stop::default();
+        let download = || {
+            let host = host_tree(&crate::ssh::tree_cmd(&path));
+            receive_tree(host, &into, "notes", &progress, &stop).unwrap()
+        };
+        let landed = download();
+        assert_eq!(landed, into.join("notes"));
+        assert_eq!(counted.get(), (8, 8), "every file and link counted");
+        let read = |rel: &str| std::fs::read_to_string(landed.join(rel)).unwrap();
+        assert_eq!(read("a.md"), "a");
+        assert_eq!(read("build.log"), "ignored");
+        assert_eq!(read(".gitignore"), "*.log\n");
+        assert_eq!(read("sub/deep/b.md"), "b");
+        assert_eq!(read("ro/c.md"), "c");
+        let mode = std::fs::metadata(landed.join("ro"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o555);
+        for (link, to) in [
+            ("inside", "a.md"),
+            ("out", "/etc/hostname"),
+            ("dangling", "gone"),
+        ] {
+            assert_eq!(
+                std::fs::read_link(landed.join(link)).unwrap(),
+                Path::new(to)
+            );
+        }
+
+        assert_eq!(download(), into.join("notes (2)"));
+        let names: Vec<_> = std::fs::read_dir(&into)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        let writable = std::fs::Permissions::from_mode(0o755);
+        for ro in [
+            notes.join("ro"),
+            into.join("notes/ro"),
+            into.join("notes (2)/ro"),
+        ] {
+            std::fs::set_permissions(ro, writable.clone()).unwrap();
+        }
+    }
+
+    /// A folder download stopped part way leaves nothing in the folder it was going to, a
+    /// read-only folder it had unpacked among it, and a host that cannot send the folder says why.
+    #[test]
+    fn a_stopped_folder_download_leaves_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("host/notes");
+        std::fs::create_dir_all(notes.join("ro")).unwrap();
+        std::fs::write(notes.join("ro/c.md"), "c").unwrap();
+        std::fs::write(notes.join("big.bin"), vec![7u8; 1 << 20]).unwrap();
+        let ro = std::fs::Permissions::from_mode(0o555);
+        std::fs::set_permissions(notes.join("ro"), ro).unwrap();
+        let into = dir.path().join("Downloads");
+        std::fs::create_dir(&into).unwrap();
+
+        // The read-only folder first, then part of the big file and a host that sends no more.
+        let cd = crate::ssh::quote(&notes.to_string_lossy());
+        let host = host_tree(&format!(
+            "cd {cd} && echo 2 && tar -cf - ./ro ./big.bin | head -c 600000; exec sleep 30"
+        ));
+        let stop = crate::link::Stop::default();
+        let landed = std::sync::atomic::AtomicUsize::new(0);
+        let progress = |done, _| landed.store(done, std::sync::atomic::Ordering::Relaxed);
+        let received = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                stop.stop();
+            });
+            receive_tree(host, &into, "notes", &progress, &stop)
+        });
+        assert!(received.is_err());
+        assert_eq!(landed.into_inner(), 1, "ro/c.md was in before the stop");
+        assert_eq!(std::fs::read_dir(&into).unwrap().count(), 0);
+
+        let gone = crate::ssh::tree_cmd(&dir.path().join("gone").to_string_lossy());
+        let fresh = crate::link::Stop::default();
+        let refused = receive_tree(host_tree(&gone), &into, "gone", &|_, _| (), &fresh);
+        assert!(matches!(&refused, Err(crate::Error::Remote(why)) if why.contains("gone")));
+        // More than a pipe holds of `tar` naming what it could not read stalls nothing.
+        let loud = "yes 'tar: ./x: Cannot open' | head -n 20000 >&2; echo 0; exit 2";
+        let refused = receive_tree(host_tree(loud), &into, "loud", &|_, _| (), &fresh);
+        assert!(
+            matches!(&refused, Err(crate::Error::Remote(why)) if why == "tar: ./x: Cannot open")
+        );
+        assert_eq!(std::fs::read_dir(&into).unwrap().count(), 0);
+        let writable = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(notes.join("ro"), writable).unwrap();
+    }
+
+    #[test]
+    fn a_kept_download_is_numbered_before_a_files_extension() {
+        assert_eq!(numbered("notes", true, 1), "notes");
+        assert_eq!(numbered("notes", true, 2), "notes (2)");
+        assert_eq!(numbered("v1.2", true, 3), "v1.2 (3)");
+        assert_eq!(numbered("a.pdf", false, 2), "a (2).pdf");
+        assert_eq!(numbered(".bashrc", false, 2), ".bashrc (2)");
     }
 
     /// Downloads to one name at once each write a temporary of their own: the name gets one

@@ -7,6 +7,7 @@ use crate::dialogs::confirm;
 use crate::statusbar::Bytes;
 use accent_api::Vault;
 use accent_api::link::Stop;
+use accent_api::remote::numbered;
 use accent_core::fs::{Walked, walk_copy};
 use accent_core::path::basename;
 use adw::prelude::*;
@@ -63,6 +64,138 @@ pub fn download_to(ops: &Rc<Ops>, rel: &str, dest: PathBuf) {
             Err(why) => why,
         });
     });
+}
+
+/// Download… of a host folder, or of a marked set of rows: one folder chooser, then each of
+/// `marked` into the folder chosen ([`download_into`]).
+pub fn download_all(ops: &Rc<Ops>, marked: Vec<(String, bool)>) {
+    let dialog = gtk::FileDialog::builder()
+        .title("Download")
+        .accept_label("Download")
+        .modal(true)
+        .build();
+    let (ops, window) = (ops.clone(), ops.window.clone());
+    dialog.select_folder(Some(&window), gio::Cancellable::NONE, move |result| {
+        if let Some(into) = result.ok().and_then(|f| f.path()) {
+            download_into(&ops, marked, into);
+        }
+    });
+}
+
+/// [`download_all`] once the chooser has answered: each top-most path of `marked` copied into
+/// `into` under its own name, or `notes (2)`, `a (2).pdf`… where that is taken, so nothing there
+/// is touched. A folder comes whole, landing only once all of it is there
+/// ([`accent_api::remote::Remote::download_folder`]). One status line counts the files
+/// ("Downloading notes… 12/3400 files"), a folder's once the host has counted them; its Stop
+/// leaves nothing of the path in flight and keeps what landed before; one toast says what came.
+pub fn download_into(ops: &Rc<Ops>, marked: Vec<(String, bool)>, into: PathBuf) {
+    let Some(remote) = ops.vault.remote().cloned() else {
+        return;
+    };
+    let marked = topmost(&marked);
+    let count = Arc::new(Count::default());
+    let files = marked.iter().filter(|(_, is_dir)| !is_dir).count();
+    count.total.store(files, Ordering::Relaxed);
+    let names: Vec<PathBuf> = marked.iter().map(|(rel, _)| rel.into()).collect();
+    let line = batch_line("Downloading", &names, &count);
+    let (ops, stop) = (ops.clone(), Stop::default());
+    glib::spawn_future_local(async move {
+        let work = crate::work::off_thread("download", {
+            let (count, stop) = (count.clone(), stop.clone());
+            move || {
+                let mut report = Downloaded::default();
+                for (rel, is_dir) in marked {
+                    if stop.stopped() {
+                        return (report, true);
+                    }
+                    let name = basename(&rel).to_string();
+                    let (done, total) = (&count.done, &count.total);
+                    let before = done.load(Ordering::Relaxed);
+                    let got = match is_dir {
+                        // A folder's files join the count as the host counts them.
+                        true => {
+                            let counted = total.load(Ordering::Relaxed);
+                            let progress = |landed, of| {
+                                done.store(before + landed, Ordering::Relaxed);
+                                total.store(counted + of, Ordering::Relaxed);
+                            };
+                            remote.download_folder(&rel, &into, &progress, &stop)
+                        }
+                        false => {
+                            let dest = free_here(&into, &name);
+                            let progress = |got, of| count.bytes.set(got, of);
+                            let got = remote.download_with(&rel, &dest, false, &progress, &stop);
+                            done.store(before + 1, Ordering::Relaxed);
+                            got.map(|()| dest)
+                        }
+                    };
+                    match got {
+                        Ok(landed) => {
+                            let landed = landed.file_name().unwrap_or_default();
+                            let landed = landed.to_string_lossy().into_owned();
+                            report.landed.push((name, landed));
+                            report.files += done.load(Ordering::Relaxed) - before;
+                        }
+                        Err(_) if stop.stopped() => return (report, true),
+                        Err(why) => report.failed.push((name, why.to_string())),
+                    }
+                }
+                (report, false)
+            }
+        });
+        let done = counting_on(&ops, line, &stop, work).await;
+        (ops.toast)(&match done {
+            Some((report, true)) => {
+                let failed: Vec<String> = report.failed.into_iter().map(|(n, _)| n).collect();
+                stopped_message("Download", report.files, &failed)
+            }
+            Some((report, false)) => report.message(),
+            None => "Cannot download".to_string(),
+        });
+    });
+}
+
+/// `name` in the folder `into` of this machine, or the first `name (2)`… nothing holds there, a
+/// dangling link included.
+fn free_here(into: &Path, name: &str) -> PathBuf {
+    (1..)
+        .map(|n| into.join(numbered(name, false, n)))
+        .find(|path| path.symlink_metadata().is_err())
+        .expect("a folder cannot hold every name")
+}
+
+/// What a download into a folder of this machine did, for its one toast.
+#[derive(Debug, Default)]
+struct Downloaded {
+    /// Each path that landed, by its name on the host and the name it landed under here.
+    landed: Vec<(String, String)>,
+    /// How many files landed in all, a folder's included.
+    files: usize,
+    /// What did not land, by name, and why.
+    failed: Vec<(String, String)>,
+}
+
+impl Downloaded {
+    /// "Downloaded notes", "… as notes (2)" where its name was taken, "Downloaded 120 files" for
+    /// several, then what did not land by name; one path that failed alone says why.
+    fn message(&self) -> String {
+        let failed: Vec<String> = self.failed.iter().map(|(name, _)| name.clone()).collect();
+        let what = match self.landed.as_slice() {
+            [] => {
+                return match self.failed.as_slice() {
+                    [(name, why)] => format!("Cannot download {name}: {why}"),
+                    _ => format!("Cannot download {}", listed_names(&failed)),
+                };
+            }
+            [(name, landed)] if name == landed => name.clone(),
+            [(name, landed)] => format!("{name} as {landed}"),
+            _ => file_count(self.files),
+        };
+        match failed.is_empty() {
+            true => format!("Downloaded {what}"),
+            false => format!("Downloaded {what}, but not {}", listed_names(&failed)),
+        }
+    }
 }
 
 /// Copy files from this machine into `dir` ("" is the vault root). Remote vaults only, for the
@@ -980,6 +1113,50 @@ mod tests {
             ..Imported::default()
         };
         assert_eq!(none.message(false), "Cannot paste Photos");
+    }
+
+    /// One path downloaded says where it went when its name was taken, several count their files,
+    /// and one that failed alone says why.
+    #[test]
+    fn a_download_says_what_came_and_under_which_name() {
+        let landed = |pairs: &[(&str, &str)], files| Downloaded {
+            landed: pairs
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect(),
+            files,
+            failed: Vec::new(),
+        };
+        assert_eq!(
+            landed(&[("notes", "notes")], 40).message(),
+            "Downloaded notes"
+        );
+        assert_eq!(
+            landed(&[("notes", "notes (2)")], 40).message(),
+            "Downloaded notes as notes (2)"
+        );
+        let mut two = landed(&[("notes", "notes"), ("a.pdf", "a (2).pdf")], 41);
+        assert_eq!(two.message(), "Downloaded 41 files");
+        two.failed.push(("b.pdf".into(), "gone".into()));
+        assert_eq!(two.message(), "Downloaded 41 files, but not b.pdf");
+        let alone = Downloaded {
+            failed: vec![("notes".into(), "tar: ./x: Permission denied".into())],
+            ..Downloaded::default()
+        };
+        assert_eq!(
+            alone.message(),
+            "Cannot download notes: tar: ./x: Permission denied"
+        );
+    }
+
+    /// A file downloaded into a folder takes the first numbered name nothing holds there.
+    #[test]
+    fn a_file_downloaded_beside_its_name_is_numbered() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(free_here(dir.path(), "a.pdf"), dir.path().join("a.pdf"));
+        std::fs::write(dir.path().join("a.pdf"), "").unwrap();
+        std::os::unix::fs::symlink("gone", dir.path().join("a (2).pdf")).unwrap();
+        assert_eq!(free_here(dir.path(), "a.pdf"), dir.path().join("a (3).pdf"));
     }
 
     #[test]

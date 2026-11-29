@@ -551,6 +551,17 @@ pub fn put_cmd(path: &str, size: u64, replace: bool) -> String {
     )
 }
 
+/// Send the folder `path` whole as a `tar` archive on stdout, after a first line counting what it
+/// holds besides folders, which gives a download's status line its total from the start. It `cd`s
+/// in first, so a folder linked into the vault sends what the link leads to, while every link
+/// under it goes as a link. Only POSIX flags, which GNU and BusyBox `tar` both take.
+pub fn tree_cmd(path: &str) -> String {
+    format!(
+        "cd -- {} && find . ! -type d | wc -l && tar -cf - .",
+        quote(path)
+    )
+}
+
 /// Write exactly `size` stdin bytes to `staged`, a name the caller picked, beside `path`'s
 /// target (following its links), for the server to land with [`crate::fs::commit`]: a write-back
 /// checked against the file's etag once every byte is there, not before the first is sent. The

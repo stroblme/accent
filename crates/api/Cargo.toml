@@ -43,6 +43,9 @@ xz4rust = { version = "0.2", default-features = false, features = ["std", "crc64
 globset = "0.4"
 # Already in core; `renameat2` lands a download where the vault's filesystem has no links.
 libc = "0.2"
+# Unpacks a host folder's Download…, sent by the host's `tar`, counting its files as they land and
+# keeping every member inside the folder it fills; no xattrs.
+tar = { version = "0.4", default-features = false }
 
 # The Android bindings. `crates/api` is the façade Android calls, so the annotations live here;
 # the cdylib that carries them is `android/ffi`, which a desktop build never touches.

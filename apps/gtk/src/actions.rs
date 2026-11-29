@@ -761,7 +761,8 @@ impl App {
             "copy-file" => fileops::clipboard::copy(ops, &rel, dir),
             "move-file-to" => fileops::move_to(ops, vec![(rel, dir)]),
             "paste-files" => fileops::clipboard::paste(ops, &folder),
-            "download-file" if !dir => fileops::download(ops, &rel),
+            "download-file" if dir => fileops::download_all(ops, vec![(rel, true)]),
+            "download-file" => fileops::download(ops, &rel),
             "exclude-folder" if !folder.is_empty() => (ops.exclude)(&folder),
             "reload-folder" => (ops.relist)(&folder),
             _ => {}
