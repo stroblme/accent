@@ -743,7 +743,8 @@ fn rounded(segs: &[Seg], arc: f64, frame: &Frame) -> Option<Vec<PathCmd>> {
 }
 
 /// An SVG elliptical arc from `from` to `to` as cubics, a quarter turn each at most
-/// (`mxUtils.arcToCurves`). Empty for a radius of zero, which draw.io draws nothing for.
+/// (`mxUtils.arcToCurves`). An arc that ends where it starts is nothing, and one with a radius
+/// of zero a straight line to its end, as SVG draws them and draw.io 32.6 does.
 pub(super) fn arc_to_curves(
     from: Point,
     r1: f64,
@@ -754,10 +755,13 @@ pub(super) fn arc_to_curves(
     to: Point,
 ) -> Vec<PathCmd> {
     use std::f64::consts::{PI, TAU};
-    if r1 == 0.0 || r2 == 0.0 {
+    let (x, y) = (to.x - from.x, to.y - from.y);
+    if x == 0.0 && y == 0.0 {
         return Vec::new();
     }
-    let (x, y) = (to.x - from.x, to.y - from.y);
+    if r1 == 0.0 || r2 == 0.0 {
+        return vec![PathCmd::CurveTo(from, to, to)];
+    }
     let (mut r1, mut r2) = (r1.abs(), r2.abs());
     let (ctx, cty) = (-x / 2.0, -y / 2.0);
     let (spsi, cpsi) = angle.to_radians().sin_cos();
@@ -1085,9 +1089,14 @@ mod tests {
         let mid = |p0: f64, p1: f64, p2: f64, p3: f64| (p0 + 3.0 * p1 + 3.0 * p2 + p3) / 8.0;
         let (x, y) = (mid(from.x, a.x, b.x, end.x), mid(from.y, a.y, b.y, end.y));
         assert!((x.hypot(y) - 1.0).abs() < 1e-3 && close(x, y), "({x}, {y})");
-        // The long way round is three quarters, and no radius is no arc.
+        // The long way round is three quarters, no radius is a straight line, and an arc back
+        // to where it starts is nothing.
         assert_eq!(arc_to_curves(from, 1.0, 1.0, 0.0, true, false, to).len(), 3);
-        assert!(arc_to_curves(from, 0.0, 1.0, 0.0, false, true, to).is_empty());
+        assert_eq!(
+            arc_to_curves(from, 0.0, 1.0, 0.0, false, true, to),
+            [PathCmd::CurveTo(from, to, to)]
+        );
+        assert!(arc_to_curves(from, 1.0, 1.0, 0.0, false, true, from).is_empty());
     }
 
     /// Each file's packed stencils have a budget of their own: a file that has used its up draws
