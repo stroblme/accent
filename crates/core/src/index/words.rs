@@ -2,7 +2,7 @@
 //! that holds each of its terms anywhere and in any order, where the Search pane finds its text as
 //! one ([`Index::search`]).
 
-use super::search::{fold, fts_term, holds, windows};
+use super::search::{Needle, fts_term, phrase_hits, windows};
 use super::{Index, SearchHit};
 use crate::Result;
 use crate::walk::FileKind;
@@ -23,7 +23,7 @@ impl Index {
         let terms: Vec<&str> = (terms.iter().map(|t| t.trim()))
             .filter(|t| !t.is_empty())
             .collect();
-        let folded: Vec<String> = terms.iter().map(|t| fold(t)).collect();
+        let needles: Vec<Needle> = terms.iter().map(|t| Needle::new(t)).collect();
         let words: Vec<String> = (terms.iter())
             .filter(|t| t.chars().any(char::is_alphanumeric))
             .map(|t| fts_term(t, true))
@@ -82,15 +82,16 @@ impl Index {
                 let Some(text) = body.query_row([id], |r| r.get::<_, String>(0)).optional()? else {
                     continue;
                 };
-                let held = |term: &String| {
-                    holds(&text, term) || title.as_deref().is_some_and(|t| holds(t, term))
+                let held = |needle: &Needle| {
+                    let found = |t: &str| needle.find(t, 0).is_some();
+                    found(&text) || title.as_deref().is_some_and(found)
                 };
-                if !folded.iter().all(held) {
+                if !needles.iter().all(held) {
                     continue;
                 }
-                let row = terms
-                    .iter()
-                    .find_map(|term| Self::phrase_hits_from(&rel, &text, term, 0, 1).pop());
+                // On the first term the body holds, found as the check above found it.
+                let row = (needles.iter())
+                    .find_map(|needle| phrase_hits(&rel, None, &text, needle, 0, 1).pop());
                 out.push(SearchHit {
                     title: title.clone(),
                     ..row.unwrap_or(SearchHit {

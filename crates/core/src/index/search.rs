@@ -7,10 +7,11 @@ use crate::path::{FileType, file_type};
 use crate::query::{self, Query};
 use crate::search::Regex;
 use crate::walk::FileKind;
-use rusqlite::types::Value;
+use rusqlite::types::{Type, Value};
 use rusqlite::{OptionalExtension, params, params_from_iter};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::OnceLock;
 
 /// Bytes of a matched line [`Index::grep`] keeps before and after the match. A note can hold a
 /// single line megabytes long (an embedded data URI), and a sidebar row must not carry all of it.
@@ -65,7 +66,7 @@ impl Index {
                 false => self.listed(&q, limit, include_ignored, hidden),
             };
         }
-        let needle = fold(&q.text);
+        let needle = Needle::new(&q.text);
         let mut out: Vec<SearchHit> = Vec::new();
         self.candidates(
             &q,
@@ -80,7 +81,7 @@ impl Index {
                 let rows = phrase_hits(rel, title, body, &needle, 0, room.min(PER_FILE));
                 if !rows.is_empty() {
                     out.extend(rows);
-                } else if title.is_some_and(|t| holds(t, &needle)) {
+                } else if title.is_some_and(|t| needle.find(t, 0).is_some()) {
                     out.push(SearchHit {
                         rel_path: rel.to_string(),
                         title: title.map(str::to_string),
@@ -146,10 +147,14 @@ impl Index {
                 .filter(|r| wanted(r))
                 .collect());
         }
-        let needle = fold(&q.text);
+        let needle = Needle::new(&q.text);
         let mut out = Vec::new();
         self.candidates(&q, false, &[], &wanted, &mut |rel, title, body| {
-            if holds(body, &needle) || title.is_some_and(|t| holds(t, &needle)) {
+            if [Some(body), title]
+                .into_iter()
+                .flatten()
+                .any(|t| needle.find(t, 0).is_some())
+            {
                 out.push(rel.to_string());
             }
             true
@@ -189,8 +194,15 @@ impl Index {
             }
             let title: Option<String> = row.get(2)?;
             let id: i64 = row.get(0)?;
-            let text: Option<String> = body.query_row([id], |r| r.get(0)).optional()?;
-            Ok(text.is_none_or(|text| each(&rel, title.as_deref(), &text)))
+            // Read where SQLite holds it, with no copy made: copying took a fifth of the time
+            // reading every body `a` ranks took (generated vault, 2026-11-29).
+            let asked = body.query_row([id], |r| {
+                let text = r.get_ref(0)?.as_str().map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(e))
+                })?;
+                Ok(each(&rel, title.as_deref(), text))
+            });
+            Ok(asked.optional()?.unwrap_or(true))
         };
         let shown = |args: &mut Vec<Value>| {
             let all = bind(args, Value::Integer(include_ignored.into()));
@@ -430,7 +442,8 @@ impl Index {
         from: usize,
         cap: usize,
     ) -> Vec<SearchHit> {
-        phrase_hits(rel, None, body, &fold(&query::free_text(query)), from, cap)
+        let needle = Needle::new(&query::free_text(query));
+        phrase_hits(rel, None, body, &needle, from, cap)
     }
 
     /// The files whose indexed body matches at all, in `rel_path` order: the bodies
@@ -571,18 +584,18 @@ impl<'a> Lines<'a> {
     }
 }
 
-/// Every occurrence of the folded `needle` in `body` from byte `from` on as a hit of its own: the
+/// Every occurrence of `needle` in `body` from byte `from` on as a hit of its own: the
 /// line it sits on, clipped the way an exact search clips one, with that occurrence marked in it.
 /// At most `cap` rows, the occurrences past that counted onto the last row. Empty where the body
 /// holds none, and the caller keeps a row for a title that holds it then.
 ///
 /// A PDF's rows are its pages: the first occurrence on a page is its row, the next row is on a
 /// later page, and a `from` inside a page goes on from the next.
-fn phrase_hits(
+pub(super) fn phrase_hits(
     rel: &str,
     title: Option<&str>,
     body: &str,
-    needle: &str,
+    needle: &Needle,
     from: usize,
     cap: usize,
 ) -> Vec<SearchHit> {
@@ -598,10 +611,7 @@ fn phrase_hits(
         from = next_page(body, from);
     }
     // A zero-length match would never advance, so an empty query lists nothing rather than looping.
-    while let Some((start, len)) = folded_find(&body[from..], needle)
-        .map(|(at, len)| (from + at, len))
-        .filter(|&(_, len)| len > 0)
-    {
+    while let Some((start, len)) = needle.find(body, from).filter(|&(_, len)| len > 0) {
         from = match pdf {
             true => next_page(body, start),
             false => start + len,
@@ -734,6 +744,79 @@ pub(super) fn holds(hay: &str, needle: &str) -> bool {
     folded_find(hay, needle).is_some()
 }
 
+/// A query's text, folded, as the bodies it is looked for in find it: what [`folded_find`]
+/// finds, found at the regex crate's speed. `folded_find` reads a body a character at a time
+/// and folds each; a regex whose every character is the class of those folding to it skips to
+/// the places an occurrence may start, as an exact search does. `zq`, which no body of the
+/// generated vault holds, took 200 ms to look for in all of them where folding took 515 ms
+/// (AMCOMP release, 2026-11-29); the first needle of a process takes 11 ms more, folding every
+/// character once ([`folding_to`]).
+pub(super) struct Needle {
+    /// The text as [`fold`] folds it.
+    text: String,
+    /// Where an occurrence may start: each character of `text` as the characters that fold to
+    /// it, a space as a run of whitespace. `None` for a text too long for the regex crate's size
+    /// limit, which is then found as `folded_find` finds it.
+    starts: Option<Regex>,
+}
+
+impl Needle {
+    pub(super) fn new(text: &str) -> Needle {
+        let text = fold(text);
+        let mut pattern = String::new();
+        for w in text.chars() {
+            if w == ' ' {
+                pattern.push_str(r"\s+");
+                continue;
+            }
+            let chars: Vec<String> = (folding_to(w).iter())
+                .map(|c| regex::escape(&c.to_string()))
+                .collect();
+            pattern.push_str(&format!("(?:{})", chars.join("|")));
+        }
+        // Every character is escaped, so only the size limit can refuse the pattern.
+        let starts = Regex::new(&pattern).ok();
+        Needle { text, starts }
+    }
+
+    /// The first occurrence at byte `from` or after, its start and its length in bytes, as
+    /// [`folded_find`] finds it in `hay[from..]`. Where the regex starts a match, the occurrence
+    /// is read again by [`folded_prefix`], so the regex only says where to look.
+    pub(super) fn find(&self, hay: &str, from: usize) -> Option<(usize, usize)> {
+        let Some(starts) = &self.starts else {
+            let found = folded_find(&hay[from..], &self.text);
+            return found.map(|(at, len)| (from + at, len));
+        };
+        let mut from = from;
+        while let Some(m) = starts.find_at(hay, from) {
+            let at = m.start();
+            if let Some(len) = folded_prefix(&hay[at..], &self.text) {
+                return Some((at, len));
+            }
+            from = at + hay[at..].chars().next().map_or(1, char::len_utf8);
+        }
+        None
+    }
+}
+
+/// `w` and every character [`fold_char`] folds to it, found once by folding every character.
+fn folding_to(w: char) -> Vec<char> {
+    static FOLDED: OnceLock<HashMap<char, Vec<char>>> = OnceLock::new();
+    let folded = FOLDED.get_or_init(|| {
+        let mut folded: HashMap<char, Vec<char>> = HashMap::new();
+        for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
+            let to = fold_char(c);
+            if to != c {
+                folded.entry(to).or_default().push(c);
+            }
+        }
+        folded
+    });
+    let mut out = vec![w];
+    out.extend(folded.get(&w).into_iter().flatten());
+    out
+}
+
 /// The start of a body, as much as a row quotes, for a file whose title alone holds the text: an
 /// elided end is marked with an ellipsis.
 fn head(body: &str) -> String {
@@ -822,6 +905,96 @@ mod tests {
             Some((3, 8))
         );
         assert_eq!(folded_find("ÄHNLICH", &fold("ahnlich")), Some((0, 8)));
+    }
+
+    /// The regex a text is looked for by finds what [`folded_find`] finds, from every place in a
+    /// text full of what folding tells apart: accents inside and outside the Latin ranges it
+    /// folds, letters whose lowercase is no simple case fold of theirs (`İ`, the Kelvin and
+    /// Ångström signs, `ẞ`, `ſ`), runs of every kind of whitespace, and punctuation.
+    #[test]
+    fn a_needle_finds_what_folding_finds() {
+        let hay = "İstanbul KELVIN \u{212a}elvin \u{212b} Ångström Straße STRASSE ẞ ſ s ș ț ǎ Ố \
+                   a\u{2003}b a\r\nb a\t\tb a  b ab café CAFÉ cafe\u{301} 50% [[x]] -- -> end";
+        let texts = [
+            "i",
+            "k",
+            "kelvin",
+            "a",
+            "s",
+            "ss",
+            "ß",
+            "cafe",
+            "café",
+            "a b",
+            "50%",
+            "[[x",
+            "-",
+            "->",
+            "e",
+            "o",
+            "istanbul",
+            "strasse",
+            "Ångström",
+            "end",
+        ];
+        for text in texts {
+            let needle = Needle::new(text);
+            let folded = fold(text);
+            for from in (0..=hay.len()).filter(|&i| hay.is_char_boundary(i)) {
+                let want = folded_find(&hay[from..], &folded).map(|(at, len)| (from + at, len));
+                assert_eq!(needle.find(hay, from), want, "{text:?} from {from}");
+            }
+        }
+    }
+
+    /// Every character folding takes to a letter or a digit is found by it: among all the
+    /// characters below U+3000, a letter's or a digit's occurrences are the ones folding finds.
+    #[test]
+    fn every_character_folding_to_a_letter_is_found_by_it() {
+        let hay: String = (0..0x3000u32)
+            .filter_map(char::from_u32)
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let all = |find: &dyn Fn(usize) -> Option<(usize, usize)>| {
+            let (mut at, mut out) = (0, Vec::new());
+            while let Some((start, len)) = find(at) {
+                out.push(start);
+                at = start + len.max(1);
+            }
+            out
+        };
+        for w in ('a'..='z').chain('0'..='9') {
+            let needle = Needle::new(&w.to_string());
+            let found = all(&|at| needle.find(&hay, at));
+            let folded = all(&|at| {
+                folded_find(&hay[at..], &w.to_string()).map(|(start, len)| (at + start, len))
+            });
+            assert!(!found.is_empty());
+            assert_eq!(found, folded, "{w}");
+        }
+    }
+
+    /// A space in the text is any run of whitespace, of every kind there is (all below U+3100),
+    /// and nothing else.
+    #[test]
+    fn a_needles_space_is_any_run_of_whitespace() {
+        let needle = Needle::new("a b");
+        for ws in (0..0x3100).filter_map(char::from_u32) {
+            let hay = format!("a{ws}b a{ws}{ws}b");
+            let want = folded_find(&hay, "a b");
+            assert_eq!(needle.find(&hay, 0), want, "{:?}", ws);
+            assert_eq!(want.is_some(), ws.is_whitespace(), "{:?}", ws);
+        }
+    }
+
+    /// A text too long for a regex is still found, as folding finds it.
+    #[test]
+    fn a_text_past_the_regex_size_limit_is_still_found() {
+        let text = "ab".repeat(50_000);
+        let needle = Needle::new(&text);
+        assert!(needle.starts.is_none(), "the regex took it");
+        let hay = format!("x {} y", text.to_uppercase());
+        assert_eq!(needle.find(&hay, 0), Some((2, text.len())));
     }
 
     /// The query is one text (user decision 2026-11-29): a note holding its words apart is no

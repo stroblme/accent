@@ -66,6 +66,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **A query is one text and qualifiers** (user decisions 2026-11-03, 2026-11-29). `accent_core::query` reads it where the index is, the host for a remote vault, and `index::filter` turns each qualifier into a condition on the file the rows come from.
   Every token that is no qualifier is part of the text, punctuation included, in the order typed with one space between them, so a query is found whole as VS Code finds one.
   The text is found as typed, inside words too, with case and Latin diacritics folded and a space standing for any run of whitespace, so a sentence a note wraps across two lines is still found.
+  A body is searched for it with a regex in which each of its characters stands for every character folding takes to it, so a scan costs what an exact search's does, and each place the regex finds is read again by folding itself (`Needle`).
   A row is one occurrence of it, marked in its line.
   Its files come best first, and those the prefix index holds the text's words in as one phrase, its last word as the start of one, lead by an exact title and then by `bm25`, the title weighted 10 and the body 1.
   The rest follow with a title holding the text first and then the smallest file, being those the text starts mid-word in or holds no word of (`- [ ]`), and the prefix index narrows them to the files holding what follows the text's first word as a phrase, since that starts a word wherever the text is.
