@@ -290,8 +290,8 @@ impl Index {
     }
 
     /// The index at `db_path` to read alone: never made, written or brought up to date, so one
-    /// a running app keeps is left as it is (`accent --export --vault`). Refused where there is
-    /// none, or none this build reads.
+    /// a running app keeps is left as it is (`accent --export --vault`, GNOME's search). Refused
+    /// where there is none, or none this build reads. It searches as one opened to write does.
     pub fn open_read_only(db_path: &Path) -> Result<Self> {
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
         let conn = Connection::open_with_flags(db_path, flags)
@@ -303,10 +303,8 @@ impl Index {
                 db_path.display()
             )));
         }
-        Ok(Index {
-            conn,
-            unsynced: None,
-        })
+        // Writes nothing to an index that holds this build's schema, which it was just found to.
+        Self::from_conn(conn)
     }
 
     /// [`open`](Self::open), unless the index is not one this build can use: a file SQLite cannot
@@ -605,8 +603,8 @@ mod tests {
     use std::fs;
     use std::time::Instant;
 
-    /// An index read alone answers a link as the one written does, and none is made where there
-    /// is none.
+    /// An index read alone answers a link and a search as the one written does, and none is made
+    /// where there is none.
     #[test]
     fn a_read_only_index_resolves_and_makes_nothing() {
         let (vault, db) = fixture();
@@ -620,6 +618,8 @@ mod tests {
             ix.resolve_target("beta").unwrap().as_deref(),
             Some("sub/Beta.md")
         );
+        let hits = ix.search("see", 5, false).unwrap();
+        assert!(hits.iter().any(|hit| hit.rel_path == "a.md"), "{hits:?}");
         let none = db.path().join("none.db");
         assert!(Index::open_read_only(&none).is_err());
         assert!(!none.exists());

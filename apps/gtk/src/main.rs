@@ -75,6 +75,7 @@ mod replace;
 mod ring;
 mod save;
 mod scrollable;
+mod search_provider;
 mod session;
 mod settings;
 mod shell;
@@ -200,6 +201,10 @@ fn main() -> glib::ExitCode {
     // `--help` and the like are answered here, never reaching a running instance; so is an
     // export from the command line, `accent-cli mcp`'s pages among them.
     if let Some(code) = export::cli::command(std::env::args_os()) {
+        return code;
+    }
+    // GNOME Shell's search, which D-Bus starts this binary for, never reaches GTK either.
+    if let Some(code) = search_provider::command(std::env::args_os()) {
         return code;
     }
     if let Some(code) = shell::local_command_line(std::env::args_os()) {

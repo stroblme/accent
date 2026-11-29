@@ -146,9 +146,13 @@ modules:
       # Without the SDK's CFLAGS, which the C compiler for musl does not take (-fcf-protection).
       - env -u CFLAGS cargo --offline zigbuild --profile dist -p accent-cli --target $FLATPAK_ARCH-unknown-linux-musl
       - install -Dm755 target/$FLATPAK_ARCH-unknown-linux-musl/dist/accent-cli /app/lib/accent/accent-cli-$FLATPAK_ARCH
-      # Five install lines beat adding a meson build system that nothing else in the tree needs.
+      # A few install lines beat adding a meson build system that nothing else in the tree needs.
       - install -Dm755 target/dist/accent -t /app/bin
       - install -Dm644 data/io.github.stroblme.Accent.desktop -t /app/share/applications
+      # GNOME's search, which Flatpak exports switched off: Settings › Search switches it on.
+      - install -Dm644 data/io.github.stroblme.Accent.search-provider.ini -t /app/share/gnome-shell/search-providers
+      - mkdir -p /app/share/dbus-1/services
+      - sed 's|@BINDIR@|/app/bin|' data/io.github.stroblme.Accent.SearchProvider.service.in > /app/share/dbus-1/services/io.github.stroblme.Accent.SearchProvider.service
       - install -Dm644 data/io.github.stroblme.Accent.metainfo.xml -t /app/share/metainfo
       - install -Dm644 data/icons/hicolor/scalable/apps/io.github.stroblme.Accent.svg -t /app/share/icons/hicolor/scalable/apps
       - install -Dm644 data/icons/hicolor/symbolic/apps/io.github.stroblme.Accent-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps

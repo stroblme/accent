@@ -144,6 +144,12 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Pictures are found beside FILE, as for a file from outside the vaults, or with `--vault DIR` as DIR's window finds them, by their path from its root or by a bare name through the index the app keeps for it, which is read alone and never brought up to date.
   `--max-size PX` keeps a PNG's longer side within PX pixels, and pictures on the web are drawn as their boxes, since a download per export would tie what it writes to the network.
   It needs a display all the same, as GTK lays out the text it draws.
+- **GNOME's search** (user decisions 2026-11-29) is answered by `accent --search-provider`, a process of its own that owns `io.github.stroblme.Accent.SearchProvider`, never starts GTK and ends 30 s after its last answer, D-Bus starting it from the `.service` file installed beside the shell's `.ini`.
+  It asks the index of each local vault in the recent list, read alone as `--export` reads one, with the shell's terms as the Search pane's query, and keeps five files a vault.
+  A host's vault, whose index is on the host, answers nothing, and neither does an index another accent version wrote.
+  A row is the file's title or name over the line that matched, or over its vault and folder where that line only repeats the name, with the icon of its type.
+  Opening one runs `accent <vault> <file>` as a launch does, and the shell's More Results opens the app on its last vault, since no launch reaches the Search pane.
+  Flatpak exports a provider switched off, so there it is switched on in Settings › Search.
 - **A master is adopted by a command, not by `ssh -O check`**, which asks only the process on this machine: one that is up but opens no session on the host (a session too many, a login that has lapsed since, as a cluster's key unlocked for hours does) would send every one-shot to a connection of its own that `BatchMode` refuses.
   It is retired with `-O stop` — the shells it carries go on — and a fresh one dials, prompting where the attempt may, so Reconnect is a new login rather than the same failure.
 - **Remote bytes** never travel in the protocol: a reader that needs a real file `fetch`es it over the master into a cache keyed by etag — base64 through a JSON parser is neither fast nor debuggable.

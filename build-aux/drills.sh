@@ -1138,6 +1138,51 @@ drill_graph() {
 	expect graph
 }
 
+# GNOME Shell's search (`accent --search-provider`) asked as the shell asks it: the files the
+# vault's index answers, a host's address in the recent vaults answering nothing, their rows, and
+# a row opened as `accent <vault> <file>` opens it.
+drill_search_provider() {
+	cli=$(dirname "$accent")/accent-cli
+	test -x "$cli" || { echo "SKIPPED the search provider drill: no accent-cli"; return 0; }
+	command -v gdbus >/dev/null || { echo "SKIPPED the search provider drill: no gdbus"; return 0; }
+	mkdir -p "$vault/sub" "$XDG_CONFIG_HOME/accent"
+	printf '# Alpha\nThe zebrafish swims.\n' >"$vault/a.md"
+	printf '# Beta\nzebrafish again\n' >"$vault/sub/b.md"
+	"$cli" index --vault "$vault" >/dev/null 2>&1
+	printf 'recent_vaults = ["ssh://box/srv/x", "%s"]\n' "$vault" >"$XDG_CONFIG_HOME/accent/config.toml"
+	name=io.github.stroblme.Accent.SearchProvider
+	ask() {
+		method=$1
+		shift
+		gdbus call --session --dest $name --object-path /io/github/stroblme/Accent/SearchProvider \
+			--method "org.gnome.Shell.SearchProvider2.$method" "$@" |
+			sed "s|$vault|VAULT|g; s|'gicon': <'[^']*'>|'gicon': <icon>|g"
+	}
+	a="'[\"$vault\",\"a.md\"]'" b="'[\"$vault\",\"sub/b.md\"]'"
+	"$accent" --search-provider &
+	provider=$!
+	gdbus wait --session --timeout 10 $name
+	{
+		ask GetInitialResultSet '["swims"]'
+		ask GetInitialResultSet '["again"]'
+		ask GetSubsearchResultSet "[$a]" '["swims", "zebrafish"]'
+		ask GetResultMetas "[$a, $b]"
+		ask ActivateResult "$a" '["swims"]' 0
+		gdbus wait --session --timeout 30 io.github.stroblme.Accent
+	} >"$dir/provider"
+	# What the provider started, its one child.
+	app=$(cat /proc/$provider/task/*/children | tr -d ' \n')
+	echo "opened $(tr '\0' ' ' </proc/"$app"/cmdline | cut -d' ' -f2- | sed "s|$vault|VAULT|; s| $||")" \
+		>>"$dir/provider"
+	kill "$app" $provider
+	has "$dir/provider" \
+		"(['[\"VAULT\",\"a.md\"]'],)" \
+		"(['[\"VAULT\",\"sub/b.md\"]'],)" \
+		"([{'description': <'The zebrafish swims.'>, 'gicon': <icon>, 'id': <'[\"VAULT\",\"a.md\"]'>, 'name': <'Alpha'>}, {'description': <'zebrafish again'>, 'gicon': <icon>, 'id': <'[\"VAULT\",\"sub/b.md\"]'>, 'name': <'Beta'>}],)" \
+		"()" \
+		"opened VAULT a.md"
+}
+
 if [ -n "${HEADLESS_DIR-}" ]; then
 	# Inside the launch headless.sh set up for the one drill named.
 	dir=$HEADLESS_DIR vault=$HEADLESS_DIR/vault

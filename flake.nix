@@ -80,6 +80,11 @@
             postInstall = ''
               install -Dm644 data/io.github.stroblme.Accent.desktop -t $out/share/applications
               install -Dm644 data/io.github.stroblme.Accent.metainfo.xml -t $out/share/metainfo
+              install -Dm644 data/io.github.stroblme.Accent.search-provider.ini \
+                -t $out/share/gnome-shell/search-providers
+              mkdir -p $out/share/dbus-1/services
+              sed "s|@BINDIR@|$out/bin|" data/io.github.stroblme.Accent.SearchProvider.service.in \
+                > $out/share/dbus-1/services/io.github.stroblme.Accent.SearchProvider.service
               install -Dm644 data/icons/hicolor/scalable/apps/io.github.stroblme.Accent.svg \
                 -t $out/share/icons/hicolor/scalable/apps
               install -Dm644 data/icons/hicolor/symbolic/apps/io.github.stroblme.Accent-symbolic.svg \

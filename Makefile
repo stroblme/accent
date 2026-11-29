@@ -443,6 +443,12 @@ else
 	$(call INSTALL_STRIPPED,$(DIST_DIR)/accent-cli,$(DESTDIR)$(BINDIR)/accent-cli)
 	install -Dm644 data/$(APP_ID).desktop $(DESTDIR)$(DATADIR)/applications/$(APP_ID).desktop
 	install -Dm644 data/$(APP_ID).metainfo.xml $(DESTDIR)$(DATADIR)/metainfo/$(APP_ID).metainfo.xml
+	@# GNOME's search: the shell reads the provider at login, and D-Bus starts it from $(BINDIR).
+	install -Dm644 data/$(APP_ID).search-provider.ini \
+		$(DESTDIR)$(DATADIR)/gnome-shell/search-providers/$(APP_ID).search-provider.ini
+	mkdir -p $(DESTDIR)$(DATADIR)/dbus-1/services
+	sed 's|@BINDIR@|$(BINDIR)|' data/$(APP_ID).SearchProvider.service.in \
+		>$(DESTDIR)$(DATADIR)/dbus-1/services/$(APP_ID).SearchProvider.service
 	install -Dm644 data/icons/hicolor/scalable/apps/$(APP_ID).svg \
 		$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/$(APP_ID).svg
 	install -Dm644 data/icons/hicolor/symbolic/apps/$(APP_ID)-symbolic.svg \
@@ -487,6 +493,8 @@ endif
 	rm -f $(DESTDIR)$(BINDIR)/accent $(DESTDIR)$(BINDIR)/accent-cli \
 		$(DESTDIR)$(DATADIR)/applications/$(APP_ID).desktop \
 		$(DESTDIR)$(DATADIR)/metainfo/$(APP_ID).metainfo.xml \
+		$(DESTDIR)$(DATADIR)/gnome-shell/search-providers/$(APP_ID).search-provider.ini \
+		$(DESTDIR)$(DATADIR)/dbus-1/services/$(APP_ID).SearchProvider.service \
 		$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/$(APP_ID).svg \
 		$(DESTDIR)$(DATADIR)/icons/hicolor/symbolic/apps/$(APP_ID)-symbolic.svg \
 		$(DESTDIR)$(LIBDIR)/accent/$(notdir $(PDFIUM_LIB)) $(DESTDIR)$(LIBDIR)/accent/accent-cli-*

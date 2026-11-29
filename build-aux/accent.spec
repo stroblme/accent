@@ -33,4 +33,6 @@ cp -a %{pkgroot}/. %{buildroot}
 /usr/lib/accent/
 /usr/share/applications/io.github.stroblme.Accent.desktop
 /usr/share/metainfo/io.github.stroblme.Accent.metainfo.xml
+/usr/share/gnome-shell/search-providers/io.github.stroblme.Accent.search-provider.ini
+/usr/share/dbus-1/services/io.github.stroblme.Accent.SearchProvider.service
 /usr/share/icons/hicolor/*/apps/io.github.stroblme.Accent*.svg
