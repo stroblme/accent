@@ -706,7 +706,7 @@ fn filtered(text: &str, (paper, ink): Page, fill: bool) -> Option<String> {
 }
 
 /// Line art, always recoloured: the vector counterpart of a scan.
-fn svg(path: &Path) -> bool {
+pub(crate) fn svg(path: &Path) -> bool {
     extension(path) == "svg"
 }
 

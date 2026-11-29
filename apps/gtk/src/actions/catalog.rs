@@ -685,6 +685,7 @@ mod tests {
                 "win.copy-absolute-path",
                 "win.show-in-files",
                 "win.print",
+                "win.export-pdf",
                 "win.export-html"
             ]
         );

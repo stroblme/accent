@@ -43,9 +43,17 @@ pub(super) fn export(app: &Rc<App>, rel: &str, dir: &Path) {
         let print = dir.join("print.pdf");
         let _ = std::fs::remove_file(&print);
         let slices = crate::work::Slices::new();
-        let op = operation(&tab.file(), Default::default(), "print", &slices, |_, _| {})
-            .await
-            .expect("the pages drawn");
+        let setup = crate::export::page_setup(&app.config.borrow());
+        let op = operation(
+            &tab.file(),
+            Default::default(),
+            "print",
+            &setup,
+            &slices,
+            |_, _| {},
+        )
+        .await
+        .expect("the pages drawn");
         op.set_export_filename(&print);
         // From an idle, as Print… runs it: the export runs a main loop of its own.
         let ran = gio::GioFuture::new(&op, |op, _, done| {

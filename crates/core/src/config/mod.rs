@@ -25,6 +25,7 @@ git_tint = false
 follow_links_into_windows = true
 column_width = 50
 full_width_preview = true
+paper_size = "a4"
 indent_width = 4
 forward_keys_to_terminal = false
 debug_terminal = "down"
@@ -133,6 +134,19 @@ pub enum FocusMode {
     High,
 }
 
+/// The paper a note's PDF and every printout are laid out on: the locale's, or one named.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PaperSize {
+    /// The locale's, A4 or Letter as it says.
+    #[default]
+    Automatic,
+    A4,
+    Letter,
+    Legal,
+    A5,
+}
+
 /// Where a debugged program's terminal and the Debug Console open: behind the tab in front of
 /// the active pane, or in a pane split off it on a side. The keyboard stays where it was either
 /// way, so the Code pane stays up over the file being debugged.
@@ -226,6 +240,8 @@ pub struct Config {
     /// Let the preview's page fill its pane instead of taking [`Config::column_width`]'s share
     /// of it, for a note whose tables are wider than a column of prose. Off by default.
     pub full_width_preview: bool,
+    /// The paper a note's PDF and every printout are laid out on (Preferences → Paper Size).
+    pub paper_size: PaperSize,
     /// How many columns one indent is worth in a code tab: the width of a tab character, and of
     /// the run of spaces Tab writes in its place in a file whose lines show no indent of their own
     /// yet. Prose is not measured in columns and keeps GtkSourceView's own.
@@ -450,6 +466,7 @@ impl Default for Config {
             follow_links_into_windows: false,
             column_width: 50,
             full_width_preview: false,
+            paper_size: PaperSize::Automatic,
             indent_width: 4,
             forward_keys_to_terminal: false,
             debug_terminal: DebugTerminal::Same,

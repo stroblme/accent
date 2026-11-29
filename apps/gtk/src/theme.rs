@@ -168,6 +168,11 @@ pub fn paper() -> (&'static str, gdk::RGBA) {
     (VIEW_LIGHT, rgba(rgb(VIEW_LIGHT_TEXT), 1.0))
 }
 
+/// The style scheme code is coloured in on [`paper`]: Light's, whatever the theme.
+pub fn paper_scheme() -> &'static str {
+    "accent-Adwaita"
+}
+
 /// The sixteen ANSI colours on [`paper`]: the light terminal's, whatever the theme, as Solarized's
 /// are not for white paper.
 pub fn paper_palette() -> &'static [&'static str; 16] {

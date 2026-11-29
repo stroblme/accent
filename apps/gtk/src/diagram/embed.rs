@@ -51,6 +51,49 @@ pub async fn svg(
     if kept.is_some() {
         return kept;
     }
+    let (file, i) = read(path, page, web, files.as_ref()).await?;
+    let pictures = Pictures {
+        web,
+        files: files.as_ref(),
+    };
+    let slices = crate::work::Slices::new();
+    let bytes = render::svg(&file, i, Area::Drawing, pictures, &slices)
+        .await
+        .ok()?;
+    let svg: Rc<str> = String::from_utf8(bytes).ok()?.into();
+    DRAWN.with_borrow_mut(|drawn| drawn.insert(key, (stamp, svg.clone(), files)));
+    Some(svg)
+}
+
+/// The page of the diagram at `path` that [`svg`] draws, painted for paper as vectors, as a
+/// note's PDF takes it (`export::paper`); never kept.
+pub async fn drawn(
+    path: &Path,
+    page: Option<&str>,
+    web: bool,
+    files: Option<Files>,
+) -> Option<render::Drawn> {
+    let (file, i) = read(path, page, web, files.as_ref()).await?;
+    let pictures = Pictures {
+        web,
+        files: files.as_ref(),
+    };
+    let slices = crate::work::Slices::new();
+    let out = render::Out::Pdf;
+    render::draw(&file, i, Area::Drawing, pictures, out, &slices)
+        .await
+        .ok()
+}
+
+/// The diagram at `path` read on a worker and the index of its page called `page`, its first
+/// without one, its pictures on the web fetched where `web` and those it names by a path through
+/// `files`.
+async fn read(
+    path: &Path,
+    page: Option<&str>,
+    web: bool,
+    files: Option<&Files>,
+) -> Option<(File, usize)> {
     let read = path.to_path_buf();
     let file = crate::work::off_thread("diagram embed", move || {
         File::from_bytes(&std::fs::read(read).ok()?).ok()
@@ -63,20 +106,10 @@ pub async fn svg(
     if web {
         super::web::fetch(&super::web::urls(&file)).await;
     }
-    if let Some(files) = &files {
+    if let Some(files) = files {
         files.fetch(&file).await;
     }
-    let pictures = Pictures {
-        web,
-        files: files.as_ref(),
-    };
-    let slices = crate::work::Slices::new();
-    let bytes = render::svg(&file, i, Area::Drawing, pictures, &slices)
-        .await
-        .ok()?;
-    let svg: Rc<str> = String::from_utf8(bytes).ok()?.into();
-    DRAWN.with_borrow_mut(|drawn| drawn.insert(key, (stamp, svg.clone(), files)));
-    Some(svg)
+    Some((file, i))
 }
 
 /// Let go of every embed drawn with a picture the file `rel` may be now that it changed, came

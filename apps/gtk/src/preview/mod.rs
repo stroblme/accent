@@ -12,14 +12,19 @@ mod figure;
 mod find;
 mod formula;
 mod saved;
+mod sheet;
 mod table;
 mod text;
 mod view;
 
+pub(crate) use figure::Drawing;
 #[cfg(feature = "bench")]
 pub use figure::Probe;
 pub use saved::Search as SavedSearch;
+pub(crate) use sheet::{Draw, Kind, Para, Target};
+pub(crate) use table::{SheetCell, SheetTable, widths};
 pub(crate) use text::callout_icon;
+pub(crate) use view::{Boxed, Decor, Line, Room, boxes};
 
 use crate::editor::{self, Flavour};
 use accent_core::config::Config;
@@ -35,7 +40,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use text::{Facts, Href, Ink, Tags};
-use view::{Decor, PreviewView};
+use view::PreviewView;
 
 /// How long a preview out of sight is kept: short toggles and successive formulas stay warm.
 pub fn idle_for() -> Duration {
@@ -196,6 +201,8 @@ struct Page {
     defer: Cell<bool>,
     /// The tables waiting, in the page's order.
     waiting: RefCell<VecDeque<(gtk::TextChildAnchor, gtk::Widget)>>,
+    /// What a sheet ([`Preview::sheet`]) keeps; `None` for a page on screen.
+    sheet: Option<sheet::Sheet>,
     #[cfg(feature = "bench")]
     patched: Cell<(usize, usize)>,
 }
@@ -250,6 +257,7 @@ impl Preview {
                 scroller,
                 stack: frame,
             }),
+            None,
         );
         width.connect_resize(glib::clone!(
             #[weak]
@@ -283,7 +291,7 @@ impl Preview {
     pub fn inline(wiring: &Wiring) -> Preview {
         let view = PreviewView::new();
         view.add_css_class("accent-preview");
-        let page = Page::new(view, wiring, None);
+        let page = Page::new(view, wiring, None, None);
         page.set_zoom(1.0);
         page.restyle();
         Preview {
@@ -295,16 +303,27 @@ impl Preview {
 }
 
 impl Page {
-    /// The state of a page showing in `view`, standing in `frame` or inline.
-    fn new(view: PreviewView, wiring: &Wiring, frame: Option<Frame>) -> Rc<Page> {
+    /// The state of a page showing in `view`, standing in `frame` or inline, or a `sheet`.
+    fn new(
+        view: PreviewView,
+        wiring: &Wiring,
+        frame: Option<Frame>,
+        sheet: Option<sheet::Sheet>,
+    ) -> Rc<Page> {
         view.add_css_class("accent-doc");
-        let buffer = view.buffer();
+        // A sheet's text is never shown, so no view holds it: GtkTextView lays out the text it
+        // holds in idle time even when it is never shown, 10 s of the 1 MB generated note's 22 s.
+        let buffer: gtk::TextBuffer = match &sheet {
+            Some(_) => view::buffer().upcast(),
+            None => view.buffer(),
+        };
         if let Some(source) = buffer.downcast_ref::<sourceview5::Buffer>() {
             editor::sync_scheme(source);
         }
         let resolve = wiring.resolve.clone();
         let on_invert = wiring.on_invert.clone();
         let figures = figure::Figures::new(
+            sheet.is_some(),
             &view,
             move |rel: &str| resolve(rel),
             wiring.inverted.clone(),
@@ -345,9 +364,19 @@ impl Page {
             pending: Cell::new(None),
             defer: Cell::new(false),
             waiting: RefCell::default(),
+            sheet,
             #[cfg(feature = "bench")]
             patched: Cell::default(),
         });
+        // A sheet's typesetter waits for its pictures too.
+        if page.sheet.is_some() {
+            let woken = Rc::downgrade(&page);
+            page.figures.connect_landed(move || {
+                if let Some(page) = woken.upgrade() {
+                    page.wake();
+                }
+            });
+        }
         page.view.on_width(glib::clone!(
             #[weak]
             page,
@@ -555,6 +584,9 @@ impl Page {
     /// line's end for the cursor (`SPACE_FOR_CURSOR`), by which a table as wide as the rest
     /// widened the page. Before the view is laid out, the column's cap.
     fn text_width(&self) -> i32 {
+        if let Some(sheet) = &self.sheet {
+            return sheet.width;
+        }
         let column = match (self.view.width(), &self.frame) {
             (0, Some(frame)) => frame
                 .clamp
@@ -618,9 +650,8 @@ impl Page {
         }
         editor::refont(&self.view);
         self.px.set(font_px(&font, zoom));
-        let context = self.view.pango_context();
         self.tags
-            .resize(self.px.get(), self.view.left_margin(), &context);
+            .resize(self.px.get(), self.view.left_margin(), &self.context());
         self.set_clamp();
         text::resize(self);
         table::set_width(self);
@@ -628,17 +659,38 @@ impl Page {
         formula::resize(self);
     }
 
+    /// What the tags measure their font in: a sheet's own context, else the view's.
+    fn context(&self) -> gtk::pango::Context {
+        match &self.sheet {
+            Some(sheet) => sheet.context.clone(),
+            None => self.view.pango_context(),
+        }
+    }
+
     fn restyle(&self) -> bool {
-        let dark = adw::StyleManager::default().is_dark();
-        let fg = self.view.color();
-        let (page, accent) = (
-            crate::highlight::page(dark),
-            crate::highlight::text_accent(),
-        );
+        let style = adw::StyleManager::default();
+        let (fg, page, accent) = match &self.sheet {
+            // Paper's white and dark ink whatever the theme, the links in the accent as the HTML
+            // page has them (`export::css`).
+            Some(_) => {
+                let (bg, fg) = crate::theme::paper();
+                let bg = gdk::RGBA::parse(bg).unwrap_or(gdk::RGBA::WHITE);
+                (fg, bg, style.accent_color_rgba())
+            }
+            None => (
+                self.view.color(),
+                crate::highlight::page(style.is_dark()),
+                crate::highlight::text_accent(),
+            ),
+        };
         self.ink.fg.set(fg);
         self.ink.page.set(page);
         self.ink.accent.set(accent);
         self.tags.restyle(&self.ink);
+        // On paper a tag is text, as a link into the vault is (DESIGN.md, Preview).
+        if self.sheet.is_some() {
+            self.tags.hashtag.set_foreground_rgba(None);
+        }
         self.view.set_decor(Decor {
             code: self.tags.codeblock.clone(),
             quote: self.tags.quote.clone(),
@@ -710,6 +762,9 @@ impl Page {
     /// An inline page shows its source as plain text instead, having no room for a failure page.
     fn fail(self: &Rc<Self>, why: &str) {
         let Some(frame) = &self.frame else {
+            if let Some(sheet) = &self.sheet {
+                sheet.failed.replace(Some(why.to_string()));
+            }
             tracing::warn!("preview: cannot render a cell: {why}");
             let text = self.note.borrow().1.clone();
             self.clear();
@@ -896,10 +951,11 @@ impl Page {
     fn settle(self: &Rc<Self>) {
         self.settled.set(true);
         code::settled();
-        if self.frame.is_none() {
+        if self.frame.is_none() && self.sheet.is_none() {
             text::collapse_top(self);
             self.trim();
         }
+        self.wake();
         if let Some(hook) = self.settled_hook.get() {
             hook();
         }
@@ -1048,6 +1104,19 @@ impl Page {
         let text = self.note.borrow().1.clone();
         if let Some(tasks) = self.task_hook.get().filter(|tasks| (tasks.live)()) {
             (tasks.flip)(&text, line);
+        }
+    }
+
+    /// Where `href` goes on paper: out of the vault, or to an anchor on the page; `None` for the
+    /// rest, which paper shows as text (DESIGN.md, Preview).
+    fn paper_target(&self, href: &Href) -> Option<Target> {
+        let (click, uri) = self.route(href);
+        match click {
+            Click::Leave => Some(Target::Uri(uri)),
+            Click::Scroll => uri
+                .split_once('#')
+                .map(|(_, id)| Target::Anchor(markdown::percent_decode(id))),
+            _ => None,
         }
     }
 

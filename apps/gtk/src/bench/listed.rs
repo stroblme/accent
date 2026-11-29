@@ -2,9 +2,8 @@
 
 use super::*;
 
-/// Commands that mean something over a PDF alone.
-const PDF_ONLY: [&str; 8] = [
-    "win.export-pdf",
+/// Commands that mean something over a PDF alone; Export as PDF… is a note's too.
+const PDF_ONLY: [&str; 7] = [
     "win.pdf-fit-width",
     "win.pdf-next-page",
     "win.pdf-add-page-after",

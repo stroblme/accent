@@ -17,7 +17,7 @@ glib::wrapper! {
 }
 
 /// What the view paints under the lines tagged with one of its tags, and in which colours.
-pub struct Decor {
+pub(crate) struct Decor {
     pub code: gtk::TextTag,
     pub quote: gtk::TextTag,
     pub callout: gtk::TextTag,
@@ -46,13 +46,18 @@ type Follow = Box<dyn Fn(&Href)>;
 const BAR: f32 = 3.0;
 const ROUND: f32 = 6.0;
 
+/// A page's buffer: no undo, no bracket matching.
+pub(super) fn buffer() -> sourceview5::Buffer {
+    let buffer = sourceview5::Buffer::new(None);
+    buffer.set_enable_undo(false);
+    buffer.set_highlight_matching_brackets(false);
+    buffer
+}
+
 impl PreviewView {
     pub(super) fn new() -> PreviewView {
-        let buffer = sourceview5::Buffer::new(None);
-        buffer.set_enable_undo(false);
-        buffer.set_highlight_matching_brackets(false);
         glib::Object::builder()
-            .property("buffer", &buffer)
+            .property("buffer", buffer())
             .property("editable", false)
             .property("cursor-visible", false)
             .property("wrap-mode", gtk::WrapMode::WordChar)
@@ -62,6 +67,10 @@ impl PreviewView {
     pub(super) fn set_decor(&self, decor: Decor) {
         *self.imp().decor.borrow_mut() = Some(decor);
         self.queue_draw();
+    }
+
+    pub(super) fn decor(&self) -> std::cell::Ref<'_, Option<Decor>> {
+        self.imp().decor.borrow()
     }
 
     /// What Copy writes for the selection in place of GTK's text, `None` for GTK's own.
@@ -87,7 +96,7 @@ impl PreviewView {
     }
 
     /// Paint the decorations of the lines on screen: a block's run of lines under one tag is one
-    /// box.
+    /// box ([`boxes`]).
     fn decorate(&self, snapshot: &gtk::Snapshot) {
         let decor = self.imp().decor.borrow();
         let Some(decor) = decor.as_ref() else {
@@ -100,71 +109,139 @@ impl PreviewView {
         );
         let (mut line, _) = self.line_at_y(visible.y());
         line.set_line_offset(0);
-        // The run being gathered: which tag, from which y to which.
-        let mut run: Option<(usize, i32, i32)> = None;
-        let paint = |(kind, top, bottom): (usize, i32, i32)| {
+        let mut lines = Vec::new();
+        loop {
+            let (y, height) = self.line_yrange(&line);
+            lines.push(decor.line(&line, f64::from(y), f64::from(height)));
+            if y > visible.y() + visible.height() || !line.forward_line() {
+                break;
+            }
+        }
+        for (kind, top, bottom) in boxes(lines, decor.room()) {
             let (top, height) = (top as f32, (bottom - top) as f32);
             match kind {
-                0 => {
+                Boxed::Code => {
                     let rect = graphene::Rect::new(left, top, right - left, height);
                     rounded(snapshot, &rect, [ROUND; 4], &decor.surface);
                 }
-                1 => {
+                Boxed::Quote => {
                     let rect = graphene::Rect::new(left, top, BAR, height);
                     snapshot.append_color(&decor.accent, &rect);
                 }
-                2 => {
+                Boxed::Callout => {
                     let rect = graphene::Rect::new(left, top, right - left, height);
                     rounded(snapshot, &rect, [0.0, ROUND, ROUND, 0.0], &decor.surface);
                     let bar = graphene::Rect::new(left, top, BAR, height);
                     snapshot.append_color(&decor.accent, &bar);
                 }
-                _ => {
+                Boxed::Rule => {
                     let y = top + height / 2.0;
                     let rect = graphene::Rect::new(left, y.round(), right - left, 1.0);
                     snapshot.append_color(&decor.line, &rect);
                 }
             }
-        };
-        let tags = [&decor.code, &decor.quote, &decor.callout, &decor.rule];
-        // Whether the run ended with its block: two code blocks a blank line apart are two boxes.
-        let mut ended = false;
-        loop {
-            let (y, height) = self.line_yrange(&line);
-            let kind = tags.iter().position(|tag| line.has_tag(*tag));
-            let has = |tag: &gtk::TextTag| line.has_tag(tag);
-            // A code block's box holds PAD of its first and last lines' room, a callout's all of its
-            // title's room above and its last line's but the gap below; other boxes end at their
-            // text, the gap below their block outside them; a rule's line is all its own.
-            let top = match has(&decor.fence_top) {
-                true => y + decor.fence_top.pixels_above_lines() - PAD,
-                false => y,
-            };
-            let bottom = if has(&decor.fence_bottom) {
-                y + height - decor.fence_bottom.pixels_below_lines() + PAD
-            } else if has(&decor.callout_end) || (has(&decor.gap) && kind.is_some_and(|k| k < 3)) {
-                y + height - decor.gap.pixels_below_lines()
-            } else {
-                y + height
-            };
-            run = match (run, kind) {
-                (Some((k, start, _)), Some(now)) if k == now && !ended => Some((k, start, bottom)),
-                (run, kind) => {
-                    if let Some(run) = run {
-                        paint(run);
-                    }
-                    kind.map(|k| (k, top, bottom))
-                }
-            };
-            ended = has(&decor.gap) || has(&decor.fence_bottom) || has(&decor.callout_end);
-            if y > visible.y() + visible.height() || !line.forward_line() {
-                break;
-            }
-        }
-        if let Some(run) = run {
-            paint(run);
         }
     }
+}
+
+/// The boxes the view paints under a block's lines.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Boxed {
+    Code,
+    Quote,
+    Callout,
+    Rule,
+}
+
+/// A line as its decoration reads it: the box it is in, where its room starts and how tall it
+/// is, and which of the tags that bound a box it has.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Line {
+    pub kind: Option<Boxed>,
+    pub y: f64,
+    pub height: f64,
+    pub fence_top: bool,
+    pub fence_bottom: bool,
+    pub callout_end: bool,
+    pub gap: bool,
+}
+
+/// The room the bounding tags hold: above a code block's first line, below its last, and below a
+/// block's last line.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Room {
+    pub fence_top: f64,
+    pub fence_bottom: f64,
+    pub gap: f64,
+}
+
+impl Decor {
+    /// `at`'s line, at `y` and `height`, as [`boxes`] reads it.
+    pub(crate) fn line(&self, at: &gtk::TextIter, y: f64, height: f64) -> Line {
+        let kinds = [
+            (&self.code, Boxed::Code),
+            (&self.quote, Boxed::Quote),
+            (&self.callout, Boxed::Callout),
+            (&self.rule, Boxed::Rule),
+        ];
+        Line {
+            kind: kinds
+                .into_iter()
+                .find(|(t, _)| at.has_tag(*t))
+                .map(|(_, k)| k),
+            y,
+            height,
+            fence_top: at.has_tag(&self.fence_top),
+            fence_bottom: at.has_tag(&self.fence_bottom),
+            callout_end: at.has_tag(&self.callout_end),
+            gap: at.has_tag(&self.gap),
+        }
+    }
+
+    pub(crate) fn room(&self) -> Room {
+        Room {
+            fence_top: f64::from(self.fence_top.pixels_above_lines()),
+            fence_bottom: f64::from(self.fence_bottom.pixels_below_lines()),
+            gap: f64::from(self.gap.pixels_below_lines()),
+        }
+    }
+}
+
+/// The boxes under `lines`, in order, each its kind, top and bottom: a block's run of lines in one
+/// kind is one box. A code block's box holds PAD of its first and last lines' room, a callout's all
+/// of its title's room above and its last line's but the gap below; other boxes end at their text,
+/// the gap below their block outside them; a rule's line is all its own.
+pub(crate) fn boxes(lines: impl IntoIterator<Item = Line>, room: Room) -> Vec<(Boxed, f64, f64)> {
+    let pad = f64::from(PAD);
+    let mut out = Vec::new();
+    let mut run: Option<(Boxed, f64, f64)> = None;
+    // Whether the run ended with its block: two code blocks a blank line apart are two boxes.
+    let mut ended = false;
+    for line in lines {
+        let (y, height) = (line.y, line.height);
+        let top = match line.fence_top {
+            true => y + room.fence_top - pad,
+            false => y,
+        };
+        let boxed = line.kind.is_some_and(|k| k != Boxed::Rule);
+        let bottom = if line.fence_bottom {
+            y + height - room.fence_bottom + pad
+        } else if line.callout_end || (line.gap && boxed) {
+            y + height - room.gap
+        } else {
+            y + height
+        };
+        run = match (run, line.kind) {
+            (Some((k, start, _)), Some(now)) if k == now && !ended => Some((k, start, bottom)),
+            (run, kind) => {
+                out.extend(run);
+                kind.map(|k| (k, top, bottom))
+            }
+        };
+        ended = line.gap || line.fence_bottom || line.callout_end;
+    }
+    out.extend(run);
+    out
 }
 
 /// `rect` filled in `colour` with corners rounded by `radii` (top left, top right, bottom right,
@@ -188,7 +265,7 @@ mod imp {
 
     #[derive(Default)]
     pub struct PreviewView {
-        pub decor: RefCell<Option<Decor>>,
+        pub(super) decor: RefCell<Option<Decor>>,
         pub copy: RefCell<Option<Copy>>,
         pub on_width: RefCell<Option<Width>>,
         pub(super) follow: RefCell<Option<Follow>>,
@@ -238,4 +315,62 @@ mod imp {
     }
 
     impl sourceview5::subclass::prelude::ViewImpl for PreviewView {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(kind: Option<Boxed>, y: f64) -> Line {
+        Line {
+            kind,
+            y,
+            height: 10.0,
+            ..Line::default()
+        }
+    }
+
+    /// A code block's run is one box holding PAD of its fences' room; a quote right under it in
+    /// another block is a box of its own, its gap outside it; a rule is its line.
+    #[test]
+    fn a_run_of_lines_in_one_kind_is_one_box() {
+        let room = Room {
+            fence_top: 20.0,
+            fence_bottom: 30.0,
+            gap: 8.0,
+        };
+        let code = Some(Boxed::Code);
+        let lines = [
+            Line {
+                fence_top: true,
+                ..line(code, 0.0)
+            },
+            line(code, 10.0),
+            Line {
+                fence_bottom: true,
+                ..line(code, 20.0)
+            },
+            line(Some(Boxed::Quote), 30.0),
+            Line {
+                gap: true,
+                ..line(Some(Boxed::Quote), 40.0)
+            },
+            line(None, 50.0),
+            line(Some(Boxed::Rule), 60.0),
+            Line {
+                fence_top: true,
+                ..line(code, 70.0)
+            },
+        ];
+        let pad = f64::from(PAD);
+        assert_eq!(
+            boxes(lines, room),
+            vec![
+                (Boxed::Code, 20.0 - pad, 30.0 - 30.0 + pad),
+                (Boxed::Quote, 30.0, 42.0),
+                (Boxed::Rule, 60.0, 70.0),
+                (Boxed::Code, 70.0 + 20.0 - pad, 80.0),
+            ]
+        );
+    }
 }

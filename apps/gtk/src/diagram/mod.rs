@@ -16,7 +16,7 @@ mod input;
 pub mod label;
 mod layers;
 mod link;
-mod paint;
+pub(crate) mod paint;
 mod props;
 pub(crate) mod render;
 mod sharp;

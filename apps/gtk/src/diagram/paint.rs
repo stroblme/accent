@@ -986,7 +986,7 @@ pub fn outline(
 /// `texture` over `dest` on `cr` as its own pixels, which a PDF or an SVG keeps as they are and
 /// scales as it is viewed or printed: GSK's scaled texture would put it in at the frame's
 /// resolution, three pixels a unit (`render::DETAIL`), nine times a picture's own at its size.
-fn own_pixels(cr: &cairo::Context, texture: &gdk::Texture, dest: &Rect) {
+pub(crate) fn own_pixels(cr: &cairo::Context, texture: &gdk::Texture, dest: &Rect) {
     let (w, h) = (texture.width(), texture.height());
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h);
     let Some(mut surface) = surface.ok().filter(|_| dest.w > 0.0 && dest.h > 0.0) else {

@@ -1,7 +1,7 @@
 //! A note or a notebook as one self-contained HTML page (DESIGN.md, Preview and Notebook): core
 //! writes the body, this puts in its pictures and the paper stylesheet. Export as HTML… writes it
-//! where the chooser says; Print… and Open in Browser hand it to the system browser, whose print
-//! dialog prints it.
+//! where the chooser says; Open in Browser and a notebook's Print… hand it to the system browser,
+//! whose print dialog prints it.
 
 use super::*;
 use crate::assets;
@@ -55,6 +55,17 @@ impl Paper {
         Some(Ok(Paper { rel, body }))
     }
 
+    /// A note's path and text, as its paper takes them; `None` for a notebook.
+    pub(crate) fn note(&self) -> Option<super::paper::Note<'_>> {
+        match &self.body {
+            Body::Note(_, text) => Some(super::paper::Note {
+                rel: &self.rel,
+                text,
+            }),
+            Body::Notebook(_) => None,
+        }
+    }
+
     /// The page's body, as core writes it.
     fn body(self) -> String {
         match self.body {
@@ -93,14 +104,14 @@ impl App {
             format!("export {name}"),
             move |_| async move {
                 let html = page(&app, paper, Csp::File).await?;
-                written(dest, html).await?;
+                written(dest, html.into_bytes()).await?;
                 Ok(Some(format!("Exported {name}")))
             },
         );
     }
 
-    /// Print… and Open in Browser: the page of `paper` written to the cache and opened in the
-    /// system browser, then `said` in a toast.
+    /// Open in Browser and a notebook's Print…: the page of `paper` written to the cache and opened
+    /// in the system browser, then `said` in a toast.
     pub(crate) fn open_in_browser(self: &Rc<Self>, paper: Paper, said: Option<&'static str>) {
         let rel = paper.rel.clone();
         let name = doc::file_name(&rel).to_string();
@@ -111,7 +122,7 @@ impl App {
             move |_| async move {
                 let html = page(&app, paper, Csp::Browser).await?;
                 let file = browser_file(&rel);
-                written(file.clone(), html).await?;
+                written(file.clone(), html.into_bytes()).await?;
                 launch(&app.window, &file).await?;
                 Ok(said.map(str::to_string))
             },
@@ -161,13 +172,13 @@ pub(crate) async fn page_of(
     .ok_or_else(stopped)
 }
 
-/// Write `html` to `dest` on a worker.
-async fn written(dest: PathBuf, html: String) -> Result<(), String> {
+/// Write `bytes` to `dest` on a worker.
+pub(super) async fn written(dest: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
     let write = move || {
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        accent_core::fs::write_bytes(&dest, html.as_bytes(), None).map_err(std::io::Error::other)
+        accent_core::fs::write_bytes(&dest, &bytes, None).map_err(std::io::Error::other)
     };
     match crate::work::off_thread("export", write).await {
         Some(Ok(_)) => Ok(()),

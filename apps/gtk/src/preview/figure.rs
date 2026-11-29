@@ -13,6 +13,7 @@ use super::Page;
 use super::text::{Href, Ink, Object, Writer};
 use crate::assets::{self, Resolve};
 use crate::diagram::files::Files;
+use crate::diagram::render;
 use crate::look::{self, Look};
 use accent_core::markdown::{self, percent_encode};
 use gtk::prelude::*;
@@ -82,16 +83,15 @@ fn picture(w: &mut Writer, uri: &str, name: &str, source: String, kind: &str) {
     let figure = Figure::new(uri, page.ink.clone());
     figure.fit(page.zoom.get(), page.text_width());
     page.figures.0.show(&figure, page);
-    // A picture in a link is not underlined, as a browser underlines none.
-    let link = w.tags.iter().position(|t| *t == page.tags.link);
-    if let Some(i) = link {
-        w.tags.remove(i);
-    }
+    // A picture in a link is not underlined, as a browser underlines none; on a sheet a link
+    // into the vault is in the tag's look ([`Writer::open_link`]).
+    let link = (w.tags.iter()).position(|t| *t == page.tags.link || *t == page.tags.hashtag);
+    let link = link.map(|i| (i, w.tags.remove(i)));
     w.push(&page.figures.solid(page));
     w.paintable(&figure, 0, Object::new(format!("{kind} {name}"), source));
     w.pop();
-    if let Some(i) = link {
-        w.tags.insert(i, page.tags.link.clone());
+    if let Some((i, tag)) = link {
+        w.tags.insert(i, tag);
     }
 }
 
@@ -218,6 +218,8 @@ struct Loaded {
     key: Option<String>,
     path: Option<PathBuf>,
     shown: Option<(look::Shown, gdk::Paintable)>,
+    /// A sheet's diagram, painted as vectors in its place.
+    drawn: Option<Rc<render::Drawn>>,
     /// The zoom an SVG was drawn for.
     zoom: f64,
 }
@@ -248,6 +250,8 @@ const READING: usize = 2;
 pub(super) struct Figures(Rc<State>);
 
 struct State {
+    /// Whether the page is a sheet, whose pictures are read for paper.
+    sheet: bool,
     resolve: Arc<Resolve>,
     inverted: Keys,
     web: Keys,
@@ -266,6 +270,8 @@ struct State {
     figures: RefCell<Vec<glib::WeakRef<Figure>>>,
     /// Line height 1 for a picture or a formula: the prose's 1.6 would lead its whole height.
     solid: OnceCell<gtk::TextTag>,
+    /// Told each time a read lands, which a sheet waits on.
+    landed: RefCell<Option<Box<dyn Fn()>>>,
     #[cfg(feature = "bench")]
     reads: Cell<u32>,
 }
@@ -273,8 +279,10 @@ struct State {
 impl Figures {
     /// The pictures of the page `view` shows, found through `resolve` and drawn as `inverted` and
     /// `web` say (the window's keys); Invert Image Colours hands `on_invert` a picture's key, and
-    /// Copy Image puts one on `view`'s clipboard ([`State::copy`]).
+    /// Copy Image puts one on `view`'s clipboard ([`State::copy`]). A `sheet`'s are read for
+    /// paper: each file as it is, a raster at its own pixels and a diagram as vectors.
     pub(super) fn new(
+        sheet: bool,
         view: &impl IsA<gtk::Widget>,
         resolve: impl Fn(&str) -> Option<(String, PathBuf)> + Send + Sync + 'static,
         inverted: Keys,
@@ -293,6 +301,7 @@ impl Figures {
         actions.add_action(&copy);
         view.insert_action_group("preview", Some(&actions));
         let state = Rc::new(State {
+            sheet,
             resolve: Arc::new(resolve),
             inverted,
             web,
@@ -305,6 +314,7 @@ impl Figures {
             need: Cell::new(0),
             figures: RefCell::default(),
             solid: OnceCell::new(),
+            landed: RefCell::default(),
             #[cfg(feature = "bench")]
             reads: Cell::new(0),
         });
@@ -333,6 +343,16 @@ impl Figures {
                 tag
             })
             .clone()
+    }
+
+    /// Whether no picture is being read or waits to be.
+    pub(super) fn idle(&self) -> bool {
+        self.0.loading.borrow().is_empty()
+    }
+
+    /// Call `f` each time a read lands.
+    pub(super) fn connect_landed(&self, f: impl Fn() + 'static) {
+        self.0.landed.replace(Some(Box::new(f)));
     }
 }
 
@@ -377,7 +397,24 @@ impl State {
     /// already, and show it in every picture of it once read.
     fn load(self: &Rc<Self>, uri: String, page: &Page, original: Option<look::Decoded>) {
         self.need.set(need(page));
-        let read = Read {
+        let read = match self.sheet {
+            // Paper's: the file as it is, whatever the reader inverted, and every pixel of it.
+            true => Read {
+                look: Look::paper(),
+                inverted: HashSet::new(),
+                scale: 1,
+                zoom: 1.0,
+                fit: None,
+                ..self.read(uri, page)
+            },
+            false => self.read(uri, page),
+        };
+        self.queue(read, original);
+    }
+
+    /// How the screen reads `uri` for `page`.
+    fn read(&self, uri: String, page: &Page) -> Read {
+        Read {
             uri,
             note: page.note.borrow().0.clone(),
             resolve: self.resolve.clone(),
@@ -386,9 +423,8 @@ impl State {
             web: self.web.borrow().clone(),
             scale: page.view.scale_factor(),
             zoom: page.zoom.get().max(1.0),
-            fit: self.need.get(),
-        };
-        self.queue(read, original);
+            fit: Some(self.need.get()),
+        }
     }
 
     /// Give `read` a ticket and its turn.
@@ -412,7 +448,7 @@ impl State {
             if self.loading.borrow().get(&read.uri) != Some(&ticket) {
                 continue;
             }
-            read.fit = self.need.get();
+            read.fit = read.fit.map(|_| self.need.get());
             self.reading.set(self.reading.get() + 1);
             let state = Rc::downgrade(self);
             glib::spawn_future_local(async move {
@@ -479,6 +515,9 @@ impl State {
         if loaded.short_of(self.need.get()) {
             self.queue(again, None);
         }
+        if let Some(landed) = self.landed.borrow().as_ref() {
+            landed();
+        }
     }
 }
 
@@ -493,8 +532,9 @@ struct Read {
     web: HashSet<String>,
     scale: i32,
     zoom: f64,
-    /// The device pixels across the column, which a raster is reduced to ([`look::show`]).
-    fit: i32,
+    /// The device pixels across the column, which a raster is reduced to ([`look::show`]); `None`
+    /// for paper, which draws a diagram as vectors too.
+    fit: Option<i32>,
 }
 
 impl Read {
@@ -518,7 +558,7 @@ impl Read {
             let (key, path) = assets::asset_of(&*resolve, &note, &uri)?;
             let inverted = inverted.contains(&key);
             let shown = (!accent_core::path::is_diagram(&key))
-                .then(|| look::show(&path, original, look, inverted, scale, zoom, Some(fit)).ok());
+                .then(|| look::show(&path, original, look, inverted, scale, zoom, fit).ok());
             Some((key, path, inverted, shown))
         });
         let Some(Some((key, path, inverted, shown))) = file.await else {
@@ -527,12 +567,24 @@ impl Read {
                 ..Loaded::default()
             };
         };
+        let web = web.contains(&key);
+        if fit.is_none() && shown.is_none() {
+            let files = Some(Files::new(resolver, &key));
+            let drawn = crate::diagram::embed::drawn(&path, page.as_deref(), web, files).await;
+            return Loaded {
+                key: Some(key),
+                path: Some(path),
+                drawn: drawn.map(Rc::new),
+                zoom,
+                ..Loaded::default()
+            };
+        }
         let shown = match shown {
             Some(shown) => shown,
             None => {
                 let files = Some(Files::new(resolver, &key));
                 let page = page.as_deref();
-                match crate::diagram::embed::svg(&path, page, web.contains(&key), files).await {
+                match crate::diagram::embed::svg(&path, page, web, files).await {
                     Some(svg) => {
                         let svg = svg.to_string();
                         let drawn = crate::work::off_thread("diagram picture", move || {
@@ -551,6 +603,7 @@ impl Read {
                 let paintable = s.paintable();
                 (s, paintable)
             }),
+            drawn: None,
             zoom,
         }
     }
@@ -600,6 +653,34 @@ impl Figure {
         }
         imp.loaded.replace(Some(loaded));
     }
+
+    /// What paper draws in its place (`export::paper`).
+    pub(super) fn drawing(&self) -> Drawing {
+        let loaded = self.imp().loaded.borrow();
+        let Some(loaded) = loaded.as_deref() else {
+            return Drawing::Missing;
+        };
+        if let Some(drawn) = &loaded.drawn {
+            return Drawing::Diagram(drawn.clone());
+        }
+        match (&loaded.shown, &loaded.path) {
+            (Some(_), Some(path)) if look::svg(path) => Drawing::Svg(path.clone()),
+            (Some((shown, _)), _) => Drawing::Raster(shown.texture.clone()),
+            _ => Drawing::Missing,
+        }
+    }
+}
+
+/// What paper draws for a picture.
+pub(crate) enum Drawing {
+    /// A raster at its own pixels: a still, or an animation's first frame.
+    Raster(gdk::Texture),
+    /// An SVG file, drawn as vectors.
+    Svg(PathBuf),
+    /// A diagram's page, painted as vectors.
+    Diagram(Rc<render::Drawn>),
+    /// No such file, or one that does not read: the missing-image sign, as the screen draws it.
+    Missing,
 }
 
 mod imp {
@@ -635,6 +716,9 @@ mod imp {
                     f64::from(p.intrinsic_width()),
                     f64::from(p.intrinsic_height()),
                 ),
+                Some(Loaded {
+                    drawn: Some(drawn), ..
+                }) => (drawn.area.w, drawn.area.h),
                 Some(_) => (MISSING, MISSING),
             };
             let (zoom, width) = self.fit.get();

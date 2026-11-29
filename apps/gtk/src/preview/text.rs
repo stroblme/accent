@@ -299,7 +299,7 @@ fn marker_layout(context: &pango::Context, font: &pango::FontDescription) -> pan
 /// pixels, which a margin is.
 fn size_hang(page: &Page, hang: &gtk::TextTag, depth: usize, marker: &str) {
     let px = page.px.get();
-    let context = page.view.pango_context();
+    let context = page.context();
     let mut font = context.font_description().unwrap_or_default();
     font.set_absolute_size(px * f64::from(pango::SCALE));
     let layout = marker_layout(&context, &font);
@@ -407,6 +407,14 @@ impl Glyph {
         let _ = glyph.imp().ink.set(ink);
         glyph.fit(px);
         glyph
+    }
+
+    /// The callout icon it draws, `None` for a task's box.
+    pub(super) fn icon(&self) -> Option<&'static str> {
+        match self.imp().mark.get() {
+            Mark::Icon(name) => Some(name),
+            Mark::Task(_) => None,
+        }
     }
 
     /// Size it for the prose's size `px`; how far it reached below the baseline before, and
@@ -1007,12 +1015,19 @@ impl Writer<'_> {
 
     /// `widget` on a line of its own.
     pub fn widget(&mut self, widget: &impl IsA<gtk::Widget>, object: Object) {
+        let anchor = self.anchor(object);
+        self.page.attach(widget.upcast_ref(), &anchor);
+    }
+
+    /// A child anchor on a line of its own, for a widget, or for a sheet's table, which the
+    /// typesetter lays out in its place.
+    pub fn anchor(&mut self, object: Object) -> gtk::TextChildAnchor {
         self.newline();
         let anchor = self.page.buffer.create_child_anchor(self.at);
-        self.page.attach(widget.upcast_ref(), &anchor);
         self.facts.objects.push(object);
         self.line_start = false;
         self.newline();
+        anchor
     }
 
     /// Whether the writer is inside a table cell, which holds text alone.
@@ -1029,9 +1044,14 @@ impl Writer<'_> {
         if let Some(cell) = self.cell() {
             cell.open_link(href.clone());
         }
-        self.links.push((self.offset(), href));
         let page = self.page;
-        self.push(&page.tags.link);
+        // On paper a link into the vault is text (DESIGN.md, Preview).
+        let tag = match page.sheet.is_some() && page.paper_target(&href).is_none() {
+            true => &page.tags.hashtag,
+            false => &page.tags.link,
+        };
+        self.links.push((self.offset(), href));
+        self.push(tag);
     }
 
     pub fn close_link(&mut self) {
@@ -1150,6 +1170,13 @@ impl Writer<'_> {
         last.backward_char();
         last.set_line_offset(0);
         buffer.apply_tag(&tags.fence_bottom, &last, self.at);
+    }
+
+    /// A code block in `lang` from here, which its end closes.
+    fn open_code(&mut self, lang: &str) {
+        let page = self.page;
+        self.push(&page.tags.codeblock);
+        self.code = Some((lang.to_string(), self.offset()));
     }
 
     fn html(&mut self, html: &str) {
@@ -1275,12 +1302,19 @@ impl Writer<'_> {
                 self.pop();
             }
             // Its query under a caption, as a mermaid fence's source is, and its rows under that
-            // (`saved`); the code block's end, which closes it, takes the caption off.
+            // (`saved`); the code block's end, which closes it, takes the caption off. On paper
+            // its query is code under the caption, as the HTML page has it.
             Node::SavedSearch { query, limit } => {
                 self.newline();
                 self.push(&tags.caption);
-                self.text(&format!("Saved search · {query}"));
-                saved::insert(self, query, *limit);
+                if page.sheet.is_none() {
+                    self.text(&format!("Saved search · {query}"));
+                    return saved::insert(self, query, *limit);
+                }
+                self.text("Saved search\n");
+                self.pop();
+                self.open_code("search");
+                self.text(query);
             }
         }
     }
@@ -1319,8 +1353,7 @@ impl Writer<'_> {
                     self.text("Mermaid diagram\n");
                     self.pop();
                 }
-                self.push(&tags.codeblock);
-                self.code = Some((lang.to_string(), self.offset()));
+                self.open_code(lang);
             }
             Event::Start(Cm::HtmlBlock) => self.html = Some(String::new()),
             Event::Start(Cm::List(first)) => {

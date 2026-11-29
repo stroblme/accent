@@ -74,6 +74,7 @@ fn config_roundtrip_parses_the_documented_example() {
     assert!(c.follow_links_into_windows);
     assert_eq!(c.column_width, 50);
     assert!(c.full_width_preview);
+    assert_eq!(c.paper_size, PaperSize::A4);
     assert_eq!(c.indent_width, 4);
     assert!(!c.forward_keys_to_terminal);
     assert_eq!(c.debug_terminal, DebugTerminal::Down);

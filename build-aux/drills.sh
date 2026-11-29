@@ -683,7 +683,7 @@ drill_diagram_render() {
 # `accent --export` of a diagram of two pages: a PDF of both beside it, an SVG of its first page
 # named after the page, its second as a PNG at most 64 px wide, the same from stdin to stdout, and
 # a page it does not have refused. Then a note as HTML with its picture, found beside it and from
-# the root of the vault `--vault` names, and refused as a PDF.
+# the root of the vault `--vault` names, and as a PDF, a notebook's PDF refused.
 drill_export() {
 	cat >"$vault/two.drawio" <<'EOF'
 <mxfile><diagram name="First" id="1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
@@ -718,11 +718,46 @@ EOF
 	timeout 60 "$accent" --export "$vault/sub/deep.md" --vault "$vault"
 	grep -q ' src="data:image/png;base64,' "$vault/note.html"
 	grep -q ' src="data:image/png;base64,' "$vault/sub/deep.html"
-	if timeout 60 "$accent" --export "$vault/note.md" --format pdf 2>"$dir/pdf"; then
-		echo "a note exported as a PDF"
+	timeout 60 "$accent" --export "$vault/note.md" --format pdf
+	timeout 60 "$accent" --export "$vault/sub/deep.md" --vault "$vault" -o "$dir/deep.pdf"
+	if command -v pdfinfo >/dev/null; then
+		pdfinfo "$vault/note.pdf" | grep -qx 'Pages: *1'
+		pdfinfo "$dir/deep.pdf" | grep -qx 'Title: *Deep'
+	else
+		head -c 5 "$vault/note.pdf" | grep -qx '%PDF-'
+	fi
+	printf '{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}\n' >"$vault/book.ipynb"
+	if timeout 60 "$accent" --export "$vault/book.ipynb" --format pdf 2>"$dir/pdf"; then
+		echo "a notebook exported as a PDF"
 		return 1
 	fi
-	has "$dir/pdf" "accent: cannot export $vault/note.md: a note exports as HTML; print it from a browser"
+	has "$dir/pdf" "accent: cannot export $vault/book.ipynb: a notebook exports as HTML"
+}
+
+# A note's sheet, the page its PDF is typeset from, written as its preview is: block by block the
+# same text, objects and tags but where paper differs by design, and its code in paper's colours
+# under a dark theme too, the screen's left as they were.
+drill_paper_sheet() {
+	launch 90 ACCENT_BENCH_PAPER=sheet:paper-drill.md >"$dir/sheet"
+	grep -q '^bench paper sheet blocks=[0-9]*/[0-9]* same=[0-9]* by_design=1 differ=\[\]$' "$dir/sheet" || { cat "$dir/sheet"; return 1; }
+	grep -q '^bench paper sheet looks=[1-9][0-9]* paper_same=true screen_kept=true screen_differs=true$' "$dir/sheet" || { cat "$dir/sheet"; return 1; }
+}
+
+# Each fixture's PDF as Export as PDF… writes it, read back with pdfium: as many pages as were
+# placed, every glyph inside the text's box, every character typeset in order, its links, outline
+# and title, no rule of the paginator's broken and no tag the typesetter does not read; then Export
+# as PDF… through the window, its line counting the pages, and its toast. On A4, as the locale's
+# paper differs from host to host.
+drill_paper() {
+	test -e "$pdfium" || { echo "SKIPPED the paper drill: no libpdfium"; return 0; }
+	mkdir -p "$XDG_CONFIG_HOME/accent"
+	echo 'paper_size = "a4"' >"$XDG_CONFIG_HOME/accent/config.toml"
+	launch 180 ACCENT_BENCH_PAPER=fixtures: >"$dir/paper"
+	grep '^bench paper counts' "$dir/paper"
+	has "$dir/paper" \
+		'bench paper check rel="paper-drill.md" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
+		'bench paper check rel="paper-drill.org" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
+		'bench paper export pages=true seen=["Exporting paper-drill.pdf…", "Exporting paper-drill.pdf… n/m pages", ""] said=Some("Exported paper-drill.pdf")'
 }
 
 # A picture in a diagram's PDF as pdfium draws it at 72, 99, 150 and 300 dpi, with no seam around

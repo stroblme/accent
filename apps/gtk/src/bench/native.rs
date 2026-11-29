@@ -247,7 +247,7 @@ pub(super) fn bench_preview(app: &Rc<App>, arg: &str) {
 }
 
 /// The preview tab's page, once its render is in.
-async fn settled(app: &Rc<App>) -> Option<Rc<crate::rendered::Rendered>> {
+pub(super) async fn settled(app: &Rc<App>) -> Option<Rc<crate::rendered::Rendered>> {
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(10) {
         if let Some(rendered) = super::preview::shown(app) {

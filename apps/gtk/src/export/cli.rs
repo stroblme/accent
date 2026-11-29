@@ -20,6 +20,7 @@ use super::html::{Csp, Paper, page_of};
 use crate::assets::Resolve;
 use crate::diagram::files::Files;
 use crate::diagram::render::{self, Area, Pictures};
+use crate::preview::Wiring;
 use crate::work::Slices;
 
 /// What `accent --export` was asked for.
@@ -271,7 +272,8 @@ fn diagram(
 }
 
 /// A note or a notebook, `what`, as the page Export as HTML… writes, in the paper stylesheet
-/// the config says, its pictures found through `resolve`, and the name that offers.
+/// the config says, or a note as the PDF Export as PDF… writes, in its Preview Font and on its
+/// Paper Size; its pictures found through `resolve`, and the name that offers.
 fn note(
     paper: Paper,
     key: &str,
@@ -280,25 +282,55 @@ fn note(
     format: Option<Export>,
     asked: &Asked,
 ) -> Result<(Vec<u8>, String), String> {
-    match format.unwrap_or(Export::Html) {
+    let format = format.unwrap_or(Export::Html);
+    match format {
         Export::Html => {}
-        Export::Pdf => return Err(format!("{what} exports as HTML; print it from a browser")),
+        Export::Pdf if paper.note().is_some() => {}
+        _ if paper.note().is_some() => return Err(format!("{what} exports as HTML or PDF")),
         _ => return Err(format!("{what} exports as HTML")),
     }
     if asked.page.is_some() || asked.max_size.is_some() {
         return Err("--page and --max-size are for a diagram".into());
     }
-    let stem = Path::new(key).file_stem().unwrap_or_default();
-    let offered = format!("{}.html", stem.to_string_lossy());
+    let stem = Path::new(key)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy();
     adw::init().map_err(|e| format!("there is no display to lay it out on ({e})"))?;
     crate::build::install_icons();
     // Read alone: a config that does not parse is the app's to set aside, not an export's.
     let config = Config::read(&config_path()).unwrap_or_default();
+    if let Export::Pdf = format {
+        let note = paper.note().ok_or("a notebook exports as HTML")?;
+        let wiring = wiring(resolve);
+        let (font, setup) = (config.preview_font.as_deref(), super::page_setup(&config));
+        let slices = Slices::new();
+        let pdf = super::paper::pdf(note, &wiring, font, &setup, &slices, |_, _| {});
+        let bytes = glib::MainContext::default().block_on(pdf)?;
+        return Ok((bytes, format!("{stem}.pdf")));
+    }
+    let offered = format!("{stem}.html");
     let css = super::css::paper_css(&config);
     let web = HashSet::new();
     let html =
         glib::MainContext::default().block_on(page_of(paper, css, resolve, &web, Csp::File))?;
     Ok((html.into_bytes(), offered))
+}
+
+/// What a note's sheet reaches from the command line: its pictures through `resolve`, the rest
+/// nothing, with no window to follow a link in nor a vault to ask a saved search.
+fn wiring(resolve: Arc<Resolve>) -> Wiring {
+    let nowhere = || -> std::rc::Rc<dyn Fn(&str)> { std::rc::Rc::new(|_: &str| {}) };
+    Wiring {
+        resolve,
+        inverted: Default::default(),
+        web: Default::default(),
+        on_open: nowhere(),
+        on_tag: nowhere(),
+        on_search: nowhere(),
+        on_invert: nowhere(),
+        search: Arc::new(|_: &str, _| None),
+    }
 }
 
 fn say(e: impl std::fmt::Display) -> String {

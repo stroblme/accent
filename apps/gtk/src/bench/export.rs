@@ -561,7 +561,16 @@ fn bench_export_stall(app: &Rc<App>, note: &str, notebook: &str, dir: &Path, fla
         let _ = std::fs::remove_file(&printed);
         let watch = Watch::start(&app, None);
         let slices = crate::work::Slices::new();
-        let op = operation(&tab.file(), Default::default(), "print", &slices, |_, _| {}).await;
+        let setup = crate::export::page_setup(&app.config.borrow());
+        let op = operation(
+            &tab.file(),
+            Default::default(),
+            "print",
+            &setup,
+            &slices,
+            |_, _| {},
+        )
+        .await;
         if let Ok(op) = op {
             op.set_export_filename(&printed);
             let ran = gio::GioFuture::new(&op, |op, _, done| {

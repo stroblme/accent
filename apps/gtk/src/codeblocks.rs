@@ -202,6 +202,27 @@ pub fn restyle(buffer: &impl IsA<gtk::TextBuffer>) {
     });
 }
 
+/// Give `buffer`'s code tags the looks of paper's scheme whatever the theme, as a sheet takes
+/// them (`preview::Preview::sheet`): the hidden buffers take [`theme::paper_scheme`] while the
+/// looks are copied, and the theme's again after, in one go, so no editor's colours change.
+///
+/// [`theme::paper_scheme`]: crate::theme::paper_scheme
+pub fn restyle_for_paper(buffer: &impl IsA<gtk::TextBuffer>) {
+    let table = buffer.tag_table();
+    let paper = sourceview5::StyleSchemeManager::default().scheme(crate::theme::paper_scheme());
+    STATE.with_borrow(|state| {
+        for hidden in state.hidden.values() {
+            hidden.set_style_scheme(paper.as_ref());
+        }
+        for (name, look) in &state.looks {
+            if let Some(tag) = table.lookup(name) {
+                mirror(look, &tag);
+            }
+        }
+        state.hidden.values().for_each(crate::editor::sync_scheme);
+    });
+}
+
 /// [`lookup`], asked once a name: guessing from an extension reads content types.
 pub fn language(name: &str) -> Option<sourceview5::Language> {
     let name = name.to_ascii_lowercase();

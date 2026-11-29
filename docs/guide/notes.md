@@ -37,7 +37,7 @@ Accent opens an [Org mode](https://orgmode.org) file (`.org`) as a note, with st
 Its headings fill the **Outline** and fold, and its links work as a note's do: `[[file:Trip plan.md]]` or `[[./trip.org::*Packing]]` reaches a file, `[[*Packing]]` a heading in the same file, and `F12` or `Ctrl`+click follows one.
 A note reaches an Org file as `[[trip]]`; a note of the same name wins.
 Heading tags such as `:travel:` and `#+FILETAGS` are listed with the note tags, `#+TITLE` names the file in search, and moving or renaming a file updates the links in Org files too.
-`Ctrl+M` opens its preview, and its file menu offers printing and HTML export as for Markdown.
+`Ctrl+M` opens its preview, and its file menu offers printing, PDF and HTML export as for Markdown.
 The rendered page includes lists, tables, source blocks, quotes, footnotes, images and math.
 Drawers, planning lines and most keyword lines stay out of the page, and source blocks are displayed without execution.
 `[[id:…]]` links are not followed.
@@ -75,9 +75,10 @@ The preview follows your edits and lets you follow links and tags.
 Markdown callouts such as `> [!note] A useful detail` render as titled blocks.
 On the desktop, Mermaid fences show their source.
 Use a [`search` fence](search.md#saved-searches) to show live vault results in the preview.
-Right-click a note's tab or its row in the Files pane and choose **Print…** or **Export as HTML…** when you want to share it.
+Right-click a note's tab or its row in the Files pane and choose **Print…**, **Export as PDF…** or **Export as HTML…** when you want to share it.
+The PDF lays the rendered page out on paper, with its headings as bookmarks and its links kept, and printing sends that same PDF to the print dialog.
+Choose the paper under [Preferences → Editor](preferences.md#editor-and-files) with **Paper Size**.
 The HTML export includes local images, so it works as one file.
-Printing opens the rendered page in your system browser, whose print dialog can also save a PDF.
 Accent suggests the rest of a line as faint **ghost text**, from what your vault has written before.
 Press `Tab` to accept it, `Ctrl+Right` to take one word, or `Esc` to dismiss it.
 Turn **Ghost Text** on or off under [Preferences → Editor](preferences.md#editor-and-files).

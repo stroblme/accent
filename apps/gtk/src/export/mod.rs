@@ -1,8 +1,9 @@
 //! Print… and Export as… for whichever tab the menu acts on, and what their kinds share.
 //!
-//! A note or a notebook goes out as its HTML page ([`html`]): Export as HTML… writes it, and
-//! Print… opens it in the system browser, whose print dialog prints it. PDF and diagram tabs use
-//! their own export modules.
+//! A note goes out as its own paper ([`paper`]): Export as PDF… writes it, and Print… hands the
+//! same PDF to the print dialog. A note or a notebook goes out as its HTML page ([`html`]) too:
+//! Export as HTML… writes it, and a notebook's Print… opens it in the system browser, whose print
+//! dialog prints it. PDF and diagram tabs use their own export modules.
 
 use super::*;
 use crate::work::Slices;
@@ -11,6 +12,7 @@ use accent_api::link::Stop;
 pub(crate) mod cli;
 pub(crate) mod css;
 mod html;
+pub(crate) mod paper;
 
 pub(crate) use html::Paper;
 
@@ -58,18 +60,20 @@ impl App {
         }
     }
 
-    /// Print `doc`: a note or a notebook opens in the system browser, which prints it, a PDF and
-    /// a diagram go through their tabs' print dialogs; any other tab does nothing, as Save As
-    /// does.
+    /// Print `doc`: a note's paper goes to the print dialog, a notebook opens in the system
+    /// browser, which prints it, a PDF and a diagram go through their tabs' print dialogs; any
+    /// other tab does nothing, as Save As does.
     fn print_doc(self: &Rc<Self>, doc: &Doc) {
         match doc {
             Doc::Pdf(pdf) => pdf::export::print(self, pdf),
             Doc::Diagram(tab) => diagram::export::print(self, tab),
-            doc => {
-                if let Some(paper) = Paper::of(doc) {
+            doc => match Paper::of(doc) {
+                Some(paper) if paper.note().is_some() => self.print_paper(paper),
+                Some(paper) => {
                     self.open_in_browser(paper, Some("Opened in your browser. Print from there"))
                 }
-            }
+                None => {}
+            },
         }
     }
 
@@ -87,8 +91,8 @@ impl App {
         self.open_path(key);
     }
 
-    /// Open in Browser: the note or notebook the menu acts on, as Print… opens it; any other tab
-    /// does nothing.
+    /// Open in Browser: the note or notebook the menu acts on, as a notebook's Print… opens it;
+    /// any other tab does nothing.
     pub(crate) fn browse(self: &Rc<Self>) {
         if let Some(paper) = self.menu_doc().as_ref().and_then(Paper::of) {
             self.open_in_browser(paper, None);
@@ -103,8 +107,8 @@ impl App {
     }
 
     /// Choose a local destination and export `doc` in the supported format.
-    /// Notes and notebooks support HTML, PDFs PDF, and diagrams PDF/PNG/SVG; other kinds cannot
-    /// export.
+    /// Notes support PDF and HTML, notebooks HTML, PDFs PDF, and diagrams PDF/PNG/SVG; other kinds
+    /// cannot export.
     fn export_doc(self: &Rc<Self>, doc: Doc, to: Export) {
         if printable(&doc).is_none() {
             return;
@@ -121,6 +125,7 @@ impl App {
         };
         let name = match (to, &doc) {
             (Export::Html, Doc::Text(_) | Doc::Notebook(_)) => format!("{stem}.html"),
+            (Export::Pdf, Doc::Text(_)) => format!("{stem}.pdf"),
             (Export::Pdf, Doc::Pdf(_)) => format!("{stem} (exported).pdf"),
             (_, Doc::Diagram(tab)) => match diagram::export::offered_name(tab, to) {
                 Some(name) => name,
@@ -152,6 +157,11 @@ impl App {
                 (doc, Export::Html) => {
                     if let Some(paper) = Paper::of(&doc) {
                         app.html_to(paper, dest)
+                    }
+                }
+                (doc @ Doc::Text(_), Export::Pdf) => {
+                    if let Some(paper) = Paper::of(&doc) {
+                        app.pdf_to(paper, dest)
                     }
                 }
                 _ => {}
@@ -295,9 +305,21 @@ impl Job {
     }
 }
 
-/// The locale's paper with [`MARGIN_MM`] all round, which a diagram is printed on.
-pub(crate) fn page_setup() -> gtk::PageSetup {
+/// The paper Preferences' Paper Size names, the locale's for Automatic, with [`MARGIN_MM`] all
+/// round: what a note's PDF is laid out on and a printout is printed on.
+pub(crate) fn page_setup(config: &accent_core::config::Config) -> gtk::PageSetup {
+    use accent_core::config::PaperSize;
     let setup = gtk::PageSetup::new();
+    let name = match config.paper_size {
+        PaperSize::Automatic => None,
+        PaperSize::A4 => Some(gtk::PAPER_NAME_A4),
+        PaperSize::Letter => Some(gtk::PAPER_NAME_LETTER),
+        PaperSize::Legal => Some(gtk::PAPER_NAME_LEGAL),
+        PaperSize::A5 => Some(gtk::PAPER_NAME_A5),
+    };
+    if let Some(name) = name {
+        setup.set_paper_size(&gtk::PaperSize::new(Some(name)));
+    }
     setup.set_top_margin(MARGIN_MM, gtk::Unit::Mm);
     setup.set_bottom_margin(MARGIN_MM, gtk::Unit::Mm);
     setup.set_left_margin(MARGIN_MM, gtk::Unit::Mm);

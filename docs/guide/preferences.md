@@ -15,9 +15,10 @@ You can also change how images, PDFs and diagrams are recoloured to match the th
 ## Editor and files
 
 **Text Editor** chooses Accent or a [terminal editor](terminals.md#terminal-editors) found by your login shell.
-**Document Font** changes the editor's font, while **Preview Font** changes the rendered page and its printouts and HTML exports.
+**Document Font** changes the editor's font, while **Preview Font** changes the rendered page and its printouts, PDFs and HTML exports.
 Until you choose one, the editor uses the system monospace font and the preview uses the system document font.
 **Column Width** sets how wide the text can grow, and **Full-Width Preview** gives wide tables more room.
+**Paper Size** picks the paper for printing and PDF export, and Automatic follows your locale.
 The editor also offers **Spell Checking**, **Word Suggestions**, **Ghost Text**, **Line Numbers** and a **Minimap**.
 See [Notes](notes.md) for ghost text and preview use.
 

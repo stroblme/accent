@@ -5,9 +5,9 @@
 //! middle of its row. A cell is a selectable label of Pango markup: the prose's inline styles,
 //! and its links followed as the page's are. Copy over the page writes the table's markdown.
 
-use super::Page;
 use super::text::{Href, Object, Tags, Writer};
 use super::view::PreviewView;
+use super::{Page, Target};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, pango};
@@ -112,7 +112,7 @@ fn wash(page: &Page) -> String {
 /// they all fit; otherwise it gets its narrowest, its longest word, and a share of what is left
 /// in proportion to how much more its cells would take unwrapped; with nothing left, its
 /// narrowest.
-fn widths(columns: &[(i32, i32)], width: i32) -> Vec<i32> {
+pub(crate) fn widths(columns: &[(i32, i32)], width: i32) -> Vec<i32> {
     let least: i32 = columns.iter().map(|c| c.0).sum();
     let most: i32 = columns.iter().map(|c| c.1).sum();
     if most <= width {
@@ -152,14 +152,73 @@ glib::wrapper! {
 }
 
 /// `rows` (the header first) at the writer, on a line of its own, column `i` aligned as `align[i]`
-/// says.
+/// says. A sheet keeps them for the typesetter, a bare anchor standing in the text.
 pub(super) fn insert(w: &mut Writer, rows: Vec<Vec<Cell>>, align: &[Alignment]) {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let label = format!("table {}x{columns}", rows.len());
     let object = Object::new(label, w.source.trim_end().to_string());
     let look = (wash(w.page), w.page.tags.prose.line_height());
+    if let Some(sheet) = &w.page.sheet {
+        let target = |href: &Href| w.page.paper_target(href);
+        let table = SheetTable::new(rows, align, look, target);
+        sheet.tables.borrow_mut().push(table);
+        w.anchor(object);
+        return;
+    }
     let table = Table::new(rows, align, w.page.text_width(), look);
     w.widget(&table, object);
+}
+
+/// A sheet's table as its labels would show it: rows of cells, the header's first.
+pub(crate) struct SheetTable {
+    pub rows: Vec<Vec<SheetCell>>,
+}
+
+/// A cell of a [`SheetTable`]: its Pango markup as its label takes it but its line height, each
+/// link an `<a href="i">` going on paper where `links[i]` says; whether it is in the head, bold;
+/// its alignment; the prose's line height.
+pub(crate) struct SheetCell {
+    pub markup: String,
+    pub links: Vec<Option<Target>>,
+    pub head: bool,
+    pub align: gtk::Justification,
+    pub line: f32,
+}
+
+impl SheetTable {
+    fn new(
+        rows: Vec<Vec<Cell>>,
+        align: &[Alignment],
+        look: (String, f32),
+        target: impl Fn(&Href) -> Option<Target>,
+    ) -> SheetTable {
+        let rows = rows.into_iter().map(|row| {
+            let cells = row.into_iter().enumerate();
+            cells
+                .map(|(c, cell)| SheetCell {
+                    markup: cell.markup.trim().replace(WASH, &look.0),
+                    align: aligned(align.get(c), cell.head).1,
+                    head: cell.head,
+                    links: cell.links.iter().map(&target).collect(),
+                    line: look.1,
+                })
+                .collect()
+        });
+        SheetTable {
+            rows: rows.collect(),
+        }
+    }
+}
+
+/// How a cell in a column aligned `align` sits in it, its xalign and its lines' justification:
+/// a header's, unaligned, centred as a browser centres a `th`.
+fn aligned(align: Option<&Alignment>, head: bool) -> (f32, gtk::Justification) {
+    match align {
+        Some(Alignment::Center) => (0.5, gtk::Justification::Center),
+        Some(Alignment::Right) => (1.0, gtk::Justification::Right),
+        Some(Alignment::None) | None if head => (0.5, gtk::Justification::Center),
+        _ => (0.0, gtk::Justification::Left),
+    }
 }
 
 /// The page's tables, those waiting for a render's text to be in last.
@@ -213,12 +272,7 @@ impl Table {
         for row in rows {
             grid.imp().rows.borrow_mut().push(row.len());
             for (c, cell) in row.into_iter().enumerate() {
-                let (xalign, justify) = match align.get(c) {
-                    Some(Alignment::Center) => (0.5, gtk::Justification::Center),
-                    Some(Alignment::Right) => (1.0, gtk::Justification::Right),
-                    Some(Alignment::None) | None if cell.head => (0.5, gtk::Justification::Center),
-                    _ => (0.0, gtk::Justification::Left),
-                };
+                let (xalign, justify) = aligned(align.get(c), cell.head);
                 let markup = cell.markup.trim().to_string();
                 let label = gtk::Label::builder()
                     .use_markup(true)

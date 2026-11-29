@@ -626,7 +626,12 @@ mod tests {
             prints: Some(Kind::Note),
             ..Facts::default()
         };
-        let html = ["Print…", "Export as HTML…", "Move to Trash"];
+        let html = [
+            "Print…",
+            "Export as PDF…",
+            "Export as HTML…",
+            "Move to Trash",
+        ];
         assert_eq!(
             part("a.md", note),
             [&changes[..], &names, &["Show in Files"], &html].concat()

@@ -295,13 +295,14 @@ mod tests {
         }
     }
 
-    /// A markdown note lists none of a PDF's commands, and a PDF none of a note's.
+    /// A markdown note lists none of a PDF's commands, and a PDF none of a note's; both export
+    /// as a PDF.
     #[test]
     fn a_note_and_a_pdf_list_only_their_own_commands() {
         let note = listed(&vault_file(Front::Note { markdown: true }));
         let pdf = listed(&vault_file(Front::Pdf));
+        assert!(note.contains(&"win.export-pdf") && pdf.contains(&"win.export-pdf"));
         for action in [
-            "win.export-pdf",
             "win.pdf-fit-width",
             "win.pdf-next-page",
             "win.pdf-add-page-after",
@@ -331,6 +332,7 @@ mod tests {
         let org = listed(&vault_file(Front::Note { markdown: false }));
         for action in [
             "win.view-mode",
+            "win.export-pdf",
             "win.export-html",
             "win.print",
             "win.open-in-browser",
@@ -341,8 +343,9 @@ mod tests {
             );
         }
         assert!(!org.contains(&"win.insert-sketch"));
-        // A notebook opens a preview tab as a note does.
-        assert!(listed(&vault_file(Front::Notebook)).contains(&"win.view-mode"));
+        // A notebook opens a preview tab as a note does, and exports as HTML alone.
+        let notebook = listed(&vault_file(Front::Notebook));
+        assert!(notebook.contains(&"win.view-mode") && !notebook.contains(&"win.export-pdf"));
     }
 
     /// Laser Pointer is presentation's, over whatever is presented.

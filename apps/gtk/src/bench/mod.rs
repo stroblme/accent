@@ -47,6 +47,7 @@ mod notebook_lsp;
 mod opens;
 mod outline;
 mod panes;
+mod paper;
 mod paste;
 mod pdf;
 mod pdf_draw;
@@ -569,6 +570,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
     }
     if let Ok(arg) = std::env::var("ACCENT_BENCH_PREVIEW") {
         return native::bench_preview(app, &arg);
+    }
+    if let Ok(arg) = std::env::var("ACCENT_BENCH_PAPER") {
+        return paper::bench_paper(app, &arg);
     }
     if std::env::var_os("ACCENT_BENCH_ANIMATION").is_some() {
         return animation::bench_animation(app);

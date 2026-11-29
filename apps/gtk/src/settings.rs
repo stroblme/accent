@@ -5,7 +5,7 @@
 
 use crate::editors;
 use accent_core::config::{
-    Config, CustomCommand, DebugTerminal, Editor, FocusMode, Theme, VaultConfig,
+    Config, CustomCommand, DebugTerminal, Editor, FocusMode, PaperSize, Theme, VaultConfig,
 };
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
@@ -39,6 +39,16 @@ const FOCUS_MODES: [(FocusMode, &str, &str); 3] = [
         "High",
         "Also dim surrounding text and other panes",
     ),
+];
+
+/// The papers a note's PDF and the printouts are laid out on, in the order the combo row lists
+/// them: the locale's first, as GTK's print dialog picks it.
+const PAPER_SIZES: [(PaperSize, &str); 5] = [
+    (PaperSize::Automatic, "Automatic"),
+    (PaperSize::A4, "A4"),
+    (PaperSize::Letter, "Letter"),
+    (PaperSize::Legal, "Legal"),
+    (PaperSize::A5, "A5"),
 ];
 
 /// Where a debugged program's terminal opens, in the order the combo row lists them, named as the
@@ -461,6 +471,32 @@ fn text_editor_row(rows: &Rc<Rows>) -> adw::ComboRow {
     row
 }
 
+/// Paper Size: what a note's PDF and every printout are laid out on (`export::page_setup`).
+fn paper_size_row(rows: &Rc<Rows>) -> adw::ComboRow {
+    let at = |size: PaperSize| {
+        (PAPER_SIZES.iter())
+            .position(|(s, _)| *s == size)
+            .unwrap_or(0) as u32
+    };
+    let names: Vec<&str> = PAPER_SIZES.iter().map(|(_, name)| *name).collect();
+    let row = adw::ComboRow::builder()
+        .title("Paper Size")
+        .subtitle("Paper for printing and PDF export")
+        .model(&gtk::StringList::new(&names))
+        .selected(at(rows.config.borrow().paper_size))
+        .build();
+    row.connect_selected_notify({
+        let rows = rows.clone();
+        move |r| {
+            if let Some((size, _)) = PAPER_SIZES.get(r.selected() as usize) {
+                rows.set(|c| c.paper_size = *size);
+            }
+        }
+    });
+    rows.follow(&row, move |row, c| row.set_selected(at(c.paper_size)));
+    row
+}
+
 fn editor_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Editor").build();
 
@@ -497,6 +533,7 @@ fn editor_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
         Some("Use the full preview width"),
         |c| &mut c.full_width_preview,
     ));
+    group.add(&paper_size_row(rows));
     // Columns rather than a choice of 2/4/8: the number is what a tab character is worth on
     // screen, and a language whose house style is three of them is not ours to rule out.
     group.add(&spin_row(

@@ -70,6 +70,7 @@ pub fn print(app: &Rc<App>, tab: &Rc<DiagramTab>) {
     let name = crate::doc::file_name(&tab.key()).to_string();
     let (file, window) = (tab.file(), app.window.clone());
     let (web, files) = (tab.web_allowed(), tab.files());
+    let setup = crate::export::page_setup(&app.config.borrow());
     app.busy_with(
         format!("Printing {name}…"),
         format!("print {name}"),
@@ -82,7 +83,7 @@ pub fn print(app: &Rc<App>, tab: &Rc<DiagramTab>) {
                 files: files.as_ref(),
             };
             let told = |done, total| job.pages(done, total);
-            let op = operation(&file, pictures, &name, &job.slices(), told).await?;
+            let op = operation(&file, pictures, &name, &setup, &job.slices(), told).await?;
             job.settle();
             // From an idle, as a note's print: the dialog runs a main loop of its own, and glib
             // aborts on a future polled inside another's poll.
@@ -98,12 +99,14 @@ pub fn print(app: &Rc<App>, tab: &Rc<DiagramTab>) {
     );
 }
 
-/// Print one sheet per page, aspect-preserving and centred within note margins, the pages drawn
-/// in `slices` and `told` as [`render::sheets`] is. Match paper orientation to each page.
+/// Print one sheet per page on the paper `setup` says, aspect-preserving and centred within its
+/// margins, the pages drawn in `slices` and `told` as [`render::sheets`] is. Match paper
+/// orientation to each page.
 pub async fn operation(
     file: &File,
     pictures: Pictures<'_>,
     name: &str,
+    setup: &gtk::PageSetup,
     slices: &Slices,
     told: impl Fn(usize, usize),
 ) -> Result<gtk::PrintOperation, String> {
@@ -111,7 +114,7 @@ pub async fn operation(
     let op = gtk::PrintOperation::new();
     op.set_job_name(name);
     op.set_n_pages(pages.len() as i32);
-    op.set_default_page_setup(Some(&crate::export::page_setup()));
+    op.set_default_page_setup(Some(setup));
     op.connect_request_page_setup(glib::clone!(
         #[strong]
         pages,

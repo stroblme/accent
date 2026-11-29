@@ -33,7 +33,9 @@ pub(super) fn fence(w: &mut Writer, lang: &str, range: Range<i32>) {
     let buffer = &w.page.buffer;
     let start = buffer.iter_at_offset(w.at.offset() - (range.end - range.start));
     let code = buffer.slice(&start, w.at, true).to_string();
-    match codeblocks::runs(&language, &code, false) {
+    // A sheet's at once, so it is coloured once its text is in: what waits is coloured whenever
+    // some page settles, which tells a sheet nothing.
+    match codeblocks::runs(&language, &code, w.page.sheet.is_some()) {
         Some(runs) => paint(buffer, &start, &runs),
         None => WAITING.with_borrow_mut(|all| {
             all.push(Waiting {
