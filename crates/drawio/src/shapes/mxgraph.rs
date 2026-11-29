@@ -104,7 +104,7 @@ fn hand_round_rect(b: Rect, r: f64) -> Vec<PathCmd> {
 
 /// The corner radius of a rounded `rectangle` in `b`, which [`round_rect`] keeps within half
 /// of either side.
-pub(super) fn rectangle_corner(b: Rect, style: &Resolved) -> f64 {
+pub(crate) fn rectangle_corner(b: Rect, style: &Resolved) -> f64 {
     if style.flag("absoluteArcSize", false) {
         (b.w / 2.0)
             .min(b.h / 2.0)
@@ -117,7 +117,7 @@ pub(super) fn rectangle_corner(b: Rect, style: &Resolved) -> f64 {
 
 /// Match SVG rounded rectangles (`mxSvgCanvas2D.roundrect`): quarter-ellipse
 /// corners with radii capped at half the width and height; zero radius gives a rectangle.
-pub(super) fn round_rect(b: Rect, r: f64) -> Vec<PathCmd> {
+pub(crate) fn round_rect(b: Rect, r: f64) -> Vec<PathCmd> {
     if r <= 0.0 {
         return rect(b);
     }

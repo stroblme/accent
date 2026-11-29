@@ -879,6 +879,9 @@ impl<'a> Builder<'a> {
     /// A picture cell's background, the picture, and its border (`mxImageShape`), placed as its
     /// shape is: facing its direction, mirrored by its flips and turned. The background and the
     /// picture take the fill's opacity and the border the line's, as `mxSvgCanvas2D` draws them.
+    /// With `rounded=1` all three take a rounded rectangle's corners, the picture as a crop
+    /// rounded by the corner's share of its shorter side (`inset(… round r%)`), unless its crop
+    /// is rounded already.
     fn image(
         &mut self,
         cell: &Cell,
@@ -889,7 +892,22 @@ impl<'a> Builder<'a> {
     ) {
         let (rect, rotation) = (place.bounds, place.degrees);
         let fill_alpha = style.num("fillOpacity", 100.0) / 100.0;
-        let mut outline = shapes::rect(rect);
+        let r = match style.flag("rounded", false) {
+            true => shapes::rectangle_corner(rect, style),
+            false => 0.0,
+        };
+        let mut clip = style.get("clipPath").map(str::to_string);
+        if r > 0.0 {
+            let round = format!(" round {}%", r * 100.0 / rect.w.min(rect.h));
+            clip = match clip {
+                Some(c) if c.starts_with("inset") && !c.contains("round") => {
+                    Some(c.replacen(')', &format!("{round})"), 1))
+                }
+                None => Some(format!("inset(0% 0% 0% 0%{round})")),
+                other => other,
+            };
+        }
+        let mut outline = shapes::round_rect(rect, r);
         geom::rotate_path(&mut outline, rect.centre(), rotation);
         if let Some(bg) = style.color("imageBackground") {
             self.prims.push(Prim::Path {
@@ -914,7 +932,7 @@ impl<'a> Builder<'a> {
                 rect,
                 source,
                 keep_aspect: style.flag("imageAspect", true),
-                crop: style.get("clipPath").and_then(|clip| Crop::of(clip, rect)),
+                crop: clip.and_then(|clip| Crop::of(&clip, rect)),
                 rotation,
                 flip_h: place.flip_h,
                 flip_v: place.flip_v,

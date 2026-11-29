@@ -628,6 +628,45 @@ fn a_cropped_picture_fills_the_box_it_was_cropped_from() {
 }
 
 #[test]
+fn a_rounded_picture_rounds_its_background_border_and_picture() {
+    let drawn = |style: &str| {
+        let r = Rect::new(100.0, 50.0, 80.0, 40.0);
+        let style = format!("shape=image;image=x.png;rounded=1;{style}");
+        scene(&page(vec![Cell::new_vertex("i", "1", r, &style, "")])).prims
+    };
+    // Its background and border are the rounded rectangle's, a corner of 15 % of 40.
+    let prims = drawn("imageBackground=#ff0000;imageBorder=#0000ff;");
+    let round = shapes::round_rect(Rect::new(100.0, 50.0, 80.0, 40.0), 6.0);
+    let paths: Vec<&Vec<PathCmd>> = prims
+        .iter()
+        .filter_map(|prim| match prim {
+            Prim::Path { path, .. } => Some(path),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths, [&round, &round]);
+    // The picture is cropped by that share of each side, as draw.io's `inset(… round 15%)`
+    // rounds it in the picture's own units.
+    let crop = |prims: Vec<Prim>| {
+        prims.into_iter().find_map(|prim| match prim {
+            Prim::Image { crop, .. } => crop,
+            _ => None,
+        })
+    };
+    let c = crop(drawn("")).unwrap();
+    assert_eq!(
+        (c.picture, c.radius),
+        (Rect::new(100.0, 50.0, 80.0, 40.0), (12.0, 6.0))
+    );
+    // A crop takes the rounding unless it has its own; square corners take none.
+    let c = crop(drawn("clipPath=inset(0% 50% 0% 0%);")).unwrap();
+    assert_eq!((c.picture.w, c.radius), (160.0, (24.0, 6.0)));
+    let c = crop(drawn("clipPath=inset(0% 50% 0% 0% round 50%);")).unwrap();
+    assert_eq!(c.radius, (40.0, 20.0));
+    assert_eq!(crop(drawn("arcSize=0;")), None);
+}
+
+#[test]
 fn a_picture_takes_the_fill_opacity_its_border_the_line_s_and_its_label_the_text_s() {
     let style = "shape=image;image=x.png;imageBackground=#ff0000;imageBorder=#0000ff;\
                  fillOpacity=50;strokeOpacity=40;textOpacity=60;opacity=80;";

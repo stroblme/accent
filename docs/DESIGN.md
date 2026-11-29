@@ -1580,6 +1580,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The chooser offers draw.io's names: `flow.pdf`, and `flow-Page-2.png` for a page of several.
   The status bar and the toast say the work as a note's do.
 - A picture cropped in draw.io (Edit Image's Crop, `clipPath=inset(…)`, its rounded and ellipse crops too) fills the box it was cut from, and only the cell's box of it shows, as in draw.io.
+  A rounded picture (`rounded=1`) has its background and border rounded by its arc size as a rounded rectangle's, and the picture cut to a crop rounded by the same share of its shorter side, which draw.io takes in the picture's own width and height, so a wide picture's corners round further across than its border's.
 - The canvas and the Outline's thumbnails decode a picture on a worker the first time either shows it, once for both, one picture after another, with its dashed box showing until it lands, so a page of many pictures, or one scrolled into view, shows without waiting for them.
   An export, a printout, a note's embed and a link's preview of a page decode theirs at once.
 - An SVG picture is drawn by librsvg, the system's, at the size it is shown on the display, on a worker once the zoom and the scroll have been left alone for 300 ms, while the drawing before is scaled to fit, so a frame only draws textures and a drag keeps its frame rate.
