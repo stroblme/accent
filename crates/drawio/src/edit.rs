@@ -315,6 +315,11 @@ impl Editor {
         self.edit(page, |p, _| flip(p, ids, horizontal, drawn))
     }
 
+    /// [`reverse`] on page `page`, as one step.
+    pub fn reverse(&mut self, page: usize, ids: &[CellId], drawn: &Scene) -> Result<(), Error> {
+        self.edit(page, |p, _| reverse(p, ids, drawn))
+    }
+
     /// [`paste_style`] on page `page`, as one step.
     pub fn paste_style(&mut self, page: usize, ids: &[CellId], from: &Style) -> Result<(), Error> {
         self.edit(page, |p, _| paste_style(p, ids, from))
@@ -1553,6 +1558,73 @@ pub fn flip(page: &mut Page, ids: &[CellId], horizontal: bool, drawn: &Scene) ->
         let style = &mut cell_mut(page, id)?.style;
         style.set(key, on.then_some("1"));
         style.set("legacyAnchorPoints", Some("0"));
+    }
+    Ok(())
+}
+
+/// The style keys of an arrow's two ends, its start's first: where it meets its shape, how far
+/// off it stays, the port it is on, the sides it may leave by and how far it runs out straight.
+const END_KEYS: [(&str, &str); 9] = [
+    ("exitX", "entryX"),
+    ("exitY", "entryY"),
+    ("exitDx", "entryDx"),
+    ("exitDy", "entryDy"),
+    ("exitPerimeter", "entryPerimeter"),
+    ("sourcePerimeterSpacing", "targetPerimeterSpacing"),
+    ("sourcePort", "targetPort"),
+    ("sourcePortConstraint", "targetPortConstraint"),
+    ("sourceJettySize", "targetJettySize"),
+];
+
+/// Turn each arrow of `ids` round, as draw.io's Turn does an edge (Reverse, `Ctrl+R`): its ends
+/// swap, each with the keys of where it meets its shape ([`END_KEYS`]), and its waypoints run
+/// the other way, so it keeps its route and its head points back along it. A loop routed round
+/// its shape by its style first takes the bends `drawn` has for it as waypoints kept inside it
+/// (`innerLoopWaypoints`), which then run the other way round, its ends met square from then on
+/// as an orthogonal arrow's are. Shapes, and arrows that are locked or not resizable, stay as
+/// they are.
+// Graph.turnShapes, Graph.js 19669-19770, which swaps the exits, entries and perimeter spacings
+// alone; the ports, port constraints and jetty sizes go with their ends here too.
+pub fn reverse(page: &mut Page, ids: &[CellId], drawn: &Scene) -> Result<(), Error> {
+    check(page, ids)?;
+    let hundredth = |v: f64| (v * 100.0).round() / 100.0;
+    for id in ids {
+        let Some(cell) = page.cell(id) else { continue };
+        let style = cell.style.resolve(true);
+        if !cell.edge || style.get("resizable") == Some("0") || locked(page, id) {
+            continue;
+        }
+        let route = drawn.route(id).unwrap_or_default();
+        let unbent = (cell.geometry.as_ref())
+            .is_some_and(|g| g.points.as_ref().is_none_or(|points| points.len() < 2));
+        let looped = cell.source.is_some()
+            && cell.source == cell.target
+            && unbent
+            && route.len() >= 4
+            && style.get("exitX").is_none()
+            && style.get("entryX").is_none();
+        let origin = page.origin_of(id);
+        let cell = cell_mut(page, id)?;
+        if looped {
+            let inner = route[1..route.len() - 1].iter();
+            let at = |p: &Point| Point::new(hundredth(p.x - origin.x), hundredth(p.y - origin.y));
+            if let Some(g) = cell.geometry.as_mut() {
+                g.points = Some(inner.map(at).collect());
+            }
+            cell.style.set("edgeStyle", Some("orthogonalEdgeStyle"));
+            cell.style.set("innerLoopWaypoints", Some("1"));
+        }
+        std::mem::swap(&mut cell.source, &mut cell.target);
+        if let Some(g) = cell.geometry.as_mut() {
+            g.points.iter_mut().for_each(|points| points.reverse());
+            std::mem::swap(&mut g.source_point, &mut g.target_point);
+        }
+        for (start, end) in END_KEYS {
+            let at_start = cell.style.get(start).map(str::to_string);
+            let at_end = cell.style.get(end).map(str::to_string);
+            cell.style.set(start, at_end.as_deref());
+            cell.style.set(end, at_start.as_deref());
+        }
     }
     Ok(())
 }

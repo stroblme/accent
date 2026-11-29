@@ -966,6 +966,16 @@ impl DiagramTab {
         }
     }
 
+    /// Turn the selected arrows round, so each head points back along the same route, as
+    /// draw.io's Reverse does (`edit::reverse`).
+    pub fn reverse(self: &Rc<Self>) {
+        let ids = self.selection();
+        if !ids.is_empty() {
+            let shown = self.view.sheet().unwrap_or_default();
+            self.edit(|e, page| e.reverse(page, &ids, &shown.scene));
+        }
+    }
+
     /// Delete the selection with every edge on it, as draw.io's Delete All (`Ctrl+Delete`).
     pub fn delete_all(self: &Rc<Self>) {
         let ids = self.selection();

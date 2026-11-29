@@ -177,6 +177,7 @@ impl DiagramTab {
                 self.edit(|e, page| e.flip(page, &ids, across, &shown.scene))
             }
             Change::Order(z) => self.reorder(z),
+            Change::Reverse => self.reverse(),
             Change::ClearWaypoints => self.clear_waypoints(),
             Change::Copy(clip) => self.copy_property(clip),
             Change::Paste(clip) => self.paste_property(clip),

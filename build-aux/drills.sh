@@ -786,7 +786,8 @@ drill_diagram_select() {
 }
 
 # An arrow's waypoints added from the canvas's menu, taken away by a double click on their handle and
-# by the menu's Remove Waypoint, and cleared from a shape the arrow is on, each one undo step; an
+# by the menu's Remove Waypoint, and cleared from a shape the arrow is on, each one undo step; the
+# arrow turned round by the menu's Reverse Arrow, saved and read back running from b to a; an
 # elbow turned the other way by a double click on its handle, as one step, and the label a double
 # click elsewhere on the arrow opens; a resize with Shift held keeping the box's proportions; a band held on the fitted sheet's corner
 # scrolling nothing; and a move held at the canvas's bottom edge scrolling on past where the canvas
@@ -802,6 +803,7 @@ drill_diagram_handles() {
 		'bench diagram handles removed points=[] history=(true, false)' \
 		'bench diagram handles menu shape ["Clear Waypoints"] picked=true' \
 		'bench diagram handles cleared points=[] history=(true, false)' \
+		'bench diagram handles reversed offered=true picked=true saved=true ends=Some((Some("b"), Some("a"))) route=[(400.0, 130.0), (180.0, 130.0)] history=(true, false)' \
 		'bench diagram handles flipped (Some("vertical"), None)' \
 		'bench diagram handles flip undone (None, None)' \
 		'bench diagram handles elbow label Some("w")' \
@@ -862,8 +864,9 @@ drill_diagram_style() {
 
 # The Properties pane on the sample by XTEST: a width typed for two shapes, Show Grid's switch
 # following the palette and clicked, X typed shown on the canvas as it is typed and landing with
-# Return as one step, and the keyboard passing through a shape's X and Y and a free line end's
-# writing nothing (DESIGN.md, Diagram).
+# Return as one step, the keyboard passing through a shape's X and Y and a free line end's
+# writing nothing, and Reverse Arrow shown for an arrow alone, turning it round as one step
+# (DESIGN.md, Diagram).
 drill_diagram_props() {
 	launch 120 ACCENT_BENCH_DIAGRAM=props:props.drawio >"$dir/props"
 	has "$dir/props" \
@@ -877,7 +880,8 @@ drill_diagram_props() {
 		'bench diagram props passed through rows=[Some("100"), Some("299.53"), Some("80.25"), Some("30")] kept=true' \
 		'bench diagram props passed through undone=true' \
 		'bench diagram props ends passed through rows=[Some("600"), Some("100"), Some("700.13"), Some("150.38")] kept=true' \
-		'bench diagram props ends passed through undone=true'
+		'bench diagram props ends passed through undone=true' \
+		'bench diagram props reverse arrow=Some("Position") reversed=Some((Some("b"), Some("a"))) undone=Some((Some("a"), Some("b"))) text=None'
 }
 
 # Ctrl+V with a browser's HTML on the clipboard, and Paste as Plain Text, in a note (beside its code

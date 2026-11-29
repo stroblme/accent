@@ -25,7 +25,8 @@ const HANDLES: &str = r#"<mxfile host="accent">
 /// `ACCENT_BENCH_DIAGRAM=handles:<rel>` writes [`HANDLES`] to `<rel>` and prints the arrow's
 /// waypoints as the canvas's menu adds one on its line, a double click on its handle and Remove
 /// Waypoint take it away and Clear Waypoints from a shape it is on clears it, each with the menu
-/// offered and Undo after; the elbow a double click on an elbow arrow's handle turns, Undo after,
+/// offered and Undo after, and the arrow the menu's Reverse Arrow turns round, saved and read
+/// back; the elbow a double click on an elbow arrow's handle turns, Undo after,
 /// and the label a double click elsewhere on it opens; then the box a right handle dragged with
 /// Shift held leaves, and where a band held on the sheet's corner leaves the canvas, and where a
 /// box lands that was held at the canvas's bottom edge for a second.
@@ -110,6 +111,28 @@ pub(super) fn handles(app: &Rc<App>, rel: &str) {
             waypoints(&labels)
         );
         say("cleared");
+
+        // Reverse Arrow from the arrow's menu, saved and read back: it runs from b to a now, its
+        // head on a, as one step.
+        tab.select(vec!["e".into()]);
+        let (labels, picked) = menu(250.0, 130.0, "Reverse Arrow").await;
+        let offered = labels.iter().any(|l| l == "Reverse Arrow");
+        let saved = app.flush_model(&tab).is_ok();
+        let disk = std::fs::read(tab.path()).unwrap_or_default();
+        let back = accent_drawio::File::from_bytes(&disk).ok();
+        let back = back
+            .and_then(|f| f.pages.into_iter().next())
+            .unwrap_or_default();
+        let ends = back.cell("e").map(|c| (c.source.clone(), c.target.clone()));
+        let drawn = accent_drawio::scene(&back);
+        let route = drawn.route("e").unwrap_or_default().iter();
+        let route: Vec<_> = route.map(|p| (p.x, p.y)).collect();
+        println!(
+            "bench diagram handles reversed offered={offered} picked={picked} saved={saved} \
+             ends={ends:?} route={route:?} history={:?}",
+            tab.history()
+        );
+        tab.undo();
 
         // A double click on the elbow's handle, halfway down its upright, turns it to run across
         // as one step, its handle staying there, and one on the arrow's first stretch opens its

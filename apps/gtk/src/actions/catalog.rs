@@ -353,6 +353,8 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.diagram-select-all", "Select All Shapes", &[]),
     ("win.diagram-edit-label", "Edit Label", &[]),
     ("win.diagram-clear-waypoints", "Clear Waypoints", &[]),
+    // draw.io's Turn for arrows, `Ctrl+R`, which is Open Recent's chord here.
+    ("win.diagram-reverse", "Reverse Arrow", &[]),
     ("win.diagram-next-page", "Next Diagram Page", &[]),
     ("win.diagram-previous-page", "Previous Diagram Page", &[]),
     ("win.diagram-go-to-page", "Go to Diagram Page…", &[]),

@@ -7,8 +7,8 @@ use super::*;
 /// undo, hover-revealed buttons, Copy/Paste Position and Style, a position and a size pasted onto
 /// two shapes, the Order row, wrong-type paste toasts, the
 /// line rows an arrow and a shape share, the rows of a flex arrow and a swimlane, a free line's
-/// ends dragged and typed, Flip of an arrow and of a box placed by fractions, and Custom picked
-/// and typed by XTEST, as saved.
+/// ends dragged and typed, Flip of an arrow and of a box placed by fractions, Reverse Arrow, and
+/// Custom picked and typed by XTEST, as saved.
 /// Create the sample at `rel` if absent.
 pub(super) fn props(app: &Rc<App>, rel: &str) {
     let path = app.root().join(rel);
@@ -621,6 +621,28 @@ pub(super) fn props(app: &Rc<App>, rel: &str) {
         println!(
             "bench diagram props clear text={text:?} arrow={:?}",
             shown(&pane, "Clear Waypoints")
+        );
+        // Reverse Arrow shows for arrows alone, as draw.io's Direction section does, and turns
+        // the arrow round as one step.
+        let arrow = shown(&pane, "Reverse Arrow");
+        let ends = || {
+            let cell = tab.file().pages[0].cell("e").cloned();
+            cell.map(|c| (c.source, c.target))
+        };
+        let row = find_widget(&pane, &|w| {
+            w.downcast_ref::<adw::ButtonRow>()
+                .is_some_and(|r| r.title() == "Reverse Arrow")
+        });
+        if let Some(row) = row {
+            row.emit_by_name::<()>("activated", &[]);
+        }
+        let reversed = ends();
+        tab.undo();
+        tab.select(vec!["m".to_string()]);
+        println!(
+            "bench diagram props reverse arrow={arrow:?} reversed={reversed:?} undone={:?} text={:?}",
+            ends(),
+            shown(&pane, "Reverse Arrow")
         );
         // A group sized by what it holds shows the box of what it holds, greyed, as draw.io's
         // does, its own geometry staying 0,0,0,0.

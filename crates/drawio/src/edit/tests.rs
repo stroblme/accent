@@ -996,6 +996,114 @@ fn a_flipped_arrow_is_mirrored_across_the_middle_of_its_route() {
     assert_eq!(style, "flipV=1;legacyAnchorPoints=0;");
 }
 
+/// Reversed, an arrow keeps its route and is drawn from its other end, so its head points the
+/// other way: its shapes swap with where it meets them and its waypoints run back, a loose end's
+/// point goes with its end, and the shape and the locked arrow selected with it stay, in one step.
+#[test]
+fn a_reversed_arrow_keeps_its_route_and_points_the_other_way() {
+    let mut e = editor();
+    let page = &mut e.file.pages[0];
+    let arrow = page.cell_mut("e").unwrap();
+    arrow.style = Style::parse("exitX=1;exitY=0.25;entryX=0;entryY=0.75;sourcePerimeterSpacing=4;");
+    arrow.geometry.as_mut().unwrap().points =
+        Some(vec![Point::new(70.0, 60.0), Point::new(80.0, 70.0)]);
+    let free = (None, Point::new(0.0, 100.0));
+    page.cells.push(Cell::new_edge(
+        "f",
+        "1",
+        free,
+        (Some("b"), Point::default()),
+        "",
+    ));
+    let pinned = (None, Point::new(0.0, 200.0));
+    page.cells.push(Cell::new_edge(
+        "l",
+        "1",
+        pinned,
+        (None, Point::default()),
+        "locked=1;",
+    ));
+    let drawn = scene(e.page(0).unwrap());
+    let before = drawn.route("e").unwrap().to_vec();
+    let steps = e.undo.len();
+    e.reverse(0, &list(&["e", "f", "l", "a"]), &drawn).unwrap();
+    assert_eq!(e.undo.len(), steps + 1);
+    let page = e.page(0).unwrap();
+    let ends = |id: &str| {
+        let cell = page.cell(id).unwrap();
+        (cell.source.as_deref(), cell.target.as_deref())
+    };
+    assert_eq!(
+        (ends("e"), ends("f"), ends("l")),
+        ((Some("b"), Some("a")), (Some("b"), None), (None, None))
+    );
+    let style = &page.cell("e").unwrap().style;
+    let keys = [
+        "exitX",
+        "exitY",
+        "entryX",
+        "entryY",
+        "sourcePerimeterSpacing",
+        "targetPerimeterSpacing",
+    ];
+    assert_eq!(
+        keys.map(|k| style.get(k)),
+        [
+            Some("0"),
+            Some("0.75"),
+            Some("1"),
+            Some("0.25"),
+            None,
+            Some("4")
+        ]
+    );
+    let points = geometry(&e, "e").points.clone();
+    assert_eq!(
+        points,
+        Some(vec![Point::new(80.0, 70.0), Point::new(70.0, 60.0)])
+    );
+    let f = geometry(&e, "f");
+    assert_eq!(
+        (f.source_point, f.target_point),
+        (Some(Point::default()), Some(Point::new(0.0, 100.0)))
+    );
+    assert_eq!(geometry(&e, "l").source_point, Some(Point::new(0.0, 200.0)));
+    // The same route, from the other end: the head now sits on `a`.
+    let mut after = scene(e.page(0).unwrap()).route("e").unwrap().to_vec();
+    after.reverse();
+    assert!(
+        before
+            .iter()
+            .zip(&after)
+            .all(|(p, q)| p.distance(*q) < 1e-9),
+        "{before:?} {after:?}"
+    );
+    assert_eq!(before.len(), after.len());
+    assert!(e.undo() && e.page(0).unwrap().cell("e").unwrap().source.as_deref() == Some("a"));
+}
+
+/// A loop routed round its shape takes that route's bends as waypoints kept inside it, which
+/// reversed run the other way round it, its ends now met square as an orthogonal arrow's are, as
+/// draw.io's Turn does.
+#[test]
+fn a_reversed_loop_runs_the_other_way_round_its_shape() {
+    let shape = Cell::new_vertex("a", "1", Rect::new(100.0, 100.0, 80.0, 40.0), "", "");
+    let on_a = (Some("a"), Point::default());
+    let mut e = open([shape, Cell::new_edge("o", "1", on_a, on_a, "")]);
+    let drawn = scene(e.page(0).unwrap());
+    let p = Point::new;
+    let bends = [p(200.0, 110.0), p(200.0, 130.0)];
+    assert_eq!(drawn.route("o").unwrap()[1..3], bends);
+    e.reverse(0, &list(&["o"]), &drawn).unwrap();
+    let style = &e.page(0).unwrap().cell("o").unwrap().style;
+    assert_eq!(style.get("edgeStyle"), Some("orthogonalEdgeStyle"));
+    assert_eq!(style.get("innerLoopWaypoints"), Some("1"));
+    assert_eq!(geometry(&e, "o").points, Some(vec![bends[1], bends[0]]));
+    let after = scene(e.page(0).unwrap()).route("o").unwrap().to_vec();
+    let around = [p(180.0, 130.0), bends[1], bends[0], p(180.0, 110.0)];
+    assert_eq!(after, around);
+}
+
 #[test]
 fn a_pictures_fill_and_line_are_its_background_and_border() {
     let picture = "shape=image;image=x.png;";

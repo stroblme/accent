@@ -45,7 +45,7 @@ impl DiagramTab {
 
     /// The menu under the pointer, at widget `(x, y)`: the clipboard and Duplicate and Delete,
     /// Copy Position and Copy Size for one shape and Copy Style for one cell, Group or Ungroup
-    /// and the waypoints' commands ([`Self::waypoint_items`]) where they apply, the order with
+    /// and the arrow commands ([`Self::arrow_items`]) where they apply, the order with
     /// Bring Forward and Send Backward for one cell, and Edit Label for one cell; over nothing
     /// selected, Paste alone. The one paste offered is for what the
     /// clipboard holds: Paste Position or Paste Size for a position or a size, onto the shapes
@@ -130,7 +130,7 @@ impl DiagramTab {
                 grouping.push("win.diagram-ungroup");
             }
             section(&grouping);
-            self.waypoint_items(&menu, &ids, x, y);
+            self.arrow_items(&menu, &ids, x, y);
             // Forward and Backward for one cell, as draw.io's menu has them
             // (`Menus.addPopupMenuArrangeItems`).
             let mut order = vec!["win.diagram-to-front", "win.diagram-to-back"];
@@ -157,16 +157,20 @@ impl DiagramTab {
         crate::widgets::popup_menu(&host, &menu, Some(anchor));
     }
 
-    /// The waypoint commands of the menu at widget `(x, y)` over `ids`, as draw.io's (Menus.js
-    /// 1739-1797): for one arrow that bends, Remove Waypoint over one of its waypoints and Add
-    /// Waypoint anywhere else, where the menu opened, from a group of the tab's own since only
-    /// the menu has a point to act at; and Clear Waypoints where it has anything to take off
-    /// ([`clears_waypoints`]).
-    fn waypoint_items(self: &Rc<Self>, menu: &gio::Menu, ids: &[CellId], x: f64, y: f64) {
+    /// The arrow commands of the menu at widget `(x, y)` over `ids`, as draw.io's (Menus.js
+    /// 1739-1797): Reverse Arrow over arrows alone; for one arrow that bends, Remove Waypoint over
+    /// one of its waypoints and Add Waypoint anywhere else, where the menu opened, from a group of
+    /// the tab's own since only the menu has a point to act at; and Clear Waypoints where it has
+    /// anything to take off ([`clears_waypoints`]).
+    fn arrow_items(self: &Rc<Self>, menu: &gio::Menu, ids: &[CellId], x: f64, y: f64) {
         let Some(sheet) = self.view.sheet() else {
             return;
         };
         let part = gio::Menu::new();
+        if ids.iter().all(|id| sheet.is_edge(id)) {
+            let reverse = "win.diagram-reverse";
+            part.append(Some(crate::actions::label_of(reverse)), Some(reverse));
+        }
         let bends = |id: &CellId| {
             let style = sheet.page.cell(id).map(|c| c.style.resolve(true));
             let bendable = sheet.edge_kind(id).is_some() && !sheet.is_pinned(id);

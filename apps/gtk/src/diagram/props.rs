@@ -187,6 +187,8 @@ pub enum Change {
     Fixed(accent_drawio::Fixed, bool),
     /// One of the Order row's buttons: the selection moved among its siblings.
     Order(ZOrder),
+    /// The selected arrows turned round, each head pointing back along its route.
+    Reverse,
     /// The waypoints off the selected arrows and the arrows on the selected shapes.
     ClearWaypoints,
     /// A group's Copy button: what it shows, onto the clipboard.
@@ -552,6 +554,7 @@ pub struct Props {
     height: adw::SpinRow,
     /// Send to Back, Send Backward, Bring Forward and Bring to Front, by what each does.
     order: [(ZOrder, gtk::Button); 4],
+    reverse: adw::ButtonRow,
     clear_waypoints: adw::ButtonRow,
     ends: ends::Ends,
     /// Each group's Copy and Paste buttons, by what they carry.
@@ -776,6 +779,11 @@ impl Props {
             order_row.add_suffix(button);
         }
         position.add(&order_row);
+        // draw.io's Direction section for arrows alone, its Reverse (`ArrangePanel.addEdgeTurn`).
+        let reverse = adw::ButtonRow::builder()
+            .title(crate::actions::label_of("win.diagram-reverse"))
+            .build();
+        position.add(&reverse);
         // Where draw.io's Arrange tab has it, in its Reset… list (Format.js 2222).
         let clear_waypoints = adw::ButtonRow::builder()
             .title(crate::actions::label_of("win.diagram-clear-waypoints"))
@@ -893,6 +901,7 @@ impl Props {
             width,
             height,
             order,
+            reverse,
             clear_waypoints,
             ends,
             clips,
@@ -1106,6 +1115,9 @@ impl Props {
             let (z, send) = (*z, send.clone());
             button.connect_clicked(move |_| send(Change::Order(z)));
         }
+        let reverse = send.clone();
+        self.reverse
+            .connect_activated(move |_| reverse(Change::Reverse));
         let clear = send.clone();
         self.clear_waypoints
             .connect_activated(move |_| clear(Change::ClearWaypoints));
@@ -1229,6 +1241,7 @@ impl Props {
                 self.x.set_visible(geometry.is_some());
                 self.y.set_visible(geometry.is_some());
                 self.size.set_visible(geometry.is_some());
+                self.reverse.set_visible(*edges && !*vertices);
                 self.clear_waypoints.set_visible(*waypoints);
                 // Forward and Backward take one cell, as draw.io enables them
                 // (`EditorUi.updateActionStates`).
