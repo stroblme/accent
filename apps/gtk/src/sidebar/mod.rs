@@ -113,6 +113,9 @@ pub struct Sidebar {
 
 /// The panes that read the vault's index.
 struct VaultPanes {
+    /// The Files pane's list, which takes the keyboard when the pane comes up from within the
+    /// sidebar ([`Sidebar::show_pane`]).
+    files_view: gtk::Widget,
     search_entry: gtk::SearchEntry,
     replace_toggle: gtk::ToggleButton,
     all_toggle: gtk::ToggleButton,
@@ -167,12 +170,12 @@ struct VaultPanes {
 }
 
 impl Sidebar {
-    /// Build Files, Search and Info from `vault`'s tree and index closures. `None` provides only
-    /// file Details and Outline for a loose-file window. `on_open` receives the activated
+    /// Build Files, Search and Info from `vault`'s tree, the tree's list and index closures. `None`
+    /// provides only file Details and Outline for a loose-file window. `on_open` receives the activated
     /// vault-relative path and optional location; `on_reference` receives a row with its line
     /// number; `on_drag` hears a row's drag as a reference start and end ([`crate::refer`]).
     pub fn new(
-        vault: Option<(gtk::Widget, Data)>,
+        vault: Option<(gtk::Widget, gtk::Widget, Data)>,
         git: Option<(gtk::Widget, gtk::Paned)>,
         on_open: impl Fn(&str, Option<Target>) + 'static,
         on_reference: impl Fn(&str) + 'static,
@@ -192,7 +195,7 @@ impl Sidebar {
         let mut vault_info = None;
         let mut debug = None;
         let mut python = None;
-        let panes = vault.map(|(files, data)| {
+        let panes = vault.map(|(files, files_view, data)| {
             debug = Some(data.debug);
             python = Some(data.python);
             stack.add_titled_with_icon(&files, Some("files"), "Files", "folder-symbolic");
@@ -276,6 +279,7 @@ impl Sidebar {
                 ),
                 tags_catch_up,
                 (ports_page, ports_refill),
+                files_view,
             )
         });
 
@@ -341,7 +345,14 @@ impl Sidebar {
             stack,
             git,
             panes: panes.map(
-                |(search, tags, references, tags_catch_up, (ports_page, ports_refill))| {
+                |(
+                    search,
+                    tags,
+                    references,
+                    tags_catch_up,
+                    (ports_page, ports_refill),
+                    files_view,
+                )| {
                     let (
                         references,
                         references_stack,
@@ -351,6 +362,7 @@ impl Sidebar {
                         links_out,
                     ) = references;
                     VaultPanes {
+                        files_view,
                         search_entry: search.entry,
                         replace_toggle: search.replace_toggle,
                         all_toggle: search.all_toggle,
@@ -415,10 +427,22 @@ impl Sidebar {
 
     pub fn set_bibliography_visible(&self, visible: bool) {
         if let Some(child) = self.stack.child_by_name("bibliography") {
-            if !visible && self.is_showing("bibliography") {
-                self.stack.set_visible_child_name("files");
+            if !visible {
+                self.give_way("bibliography");
             }
             self.stack.page(&child).set_visible(visible);
+        }
+    }
+
+    /// Leave the pane `name` for Files, or for the Outline in a window with no vault, where it is
+    /// on screen and about to be hidden. Left to libadwaita, the stack would go to its first page
+    /// and hand the keyboard to the first widget there that takes it, Sort Files on Files.
+    fn give_way(&self, name: &str) {
+        if self.is_showing(name) {
+            self.show_pane(match self.has_pane("files") {
+                true => "files",
+                false => "outline",
+            });
         }
     }
 
@@ -817,6 +841,9 @@ impl Sidebar {
     /// Show or hide the Git pane. It starts hidden and the pane's first refresh decides.
     pub fn set_git_visible(&self, on: bool) {
         if let Some((page, _)) = self.git.as_ref() {
+            if !on {
+                self.give_way("git");
+            }
             page.set_visible(on);
         }
     }
@@ -825,6 +852,9 @@ impl Sidebar {
     /// turns out to be on another machine.
     pub fn set_ports_visible(&self, on: bool) {
         if let Some(panes) = self.panes.as_ref() {
+            if !on {
+                self.give_way("ports");
+            }
             panes.ports_page.set_visible(on);
         }
     }
@@ -992,19 +1022,35 @@ impl Sidebar {
     /// Show a pane by name: "files", "search", "info", "git", "ports", "outline", "code" or
     /// "properties",
     /// focusing its entry where there is one, all it holds selected, as the find bar's Ctrl+F
-    /// leaves its box: what is typed next is a new query.
+    /// leaves its box: what is typed next is a new query. Files gives its list the keyboard when
+    /// the keyboard was in the sidebar, where libadwaita would hand it to the pane's first widget
+    /// that takes it: Sort Files, above the list.
     pub fn show_pane(&self, name: &str) {
         // A pane this sidebar does not have leaves it where it was, which for a window with no
         // vault means Info or the outline stays up whatever chord was pressed.
         if !self.has_pane(name) {
             return;
         }
+        let inside = self.has_keyboard();
         self.stack.set_visible_child_name(name);
-        if let (Some(panes), "search") = (self.panes.as_ref(), name) {
-            // `GtkSearchEntry` selects nothing when it takes the keyboard, where `GtkEntry` does.
-            panes.search_entry.grab_focus();
-            panes.search_entry.select_region(0, -1);
+        match (self.panes.as_ref(), name) {
+            (Some(panes), "search") => {
+                // `GtkSearchEntry` selects nothing when it takes the keyboard, where `GtkEntry`
+                // does.
+                panes.search_entry.grab_focus();
+                panes.search_entry.select_region(0, -1);
+            }
+            (Some(panes), "files") if inside => {
+                panes.files_view.grab_focus();
+            }
+            _ => {}
         }
+    }
+
+    /// Whether the keyboard is in the sidebar: in a pane, or on the switcher above them.
+    fn has_keyboard(&self) -> bool {
+        let focus = self.stack.root().and_then(|root| root.focus());
+        focus.is_some_and(|w| w.is_ancestor(&self.stack) || w.is_ancestor(&self.switcher))
     }
 
     /// Ctrl+Shift+H: the Search pane with its replace row open, focused where there is still

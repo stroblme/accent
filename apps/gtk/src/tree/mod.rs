@@ -279,6 +279,12 @@ impl Tree {
         self.sort.popup();
     }
 
+    /// The Sort Files button, which the keyboard drill clicks and tells the keyboard's place by.
+    #[cfg(feature = "bench")]
+    pub fn sort_button(&self) -> &gtk::MenuButton {
+        &self.sort
+    }
+
     pub fn view(&self) -> &gtk::ListView {
         &self.view
     }
@@ -934,7 +940,9 @@ fn root_row(label: &str, sort: &gtk::MenuButton) -> gtk::Box {
 }
 
 /// The Sort Files button: a menu of the [`Sort`]s in Obsidian's three pairs, radio items of the
-/// window's `win.sort-files`, whose state is the vault's sort.
+/// window's `win.sort-files`, whose state is the vault's sort. A click leaves the keyboard where
+/// it was, and the menu gives it back there as it closes ([`give_back_on_close`]); Tab still
+/// reaches the button.
 fn sort_button() -> gtk::MenuButton {
     let menu = gio::Menu::new();
     for pair in Sort::ALL.chunks(2) {
@@ -956,9 +964,60 @@ fn sort_button() -> gtk::MenuButton {
         .tooltip_text("Sort Files")
         .menu_model(&menu)
         .valign(gtk::Align::Center)
+        .focus_on_click(false)
         .build();
     button.add_css_class("flat");
+    give_back_on_close(&button);
     button
+}
+
+/// Give the keyboard back to where it was when `button`'s menu opened, once the menu has closed,
+/// and to nothing where nothing had it. GTK hands it to the button as the menu goes
+/// (`cascade_popdown`) and again after the window's next paint, walking up from the menu to the
+/// first ancestor that takes it (`maybe_unset_focus_and_default`), so it goes back after that
+/// paint.
+fn give_back_on_close(button: &gtk::MenuButton) {
+    let had: Rc<RefCell<Option<glib::WeakRef<gtk::Widget>>>> = Rc::default();
+    // Called as the menu is about to open, by a click, a key or `popup`.
+    button.set_create_popup_func({
+        let had = had.clone();
+        move |button| {
+            let focus = button.root().and_then(|root| root.focus());
+            had.replace(focus.map(|w| w.downgrade()));
+        }
+    });
+    let Some(popover) = button.popover() else {
+        return;
+    };
+    let button = button.downgrade();
+    popover.connect_closed(move |_| {
+        let had = had.take();
+        let Some((clock, window)) = button.upgrade().and_then(|b| b.frame_clock().zip(b.root()))
+        else {
+            return;
+        };
+        let window = window.downgrade();
+        let id: Rc<Cell<Option<glib::SignalHandlerId>>> = Rc::default();
+        let handler = clock.connect_after_paint({
+            let id = id.clone();
+            move |clock| {
+                if let Some(id) = id.take() {
+                    clock.disconnect(id);
+                }
+                match had.as_ref().and_then(|w| w.upgrade()) {
+                    Some(widget) => {
+                        widget.grab_focus();
+                    }
+                    None => {
+                        if let Some(window) = window.upgrade() {
+                            window.set_focus(gtk::Widget::NONE);
+                        }
+                    }
+                }
+            }
+        });
+        id.set(Some(handler));
+    });
 }
 
 fn sort_label(sort: Sort) -> &'static str {

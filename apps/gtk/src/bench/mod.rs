@@ -475,7 +475,8 @@ use user_commands::bench_commands;
 ///   `filter:[<query>;…]`: qualifier queries' pages, rows and counts (writes and removes a note).
 /// - `ACCENT_BENCH_HIDDEN=1`: hidden-file visibility and git row colours.
 /// - `ACCENT_BENCH_SORT=1`: the Files tree's sorts and folders among files; `shot:<dir>` the
-///   Sort Files menu, light and dark (`sort::bench_sort`).
+///   Sort Files menu, light and dark; `focus`, then `startup`, where the keyboard goes round Sort
+///   Files (`sort::bench_sort`).
 /// - `ACCENT_BENCH_DANGLING=1`: links in the Files tree, one to nothing marked, an editor's lock
 ///   never listed, a link into the vault listed beside its file with a link drawn on it and one
 ///   to nothing listed so once its file appears; `<dir>` pictures the rows light and dark there

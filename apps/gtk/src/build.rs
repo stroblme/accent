@@ -414,6 +414,10 @@ pub fn build_window(
 
     window.connect_map(|_| tracing::debug!(t_ms = ms(), "window mapped"));
     window.present();
+    // GTK's show gives the keyboard to the first widget that takes it, found in child order
+    // before anything is laid out: Sort Files, atop the Files pane. Nothing has it until the
+    // restore hands it to the tab in front (`App::restore_panes`) or the reader picks something.
+    gtk::prelude::GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
     tracing::debug!(t_ms = ms(), "window presented");
 
     // Behind everything the window opens with, the session restore included: the dialog is
@@ -561,7 +565,7 @@ fn build_sidebar(app: &Rc<App>, rows: &gio::ListStore, vault: &Arc<Vault>) {
         ),
     );
     // The tree owns its scroller now, wrapped in a box the context menu can parent itself to.
-    let files = tree.widget().clone();
+    let (files, files_view) = (tree.widget().clone(), tree.view().clone().upcast());
     let _ = app.tree.set(tree);
     sort_action(app, order.sort);
 
@@ -596,7 +600,7 @@ fn build_sidebar(app: &Rc<App>, rows: &gio::ListStore, vault: &Arc<Vault>) {
     let git = build_git(app, Arc::new(git::Source::Vault(vault.clone())));
     adopt_sidebar(
         app,
-        Some((files, data)),
+        Some((files, files_view, data)),
         Some((git.widget().clone(), git.divider().clone())),
     );
     let _ = app.git.set(git);
@@ -1027,7 +1031,7 @@ fn build_outline_sidebar(app: &Rc<App>) {
 
 fn adopt_sidebar(
     app: &Rc<App>,
-    vault: Option<(gtk::Widget, sidebar::Data)>,
+    vault: Option<(gtk::Widget, gtk::Widget, sidebar::Data)>,
     git: Option<(gtk::Widget, gtk::Paned)>,
 ) {
     let pane = sidebar::Sidebar::new(

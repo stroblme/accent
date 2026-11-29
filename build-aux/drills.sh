@@ -1071,6 +1071,27 @@ drill_sort() {
 		'bench sort session modified-new'
 }
 
+# Where the keyboard is after each way Sort Files used to keep it: the window coming up, Files shown
+# by Ctrl+Shift+E from the Search box, the Sort menu closed by Escape and by an item, opened by its
+# action, and the Git pane hidden while in front; then the window coming up on the note it left.
+drill_sort_focus() {
+	echo "# Note" >"$vault/note.md"
+	git -C "$vault" init -q
+	launch 60 ACCENT_BENCH_SORT=focus >"$dir/sort-focus"
+	launch 60 ACCENT_BENCH_SORT=startup >>"$dir/sort-focus"
+	has "$dir/sort-focus" \
+		'bench sort focus startup none' \
+		'bench sort focus search sidebar:GtkText' \
+		'bench sort focus pane-files tree files=true' \
+		'bench sort focus opened menu' \
+		'bench sort focus escape document' \
+		'bench sort focus item document sort=name-desc' \
+		'bench sort focus action menu' \
+		'bench sort focus action-escape document' \
+		'bench sort focus git-hidden tree files=true' \
+		'bench sort focus restored document'
+}
+
 # Links in the root, Show Hidden Files on: one to nothing marked, an editor's lock never listed
 # (one there from the start and one made while open), a dot-named link to a file outside listed,
 # and a link into the vault listed beside the file it names, dimmed with a link after its name,

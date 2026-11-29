@@ -931,13 +931,23 @@ impl App {
         if let Some(root) = self.content.child_by_name("tabs") {
             hold_ratios(&root, splits);
         }
+        // The tabs back, the one in front takes the keyboard while nothing has it: the window came
+        // up with none (`build_window`), and what the reader picked meanwhile stays.
+        let app = Rc::downgrade(self);
+        let focus_front: Box<dyn FnOnce()> = Box::new(move || {
+            if let Some(app) = app.upgrade()
+                && app.focused().is_none()
+            {
+                app.focus_document(&app.pane());
+            }
+        });
         let restore = Rc::new(Restore {
             placed,
             active,
             pinned: session.pinned.clone(),
             taken: RefCell::new(taken.iter().map(Rc::downgrade).collect()),
             selecting: Cell::new(false),
-            then: RefCell::default(),
+            then: RefCell::new(vec![focus_front]),
         });
         // Weak: the work waiting on each tab holds it, so it goes once the last one has settled.
         *self.restore.borrow_mut() = Rc::downgrade(&restore);

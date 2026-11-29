@@ -310,7 +310,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The switcher sits in the sidebar header, level with the sidebar toggle, so the tree's first row lines up with the tabs.
 - Bibliography shows when a `.bib` file is discovered or opened, without changing the selected sidebar pane.
 - Git shows only where there is a repository, Ports only on a remote vault, Code only while the window says so — while it has a tab with a proof assistant's goals, one that can be debugged or a notebook that runs, or a debug session runs — Properties only while a diagram is in front: each only where it has something to say, so other vaults keep the switcher they had.
+  One hidden while on screen gives way to a pane named for it rather than to the stack's first: Code and Properties to the Outline, Git, Ports and Bibliography to Files, or to the Outline in a window with no vault.
 - A vault always opens on Files: a search from another sitting is not where a vault starts.
+- Files shown with the keyboard in the sidebar, by its chord or as a pane gives way to it, gives the tree the keyboard, as Search gives its box: libadwaita would hand it to the first widget there that takes it, Sort Files.
 - Width is dragged on the `GtkPaned` handle, down to 200 px or the pane switcher's width, whichever is wider: the switcher's icons are never cut.
 - Below 760 sp an `AdwBreakpoint` hides the sidebar: that is the default 280 px sidebar beside the 480 px column floor.
   Above it the sidebar comes back as it was, at its dragged width.
@@ -321,6 +323,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 
 - The vault's name sits above the tree as a plain label with a folder icon: it is what the listing is of, and a root drop zone that stays on screen however deep the tree is scrolled.
 - **Sort Files** is a flat menu button at the end of the vault's row (user decision 2026-11-09), holding Obsidian's six orders as radio items, by file name, modified time or created time, each either way.
+  A click on it leaves the keyboard where it was, and the menu gives it back there as it closes, by an order picked or by `Esc`, so the button keeps no keyboard that `Alt` would then show the focus ring on; Tab still reaches it.
   It ends 6 px in from the sidebar's edge, level with the Search pane's Filter button and the Git pane's Commit, so it stays put as the panes change.
   The vault's session keeps the one picked, and file name A to Z is where every vault starts.
   Folders stay on top, by name and Z to A only when the files are, unless Sort Folders Among Files (Preferences → Files) sorts them by the same order.
@@ -1049,6 +1052,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A bar of one tab has no pill either way, and a tab under the pointer takes the hover fill.
 - **The active pane is the one holding the keyboard**: a click into a pane's document, whatever its tab shows (an image or a file that would not open as much as a note), or a press on its tab bar gives it the keyboard, as VS Code's editor groups do, and so does a tab moved there or a note open there opened again from another pane (from the sidebar the keyboard stays in the list).
   The press puts it in the document of the tab it brings to the front, or of the tab in front when the keyboard was outside the pane; the tab in front pressed again from within the pane keeps it on its label.
+  A window comes up with the keyboard on nothing, where GTK would put it on the first widget it finds before anything is laid out, Sort Files, and the tab in front takes it once the session's tabs are back, unless the reader has put it somewhere meanwhile.
   A tab that comes to the front of another pane behind the reader's back — a sync deleting the note in front of it — leaves the keyboard and the active pane where they are.
   Close Tab, the splits, the title, the find bar and focus mode all go by it; `Ctrl+Tab` and Back and Forward reach every pane (below, and History).
 - A tab is titled with the file's whole name, `.md` included: a vault holds more than notes, and `todo` beside `todo.txt` should not be told apart by an icon.
