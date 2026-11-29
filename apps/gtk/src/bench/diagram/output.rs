@@ -68,10 +68,10 @@ pub(super) fn export(app: &Rc<App>, rel: &str, dir: &Path) {
             );
         }
         // A click on one, which follows `rel#Two` as a link: onto that page, or a toast.
-        app.open_target(&format!("{rel}#Two"));
+        app.open_target(&format!("{rel}#Two"), true);
         glib::timeout_future(Duration::from_millis(1000)).await;
         println!("bench diagram follow #Two page={}", tab.page_index());
-        app.open_target(&format!("{rel}#Nope"));
+        app.open_target(&format!("{rel}#Nope"), true);
         let said = super::super::export::toast(&app, "No page").await;
         println!("bench diagram follow #Nope said={said:?}");
         bench_quit(&app);

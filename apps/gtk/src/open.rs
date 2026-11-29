@@ -1329,16 +1329,14 @@ impl App {
 
     /// Resolve written wikilink targets by shortest matching path; empty names target the current note.
     /// Missing files offer New File with the requested path, allowing links to create notes.
-    pub fn open_target(self: &Rc<Self>, target: &str) {
+    /// A `link` followed in a document may land in another window ([`App::land_elsewhere`]).
+    pub fn open_target(self: &Rc<Self>, target: &str, link: bool) {
         let Some(vault) = self.vault() else {
             return self.needs_vault("follow a link");
         };
         // `paper.pdf#page=3&selection=…` and `Note#Heading` resolve by the path and land by the
         // anchor: a PDF's page, or a note's heading.
         let (target, anchor) = target.split_once('#').unwrap_or((target, ""));
-        // Where the link was, so Back returns to it. Before the open, and before the selection
-        // change it causes records the same place, which coalesces into this one.
-        self.mark();
         let anchor = anchor.to_string();
         if target.is_empty() {
             // A preview tab's note is the current one there.
@@ -1347,7 +1345,7 @@ impl App {
                 doc => doc.map(|doc| doc.key()),
             };
             if let Some(rel) = rel {
-                self.land_on(&rel, &anchor);
+                self.land_on(&rel, &anchor, false);
             }
             return;
         }
@@ -1361,7 +1359,7 @@ impl App {
                     .await;
             let Some(app) = weak.upgrade() else { return };
             match resolved {
-                Ok(Some(rel)) => app.land_on(&rel, &anchor),
+                Ok(Some(rel)) => app.land_on(&rel, &anchor, link),
                 // Nothing answers to the name: offer to write it, prefilled with what the link
                 // says. Cancelling says nothing — the reader followed a link and changed
                 // their mind about creating the note behind it.
@@ -1376,8 +1374,14 @@ impl App {
     }
 
     /// Open `rel` and land where `anchor` says: a PDF's page and selection, a diagram's page, or
-    /// a note's heading.
-    fn land_on(self: &Rc<Self>, rel: &str, anchor: &str) {
+    /// a note's heading; a `link`'s in another window where that one has `rel` open instead.
+    fn land_on(self: &Rc<Self>, rel: &str, anchor: &str, link: bool) {
+        if link && self.land_elsewhere(rel, |app, key| app.land_on(key, anchor, false)) {
+            return;
+        }
+        // Where the link was, so Back returns to it. Before the open, and before the selection
+        // change it causes records the same place, which coalesces into this one.
+        self.mark();
         match accent_core::markdown::pdf_anchor(anchor) {
             Some(at) => {
                 self.open_preview(rel);

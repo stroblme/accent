@@ -23,6 +23,7 @@ See [Notes](notes.md) for ghost text and preview use.
 
 Under **Files**, **Show Hidden Files** controls names beginning with a dot.
 **Colour Changed Files** tints files changed in Git and their folders in the [Files pane](vaults.md#files-and-tabs).
+With **Follow Links into Other Windows** on, a link to a file that another window has open shows it in that window.
 
 ## Commands and terminals
 

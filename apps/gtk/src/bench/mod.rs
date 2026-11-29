@@ -60,6 +60,7 @@ mod pdf_reread;
 mod pdf_scroll;
 mod pdf_select;
 mod pdf_text;
+mod pdf_windows;
 mod pdf_zoom;
 mod present;
 mod preview;
@@ -319,6 +320,10 @@ use user_commands::bench_commands;
 ///   again, which renders changed, and a page it held out of reach drawn afresh after a zoom,
 ///   and a tab on an alias of the file reading it again; writes and removes `reread-drill.pdf`
 ///   and `reread-alias.pdf`),
+///   `windows` (a note's link to a PDF's page followed by a real Ctrl+click and from the preview
+///   while the PDF is open in two windows of its own, with Follow Links into Other Windows on
+///   and off: where each lands, every window's page, the active window and GTK's window order;
+///   writes and removes `windows-drill.pdf` and `windows-drill.md`),
 ///   `scroll:<rel_path>` (wheel input and continuous PDF frame pacing, then Alt+wheel paging, `n`
 ///   at the end and Ctrl+wheel zoom),
 ///   `broken:<rel_path or absolute path>` (truncation/recovery; scratch file),
@@ -849,6 +854,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if rel == "reread" {
                 return pdf_reread::bench_pdf_reread(&app);
+            }
+            if rel == "windows" {
+                return pdf_windows::bench_pdf_windows(&app);
             }
             if let Some(rel) = rel.strip_prefix("scroll:") {
                 return pdf_scroll::run(&app, rel);

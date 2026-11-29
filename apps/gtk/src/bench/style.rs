@@ -1022,7 +1022,7 @@ async fn bench_dangling(app: Rc<App>, tab: Rc<Tab>) {
     app.toasts.dismiss_all();
     glib::timeout_future(Duration::from_millis(500)).await;
     tab.buffer.place_cursor(&tab.buffer.iter_at_offset(18));
-    app.open_target("#Elsewhere");
+    app.open_target("#Elsewhere", true);
     glib::timeout_future(Duration::from_millis(300)).await;
     let line = tab.buffer.iter_at_mark(&tab.buffer.get_insert()).line();
     let said = super::compare::bench_toast(&app);
@@ -1047,7 +1047,7 @@ async fn bench_dangling(app: Rc<App>, tab: Rc<Tab>) {
     for anchor in ["#^blk", "#^gone"] {
         quiet().await;
         tab.buffer.place_cursor(&tab.buffer.iter_at_offset(link));
-        app.open_target(anchor);
+        app.open_target(anchor, true);
         glib::timeout_future(Duration::from_millis(300)).await;
         let line = tab.buffer.iter_at_mark(&tab.buffer.get_insert()).line();
         let said = super::compare::bench_toast(&app);

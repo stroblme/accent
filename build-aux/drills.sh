@@ -260,6 +260,21 @@ drill_pdf_reread() {
 		'bench pdf reread gone_to changed tiles=["3:0,0"]'
 }
 
+# A note's link to a PDF's page, the PDF open in two windows of its own: with Follow Links into Other
+# Windows on, a real Ctrl+click lands in the more recently active of them and so does the preview's
+# link, off it opens in the note's window, and on again a window with the PDF open keeps the link
+# (DESIGN.md, Preferences).
+drill_link_window() {
+	test -e "$pdfium" || { echo "SKIPPED the link window drill: no libpdfium"; return 0; }
+	launch 90 ACCENT_BENCH_PDF=windows >"$dir/link-window"
+	has "$dir/link-window" \
+		'bench pdf windows start pages=vault:-,older:0,newer:0 active=vault order=vault,newer,older' \
+		'bench pdf windows on pages=vault:-,older:0,newer:2 active=newer order=newer,vault,older' \
+		'bench pdf windows preview pages=vault:-,older:1,newer:2 active=older order=older,vault,newer' \
+		'bench pdf windows off pages=vault:2,older:1,newer:2 active=vault order=vault,older,newer' \
+		'bench pdf windows here pages=vault:3,older:1,newer:2 active=vault order=vault,older,newer'
+}
+
 # The fixture form's fields as the tab reads them, the pointer and the tooltip over each, its check
 # box and radio buttons clicked and undone, a text field typed into at 100 % and 200 %, left by
 # Escape and undone, a combo box's and a list box's options picked from their lists, Tab through

@@ -1045,7 +1045,7 @@ fn adopt_sidebar(
             // New File for one nothing answers to.
             move |row: &str| match reference_target(row) {
                 Some(loc) => app.open_at(&loc),
-                None => app.open_target(row),
+                None => app.open_target(row, false),
             }
         ),
         // As a drag out of the tree does: every window's drop sheets go up.

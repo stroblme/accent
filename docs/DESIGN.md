@@ -1246,6 +1246,10 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - Editor leads with Text Editor, which lists Accent and the terminal editors the login shell finds, marks a picked one it no longer finds as not found, and lists Custom Command while `config.toml` picks one, which only the file sets (Terminal).
   The shell is asked once a process, when the row is first shown or a window opens with a terminal editor picked, and never while Accent is picked and Preferences stays shut.
 - Files holds Show Hidden Files and Colour Changed Files, both on, and Sort Folders Among Files, off; the second tints the tree's changed names and leaves its dims alone (Sidebar → Files).
+  Follow Links into Other Windows, off, takes a link followed in a document to another window with a tab on its file, as a file opened from Files goes to the window of the vault holding it (user decision 2026-11-29).
+  That window comes to the front with the tab selected at the link's place, the most recently active one where several have the file open, and a window with a tab on the file itself keeps the link.
+  A note's, a notebook cell's and the preview's links obey it, and so does a PDF's link into another PDF, while the panes' rows, the palette and the graph open in their own window as before.
+  A remote vault's files are never compared, since their paths name no file on this machine.
   File Size Limit, last, is the largest text file a tab opens, in MiB (Unreadable file).
 - Graph holds Open Found Files, off, under which each step of the graph's find bar opens its file beside the graph as a click on its node does, without growing the graph (Graph).
 - Diagrams holds Offset Copies, on, under which Paste and Duplicate put a copy a grid step of the page down and right of what it copies, as draw.io does; off, both land on the originals (user decision 2026-11-25, Diagram).

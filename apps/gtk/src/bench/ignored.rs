@@ -74,7 +74,7 @@ pub(super) fn bench_ignored(app: &Rc<App>, rel: &str) {
         };
         println!("bench ignored_completion {rows:?}");
 
-        app.open_target("Deep Note");
+        app.open_target("Deep Note", true);
         glib::timeout_future(Duration::from_millis(1000)).await;
         println!("bench ignored_followed {:?}", app.active_key());
         bench_quit(&app);

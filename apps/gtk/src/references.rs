@@ -210,7 +210,8 @@ impl App {
                 tab.language_key()
             );
             if let Some(app) = weak.upgrade() {
-                app.land_definition(found);
+                // A note's definition is where its link leads.
+                app.land_definition(found, tab.flavour().is_note());
             }
         });
     }
@@ -260,7 +261,7 @@ impl App {
             let found = vault.definition(&doc.key(), at).await;
             tracing::debug!("definition for {} at {at:?}: {found:?}", doc.key());
             if let Some(app) = weak.upgrade() {
-                app.land_definition(found);
+                app.land_definition(found, false);
             }
         });
     }
@@ -293,13 +294,14 @@ impl App {
             _ => link.target.clone(),
         };
         match anchor.is_empty() {
-            true => self.open_target(&target),
-            false => self.open_target(&format!("{target}#{anchor}")),
+            true => self.open_target(&target, true),
+            false => self.open_target(&format!("{target}#{anchor}"), true),
         }
     }
 
-    /// Where a definition request lands: the one place answering, or the places listed.
-    fn land_definition(self: &Rc<Self>, found: accent_api::Result<Vec<Location>>) {
+    /// Where a definition request lands: the one place answering, or the places listed. A
+    /// `link`'s one place may be in another window ([`App::land_elsewhere`]).
+    fn land_definition(self: &Rc<Self>, found: accent_api::Result<Vec<Location>>, link: bool) {
         // A request that failed found nothing either, and saying so would hide why: a host that
         // stopped answering, a server that crashed.
         let found = match found {
@@ -308,6 +310,13 @@ impl App {
         };
         match found.as_slice() {
             [] => self.toast("No definition found"),
+            [one]
+                if link
+                    && !one.is_url()
+                    && !one.missing
+                    && self.land_elsewhere(&one.path, |app, key| {
+                        app.open_key_at(key.to_string(), one.range.start, one.anchor.clone())
+                    }) => {}
             [one] => self.open_at(one),
             // More than one place answers to the name — an overload, a trait method, a note
             // title two files share — so the pane lists them instead of the window guessing.
@@ -370,6 +379,31 @@ impl App {
         };
         self.mark();
         self.open_key_at(key, at, None);
+    }
+
+    /// Land a followed link to `key` in the other window with a tab on its file, through `land`
+    /// there, where Follow Links into Other Windows is on and this window has no tab on it: that
+    /// window comes to the front, its place marked for Back. Whether it did. A remote vault's
+    /// file is not compared, its key naming no file on this machine.
+    pub(crate) fn land_elsewhere(&self, key: &str, land: impl FnOnce(&Rc<App>, &str)) -> bool {
+        if !self.config.borrow().follow_links_into_windows
+            || self.doc_for(key).is_some()
+            || self.editing(key).is_some()
+        {
+            return false;
+        }
+        let path = match doc::is_loose_key(key) {
+            true if doc::host_file_path(key).is_none() => PathBuf::from(key),
+            false if !self.vault().is_some_and(|v| v.is_remote()) => self.root().join(key),
+            _ => return false,
+        };
+        let Some((app, key)) = self.shell.upgrade().and_then(|s| s.showing(self, &path)) else {
+            return false;
+        };
+        app.window.present();
+        app.mark();
+        land(&app, &key);
+        true
     }
 
     /// [`open_at`](Self::open_at) once the location is a tab key: the caret on `at`, or on the

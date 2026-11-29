@@ -840,6 +840,21 @@ impl Shell {
             .cloned()
     }
 
+    /// The window other than `from` with a tab on the file at `path`, and the key it has it under:
+    /// the most recently active, as GTK lists the windows by the last one focused.
+    pub(crate) fn showing(&self, from: &App, path: &Path) -> Option<(Rc<App>, String)> {
+        let windows = from.window.application()?.windows();
+        windows
+            .iter()
+            .filter(|window| *window != from.window.upcast_ref::<gtk::Window>())
+            .filter_map(|window| self.app_at(window))
+            .find_map(|app| {
+                let key = app.key_for(path);
+                let shown = app.doc_for(&key).is_some() || app.editing(&key).is_some();
+                shown.then_some((app, key))
+            })
+    }
+
     /// The window `path` opens in: the one whose vault contains it, or the one kept for
     /// documents that are in no vault — never the one `accent --terminal` opened.
     fn file_window(self: &Rc<Self>, gtk_app: &adw::Application, path: &Path) -> Option<Rc<App>> {

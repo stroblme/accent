@@ -71,6 +71,7 @@ fn config_roundtrip_parses_the_documented_example() {
     assert!(!c.show_hidden);
     assert!(c.folders_among_files);
     assert!(!c.git_tint);
+    assert!(c.follow_links_into_windows);
     assert_eq!(c.column_width, 50);
     assert!(c.full_width_preview);
     assert_eq!(c.indent_width, 4);
@@ -286,6 +287,7 @@ fn missing_config_file_is_default() {
     assert!(c.spellcheck);
     assert!(c.show_hidden);
     assert!(c.git_tint);
+    assert!(!c.follow_links_into_windows);
     assert!(!c.full_width_preview);
     assert_eq!(c.focus_mode, FocusMode::Medium);
     assert_eq!(c.debug_terminal, DebugTerminal::Same);

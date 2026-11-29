@@ -121,7 +121,7 @@ pub(super) fn bench_dangling(app: &Rc<App>, arg: &str) {
             row("link.md"),
             row("real/x.md")
         );
-        app.open_target("shortcut");
+        app.open_target("shortcut", true);
         let opened = || app.active_key().is_some();
         until("dangling", "followed", 10_000, opened).await;
         println!("bench dangling alias followed={:?}", app.active_key());

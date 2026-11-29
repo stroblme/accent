@@ -53,8 +53,9 @@ type FailHook = Hook<dyn Fn(&Rc<PdfTab>, String)>;
 /// A width or a colour was picked on the ring for a tool.
 type ChoiceHook = Hook<dyn Fn(&Rc<PdfTab>, pdfview::Mode, ring::Choice)>;
 type UriHook = Hook<dyn Fn(&str)>;
-/// A link or a bookmark into another PDF was followed: the file it names and where in it.
-type FileHook = Hook<dyn Fn(&Rc<PdfTab>, &pdf::Elsewhere)>;
+/// A link or a bookmark into another PDF was followed: the file it names, where in it, and
+/// whether it was a link on a page.
+type FileHook = Hook<dyn Fn(&Rc<PdfTab>, &pdf::Elsewhere, bool)>;
 /// The file on this machine a link into another PDF names, for its preview to read.
 type LocateHook = Hook<dyn Fn(&Rc<PdfTab>, &str) -> Option<PathBuf>>;
 /// A link from another PDF named a place this one has not.
@@ -1049,7 +1050,7 @@ impl PdfTab {
                 match (mark.page, mark.file) {
                     (None, Some(to)) => {
                         if let Some(f) = self.on_file.get() {
-                            f(self, &to);
+                            f(self, &to, false);
                         }
                     }
                     // One that leads nowhere goes to the first page.
@@ -1233,8 +1234,9 @@ impl PdfTab {
     }
 
     /// Called when a link or a bookmark into another PDF is followed, with the file it names,
-    /// relative to this one's folder unless absolute, and where in it.
-    pub fn connect_file(&self, f: impl Fn(&Rc<PdfTab>, &pdf::Elsewhere) + 'static) {
+    /// relative to this one's folder unless absolute, where in it, and whether it was a link on a
+    /// page rather than an Outline pane row.
+    pub fn connect_file(&self, f: impl Fn(&Rc<PdfTab>, &pdf::Elsewhere, bool) + 'static) {
         self.on_file.set(Rc::new(f));
     }
 

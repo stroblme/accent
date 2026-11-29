@@ -22,6 +22,7 @@ git_tree = true
 show_hidden = false
 folders_among_files = true
 git_tint = false
+follow_links_into_windows = true
 column_width = 50
 full_width_preview = true
 indent_width = 4
@@ -216,6 +217,9 @@ pub struct Config {
     /// Tint changed Files entries and their ancestors with the accent, and new files green.
     /// Enabled by default; ignored entries are always dimmed.
     pub git_tint: bool,
+    /// A followed link to a file another window shows in a tab lands in that window, the most
+    /// recently active first, instead of in a tab of this one. Off by default.
+    pub follow_links_into_windows: bool,
     /// Document-column width as a percentage of editor width. The editor enforces a readable
     /// minimum on narrow windows; 50 approximates the former 800 px cap on a maximised window.
     pub column_width: u32,
@@ -443,6 +447,7 @@ impl Default for Config {
             show_hidden: true,
             folders_among_files: false,
             git_tint: true,
+            follow_links_into_windows: false,
             column_width: 50,
             full_width_preview: false,
             indent_width: 4,

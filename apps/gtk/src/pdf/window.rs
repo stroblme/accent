@@ -214,7 +214,7 @@ impl App {
         pdf.connect_file(glib::clone!(
             #[weak(rename_to = app)]
             self,
-            move |pdf, to| app.follow_into(pdf, to)
+            move |pdf, to, link| app.follow_into(pdf, to, link)
         ));
         pdf.connect_locate(glib::clone!(
             #[weak(rename_to = app)]
@@ -272,16 +272,21 @@ impl App {
         });
     }
 
-    /// Follow a link or a bookmark of `from` into another PDF: in the tab showing that file, or
-    /// one opened for it as a followed link opens one, at the place it names, Back returning to
-    /// `from`. A file that is not there, or not a PDF, is said in a toast and opens nothing.
-    fn follow_into(self: &Rc<Self>, from: &Rc<pdftab::PdfTab>, to: &Elsewhere) {
+    /// Follow a link or a bookmark of `from` into another PDF: in the tab showing that file, a
+    /// `link`'s in another window too ([`App::land_elsewhere`]), or one opened for it as a
+    /// followed link opens one, at the place it names, Back returning to `from`. A file that is
+    /// not there, or not a PDF, is said in a toast and opens nothing.
+    fn follow_into(self: &Rc<Self>, from: &Rc<pdftab::PdfTab>, to: &Elsewhere, link: bool) {
         let what = format!("open {}", doc::file_name(&to.file));
         let Some(key) = self.linked(from, &to.file) else {
             return self.cannot(&what, "not in this vault");
         };
         if doc::kind_of(&key) != Kind::Pdf {
             return self.cannot(&what, "not a PDF");
+        }
+        let there = |app: &Rc<App>, key: &str| app.show_destination_in(key, to.dest.clone());
+        if link && self.land_elsewhere(&key, there) {
+            return;
         }
         self.mark_page(&from.page);
         // Asked on a worker, a remote vault's of its host; a loose file's open looks for it.
@@ -298,16 +303,19 @@ impl App {
             };
             let Some(app) = weak.upgrade() else { return };
             match there {
-                Ok(true) => {
-                    app.open_preview(&key);
-                    if let Some(Doc::Pdf(pdf)) = app.doc_for(&key) {
-                        pdf.show_destination(dest);
-                    }
-                }
+                Ok(true) => app.show_destination_in(&key, dest),
                 Ok(false) => app.cannot(&what, "not in this vault"),
                 Err(why) => app.toast(&why),
             }
         });
+    }
+
+    /// Open PDF `key` as a followed link opens one, at `dest`.
+    fn show_destination_in(self: &Rc<Self>, key: &str, dest: Remote) {
+        self.open_preview(key);
+        if let Some(Doc::Pdf(pdf)) = self.doc_for(key) {
+            pdf.show_destination(dest);
+        }
     }
 
     /// The key of the file a link of `from` names as `file` ([`linked_key`]).

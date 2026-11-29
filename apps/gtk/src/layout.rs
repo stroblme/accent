@@ -431,7 +431,7 @@ impl App {
             resolve: self.asset_resolver(),
             inverted: self.inverted_images.clone(),
             web: self.web_images.clone(),
-            on_open: with(|app, target| app.open_target(target)),
+            on_open: with(|app, target| app.open_target(target, true)),
             on_tag: with(|app, tag| app.show_tag(tag)),
             on_search: with(|app, query| app.show_search(query)),
             on_invert: with(|app, key| app.invert_image(key)),

@@ -265,7 +265,7 @@ impl App {
                     | palette::Item::Alias { rel, .. } => app.open_as(rel, Opened::Picked),
                     // Followed as the link would be: New File, unless the note has been written
                     // since the list was read.
-                    palette::Item::Missing(rel) => app.open_target(rel),
+                    palette::Item::Missing(rel) => app.open_target(rel, false),
                     // Remembered first: Quit and Close Vault save the session on their way out.
                     palette::Item::Command { action, why, .. } => {
                         if why.is_none() {
