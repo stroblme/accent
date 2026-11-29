@@ -554,10 +554,11 @@ pub fn put_cmd(path: &str, size: u64, replace: bool) -> String {
 /// Send the folder `path` whole as a `tar` archive on stdout, after a first line counting what it
 /// holds besides folders, which gives a download's status line its total from the start. It `cd`s
 /// in first, so a folder linked into the vault sends what the link leads to, while every link
-/// under it goes as a link. Only POSIX flags, which GNU and BusyBox `tar` both take.
+/// under it goes as a link. Only POSIX flags, which GNU and BusyBox `tar` both take, and its
+/// messages in English, which is how a download tells a file that changed while it was read.
 pub fn tree_cmd(path: &str) -> String {
     format!(
-        "cd -- {} && find . ! -type d | wc -l && tar -cf - .",
+        "cd -- {} && find . ! -type d | wc -l && LC_ALL=C tar -cf - .",
         quote(path)
     )
 }

@@ -119,18 +119,20 @@ pub fn download_into(ops: &Rc<Ops>, marked: Vec<(String, bool)>, into: PathBuf) 
                                 done.store(before + landed, Ordering::Relaxed);
                                 total.store(counted + of, Ordering::Relaxed);
                             };
-                            remote.download_folder(&rel, &into, &progress, &stop)
+                            let landed = remote.download_folder(&rel, &into, &progress, &stop);
+                            landed.map(|landed| (landed.at, landed.changed))
                         }
                         false => {
                             let dest = free_here(&into, &name);
                             let progress = |got, of| count.bytes.set(got, of);
                             let got = remote.download_with(&rel, &dest, false, &progress, &stop);
                             done.store(before + 1, Ordering::Relaxed);
-                            got.map(|()| dest)
+                            got.map(|()| (dest, false))
                         }
                     };
                     match got {
-                        Ok(landed) => {
+                        Ok((landed, changed)) => {
+                            report.changed |= changed;
                             let landed = landed.file_name().unwrap_or_default();
                             let landed = landed.to_string_lossy().into_owned();
                             report.landed.push((name, landed));
@@ -173,11 +175,14 @@ struct Downloaded {
     files: usize,
     /// What did not land, by name, and why.
     failed: Vec<(String, String)>,
+    /// Whether the host's `tar` said files changed while it read them, which came as read.
+    changed: bool,
 }
 
 impl Downloaded {
     /// "Downloaded notes", "… as notes (2)" where its name was taken, "Downloaded 120 files" for
-    /// several, then what did not land by name; one path that failed alone says why.
+    /// several, then what did not land by name, and that files changed as the host read them;
+    /// one path that failed alone says why.
     fn message(&self) -> String {
         let failed: Vec<String> = self.failed.iter().map(|(name, _)| name.clone()).collect();
         let what = match self.landed.as_slice() {
@@ -191,9 +196,13 @@ impl Downloaded {
             [(name, landed)] => format!("{name} as {landed}"),
             _ => file_count(self.files),
         };
-        match failed.is_empty() {
+        let said = match failed.is_empty() {
             true => format!("Downloaded {what}"),
             false => format!("Downloaded {what}, but not {}", listed_names(&failed)),
+        };
+        match self.changed {
+            true => format!("{said}; some files changed while being read"),
+            false => said,
         }
     }
 }
@@ -1125,7 +1134,7 @@ mod tests {
                 .map(|(a, b)| (a.to_string(), b.to_string()))
                 .collect(),
             files,
-            failed: Vec::new(),
+            ..Downloaded::default()
         };
         assert_eq!(
             landed(&[("notes", "notes")], 40).message(),
@@ -1139,6 +1148,19 @@ mod tests {
         assert_eq!(two.message(), "Downloaded 41 files");
         two.failed.push(("b.pdf".into(), "gone".into()));
         assert_eq!(two.message(), "Downloaded 41 files, but not b.pdf");
+        // Files the host's `tar` saw change as it read them came all the same, and it says so.
+        let changed = |pairs: &[(&str, &str)], files| Downloaded {
+            changed: true,
+            ..landed(pairs, files)
+        };
+        assert_eq!(
+            changed(&[("notes", "notes")], 40).message(),
+            "Downloaded notes; some files changed while being read"
+        );
+        assert_eq!(
+            changed(&[("notes", "notes (2)")], 40).message(),
+            "Downloaded notes as notes (2); some files changed while being read"
+        );
         let alone = Downloaded {
             failed: vec![("notes".into(), "tar: ./x: Permission denied".into())],
             ..Downloaded::default()

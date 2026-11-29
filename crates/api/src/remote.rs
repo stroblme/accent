@@ -264,17 +264,35 @@ fn unpack(
     Ok(())
 }
 
+/// Where a folder's download landed, and whether the host's GNU `tar` said some of its files
+/// changed while it read them, which came as they were read ([`CHANGED`]).
+#[derive(Debug, PartialEq)]
+pub struct Landed {
+    pub at: PathBuf,
+    pub changed: bool,
+}
+
+/// GNU `tar`'s words for a file that changed while it was read, under `LC_ALL=C`: the one thing
+/// its exit status 1 means for an archive it makes (user decision 2026-11-29). BusyBox and BSD
+/// `tar` exit 1 for a file they could not read too, and never say these.
+const CHANGED: [&str; 3] = [
+    ": file changed as we read it",
+    ": File shrank by ",
+    ": File removed before we read it",
+];
+
 /// Stream `child`'s [`ssh::tree_cmd`] into a hidden folder of its own in `into`
-/// ([`part_folder`]), and once all of it is there and the host's `tar` said it all went, rename
-/// it to `name` or the next free `name (2)` ([`land_folder`]). Anything short of that, a stop, a
-/// lost link or a file `tar` could not read, takes the hidden folder away: nothing is left.
+/// ([`part_folder`]), and once all of it is there and the host's `tar` said it all went, or said
+/// only that files changed as it read them ([`CHANGED`]), rename it to `name` or the next free
+/// `name (2)` ([`land_folder`]). Anything short of that, a stop, a lost link or a file `tar`
+/// could not read, takes the hidden folder away: nothing is left.
 fn receive_tree(
     mut child: Child,
     into: &Path,
     name: &str,
     progress: &dyn Fn(usize, usize),
     stop: &link::Stop,
-) -> Result<PathBuf> {
+) -> Result<Landed> {
     let part = match part_folder(into, name) {
         Ok(part) => part,
         Err(e) => {
@@ -285,24 +303,28 @@ fn receive_tree(
     };
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     // Read beside the stream, so a host that says much, `tar` naming each file it cannot read,
-    // never fills the pipe and stalls it. Its first line is the reason given.
+    // never fills the pipe and stalls it. Its first line is the reason given, and whether every
+    // line was one of GNU's for a changed file.
     let said = std::thread::spawn(move || {
         let stderr = stderr.map(std::io::BufReader::new);
         let mut lines = stderr
             .into_iter()
             .flat_map(|s| s.lines().map_while(Result::ok));
+        let changes = |line: &str| CHANGED.iter().any(|words| line.contains(words));
         let first = lines.next().unwrap_or_default();
-        lines.for_each(drop);
-        first.trim().to_string()
+        // Every line read, matched or not, so the pipe keeps draining.
+        let others = lines.filter(|line| !changes(line)).count();
+        (first.trim().to_string(), changes(&first) && others == 0)
     });
     let (mut child, unpacked) = stop.holding(child, || -> std::io::Result<()> {
         let stdout = stdout.ok_or_else(|| std::io::Error::other("ssh has no stdout"))?;
         unpack(std::io::BufReader::new(stdout), &part, progress)
     });
     let status = child.wait().map_err(link::no_ssh)?;
-    let said = said.join().unwrap_or_default();
-    let finished = match (unpacked, status.success()) {
-        (Ok(()), true) => land_folder(&part, into, name),
+    let (said, only_changes) = said.join().unwrap_or_default();
+    let changed = status.code() == Some(1) && only_changes;
+    let finished = match (unpacked, status.success() || changed) {
+        (Ok(()), true) => land_folder(&part, into, name).map(|at| Landed { at, changed }),
         // A lost link or a file `tar` could not read: the host or ssh says why, which is more
         // than what the stream it cut short made of it here.
         (_, false) if !said.is_empty() => Err(Error::Remote(said)),
@@ -1260,14 +1282,14 @@ impl Remote {
     /// far and how many there are, until `stop`. One `tar` stream over the master
     /// ([`ssh::tree_cmd`]) fills a hidden folder that only a whole download renames into place
     /// ([`receive_tree`]), under the folder's name or, that being taken, `name (2)`…; answers
-    /// where it landed.
+    /// where it landed, and whether files changed as the host read them.
     pub fn download_folder(
         &self,
         rel: &str,
         into: &Path,
         progress: &dyn Fn(usize, usize),
         stop: &link::Stop,
-    ) -> Result<PathBuf> {
+    ) -> Result<Landed> {
         let command = ssh::tree_cmd(&self.remote_path(rel));
         let child = self
             .ssh(&ssh::run(&self.url, &self.ctl, &command))
@@ -1737,6 +1759,8 @@ mod tests {
             receive_tree(host, &into, "notes", &progress, &stop).unwrap()
         };
         let landed = download();
+        assert!(!landed.changed);
+        let landed = landed.at;
         assert_eq!(landed, into.join("notes"));
         assert_eq!(counted.get(), (8, 8), "every file and link counted");
         let read = |rel: &str| std::fs::read_to_string(landed.join(rel)).unwrap();
@@ -1761,7 +1785,7 @@ mod tests {
             );
         }
 
-        assert_eq!(download(), into.join("notes (2)"));
+        assert_eq!(download().at, into.join("notes (2)"));
         let names: Vec<_> = std::fs::read_dir(&into)
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -1824,6 +1848,53 @@ mod tests {
         assert_eq!(std::fs::read_dir(&into).unwrap().count(), 0);
         let writable = std::fs::Permissions::from_mode(0o755);
         std::fs::set_permissions(notes.join("ro"), writable).unwrap();
+    }
+
+    /// GNU `tar`'s exit 1 after a whole archive, saying only that files changed as it read them,
+    /// lands the folder and says so; its exit 2, and an exit 1 with any other word, BusyBox's for
+    /// a file it could not read, leave nothing (user decision 2026-11-29).
+    #[test]
+    fn a_file_that_changed_while_read_still_lands_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("host/notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(notes.join("a.md"), "a").unwrap();
+        std::fs::write(notes.join("log"), "grown").unwrap();
+        let into = dir.path().join("Downloads");
+        std::fs::create_dir(&into).unwrap();
+        let cd = crate::ssh::quote(&notes.to_string_lossy());
+        let host = |said: &str, exit: u8| {
+            let said = crate::ssh::quote(said);
+            host_tree(&format!(
+                "cd {cd} && echo 2 && tar -cf - .; printf %b {said} >&2; exit {exit}"
+            ))
+        };
+        let download = |said: &str, exit| {
+            let stop = crate::link::Stop::default();
+            receive_tree(host(said, exit), &into, "notes", &|_, _| (), &stop)
+        };
+
+        let changed = concat!(
+            "tar: ./log: file changed as we read it\\n",
+            "tar: ./a.md: File shrank by 3 bytes; padding with zeros\\n"
+        );
+        let landed = download(changed, 1).unwrap();
+        assert!(landed.changed);
+        assert_eq!(landed.at, into.join("notes"));
+        let log = landed.at.join("log");
+        assert_eq!(std::fs::read_to_string(log).unwrap(), "grown");
+
+        let refused = [
+            ("tar: ./log: Cannot open: Permission denied\\n", 2),
+            ("tar: ./log: file changed as we read it\\n", 2),
+            ("tar: can't open './log': Permission denied\\n", 1),
+            ("tar: ./a: file changed as we read it\\ntar: oops\\n", 1),
+        ];
+        for (said, exit) in refused {
+            assert!(download(said, exit).is_err(), "{said} {exit}");
+        }
+        let names: Vec<_> = std::fs::read_dir(&into).unwrap().flatten().collect();
+        assert_eq!(names.len(), 1, "only the first download is there");
     }
 
     #[test]
