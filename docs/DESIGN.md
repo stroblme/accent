@@ -169,6 +169,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   One writer thread takes every answer and event, so a link that stops taking bytes holds up the workers but never the reading, and pings and cancels still get through, a cancel dropping a request that has not started.
 - **A remote call waits as long as the link is talking** (user decision 2026-11-07): its deadline, 10 s or a host bound and a round trip, counts from the last byte either side read rather than from the request, so a 16 MiB note crossing a slow link for minutes as one line is a busy link and not a lost one.
   Any byte counts, since the answers queued behind a long one on the host's one writer cannot arrive before it either, and a call on a quiet link still ends at its deadline.
+  The window pings once a second, and the host's reading answers each at once (`pong`), which times the link for the status bar and is the one line that counts for no deadline, so a call no worker answers still ends at its own.
+  A host still opening its index reads no ping, so a ping counts as waiting only once the host has answered one.
   The host counts its silence the same way, the window's pings waiting behind a long request on its one writer, and says once a second while a request line is still arriving (`receiving`), since ssh takes up to its 2 MB window of the line before it has crossed and the call's deadline starts there.
   A cancel never waits behind such a request, which held the window's main thread for the whole of a 16 MiB save when a dropped request's cancel went out on it, and one that finds the writer busy goes after it from the heartbeat's thread.
 - **Remote session**: stays on this machine, keyed by the `ssh://` address — where the windows and tabs were is a fact about the desk, not about the files.
@@ -999,6 +1001,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - At the start, what the window is busy with ("Indexing… 1200/42700 files", "Opening the document…"); at the end, the file's facts (the Info pane's Details has the rest).
   A scan still counting has no total, so it says "Indexing… 12345 files found".
   A label with nothing to say hides.
+- First of all, on a remote vault whose pings have taken over 300 ms to come back for 5 s, the round trip in the warning colour, "Slow connection · 420 ms" ("2.5 s" from a second up), until a ping comes back within 300 ms again (user decision 2026-11-29).
+  It tells a reader who is waiting that the wait is the network's and not accent's, and a link that goes is the banner's instead (States).
 - Nothing after the busy line moves while it counts towards a total.
   Its digits are tabular, and while it names the same work (its words before the ellipsis) its room only grows, as wide from its first count as the total makes it ("12/12 pages" while it says "3/12 pages"), so a Stop or the branch beside it stays where it is from the first page to the last.
   A count with no total yet, a scan's files found, still widens by a digit as it climbs.

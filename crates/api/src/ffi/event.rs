@@ -88,6 +88,7 @@ pub(crate) fn narrow(e: crate::Event) -> Option<Event> {
         | crate::Event::Connected
         | crate::Event::Disconnected(_)
         | crate::Event::Refused(_)
+        | crate::Event::SlowLink(_)
         | crate::Event::Diagnostics { .. }
         | crate::Event::Busy { .. }
         | crate::Event::PdfText { .. }

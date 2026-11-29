@@ -523,6 +523,8 @@ impl App {
             // rather than made to wait, so all of it is asked again — and the tabs the session
             // was holding are opened now that there is something to open them from.
             Event::Connected => {
+                // A new link, which says for itself whether it is slow.
+                self.statusbar.set_slow(None);
                 self.statusbar.set_progress(None);
                 self.connect.hide();
                 self.connection_up();
@@ -576,7 +578,11 @@ impl App {
                     terminal::end_orphans(remote.control_path());
                 }
             }
+            // The wait is the network's rather than accent's, which the bar says while it lasts.
+            Event::SlowLink(round_trip) => self.statusbar.set_slow(round_trip),
+            // The banner speaks for a link that went, a slow one included.
             Event::Disconnected(why) => {
+                self.statusbar.set_slow(None);
                 self.statusbar.set_progress(None);
                 self.connect.hide();
                 self.connection_down(&why);
@@ -584,6 +590,7 @@ impl App {
                 self.kernels_lost();
             }
             Event::Refused(why) => {
+                self.statusbar.set_slow(None);
                 self.statusbar.set_progress(None);
                 self.connect.hide();
                 self.connection_refused(&why);

@@ -124,6 +124,11 @@ pub enum Event {
     /// could not open. Unlike [`Disconnected`](Self::Disconnected), retrying
     /// requires a change on the host.
     Refused(String),
+    /// The link to a remote vault's host has taken longer than [`rpc::SLOW`] to answer its pings
+    /// for [`rpc::SLOW_FOR`]: the round trip it takes now, said again as it changes, and `None`
+    /// once a ping comes back within it. A link that goes is [`Disconnected`](Self::Disconnected)
+    /// instead, after which this says nothing more of it.
+    SlowLink(Option<std::time::Duration>),
     Error(String),
     /// What a language provider has to say about an open document, whole: an empty list clears.
     /// `stale` where the server said they are about an older text than the one it was sent last.

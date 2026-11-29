@@ -2,7 +2,8 @@
 //! have IDs; vault [`Event`]s are notifications. File bytes travel separately over SSH. Calls have
 //! deadlines, and clients ping every [`PING`]; after the first ping, a server exits on [`SILENCE`]
 //! without input. Both are counted from the last byte either side read, not the last whole line:
-//! a 16 MiB note crossing a slow link is minutes of one line, and the link is busy, not gone.
+//! a 16 MiB note crossing a slow link is minutes of one line, and the link is busy, not gone. The
+//! host's answer to a ping (`pong`) times the link instead, and counts for no deadline.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -24,11 +25,21 @@ use crate::{Error, Event, Local, Result, locked};
 /// operations add their own allowance, as listed in `vault.rs`'s `methods!` table.
 pub const DEADLINE: Duration = Duration::from_secs(10);
 
-/// How often the client says it is still there.
-pub const PING: Duration = Duration::from_secs(10);
+/// How often the client says it is still there, and times the link by the host's answer
+/// (`pong`): often enough that a slow link is said within [`SLOW_FOR`] of it starting.
+pub const PING: Duration = Duration::from_secs(1);
 
-/// Silence timeout after the first ping: nine missed pings, allowing transient
-/// VPN outages and exceeding SSH's 15 s ServerAlive timeout.
+/// A round trip past which the link is slow, and how long it has to stay past it before the
+/// window says so (user decision 2026-11-29): a hiccup is not a slow link.
+pub const SLOW: Duration = Duration::from_millis(300);
+pub const SLOW_FOR: Duration = Duration::from_secs(5);
+
+/// More than a pong line ever takes (`{"jsonrpc":"2.0","method":"pong","params":[ms]}`), so a line
+/// still arriving past it is no pong.
+const PONG_LINE: usize = 256;
+
+/// Silence timeout after the first ping, allowing transient VPN outages and
+/// exceeding SSH's 15 s ServerAlive timeout.
 pub const SILENCE: Duration = Duration::from_secs(90);
 
 /// How often a host says a request line is still arriving (`receiving`). The client's writer
@@ -196,8 +207,74 @@ pub struct Client {
     notes: Sender<Option<Vec<u8>>>,
     /// The reader and the heartbeat.
     threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
-    /// When the reader last read a byte, which a call's deadline counts from.
+    /// When the reader last read a byte that was not a pong, which a call's deadline counts from.
     heard: Arc<Mutex<Instant>>,
+}
+
+/// How long the link takes, as the host's answers to the client's pings (`pong`) tell it.
+struct Pings {
+    /// What a ping's time counts from: each carries its milliseconds since, which its pong brings
+    /// back.
+    epoch: Instant,
+    /// When the oldest ping the host has not answered went, to within a ping: one an answer finds
+    /// still out counts from the next ping sent.
+    waiting: Option<Instant>,
+    /// The round trip of the ping last answered.
+    last: Option<Duration>,
+}
+
+impl Pings {
+    fn new() -> Pings {
+        Pings {
+            epoch: Instant::now(),
+            waiting: None,
+            last: None,
+        }
+    }
+
+    /// The next ping, as the line it is sent as.
+    fn ping(&mut self) -> Vec<u8> {
+        let now = Instant::now();
+        self.waiting.get_or_insert(now);
+        let sent = now.duration_since(self.epoch).as_millis() as u64;
+        encode(&json!({"jsonrpc": "2.0", "method": "ping", "params": [sent]}))
+    }
+
+    /// The host's answer to the ping that went `sent` milliseconds after the epoch.
+    fn pong(&mut self, sent: u64) {
+        let sent = self.epoch + Duration::from_millis(sent);
+        self.last = Some(Instant::now().duration_since(sent));
+        self.waiting = None;
+    }
+
+    /// How long the link takes now: the last round trip, or, longer, how long a ping has been
+    /// waiting for its answer, which is how a link that stalls shows. Nothing before the host's
+    /// first pong: a host still opening its index reads no ping yet, which is no slow link.
+    fn round_trip(&self) -> Option<Duration> {
+        let waiting = self.waiting.map(|at| at.elapsed()).unwrap_or_default();
+        self.last.map(|last| last.max(waiting))
+    }
+}
+
+/// Whether the link has been slow long enough to say so ([`Event::SlowLink`]), from its round
+/// trips as the heartbeat reads them.
+#[derive(Default)]
+struct Slow {
+    /// When the round trip went past [`SLOW`], while it has stayed there.
+    since: Option<Instant>,
+}
+
+impl Slow {
+    /// The round trip to show at `now`: `round_trip`, once it has been past [`SLOW`] for
+    /// [`SLOW_FOR`], and `None` from the first one back within it.
+    fn take(&mut self, round_trip: Option<Duration>, now: Instant) -> Option<Duration> {
+        let Some(slow) = round_trip.filter(|rtt| *rtt > SLOW) else {
+            self.since = None;
+            return None;
+        };
+        let since = *self.since.get_or_insert(now);
+        (now.duration_since(since) >= SLOW_FOR).then_some(slow)
+    }
 }
 
 impl Client {
@@ -216,10 +293,21 @@ impl Client {
         let closing = Arc::new(AtomicBool::new(false));
         let (notes, noted) = channel::<Option<Vec<u8>>>();
         let heard = Arc::new(Mutex::new(Instant::now()));
+        let pings = Arc::new(Mutex::new(Pings::new()));
+        let told = events.clone();
+        // A line still arriving is the host talking once it is longer than a pong, which a link
+        // may bring in pieces as it may any line. A whole one is said below, unless a pong.
         let input = Heard {
             input,
-            at: heard.clone(),
-            arriving: || {},
+            line: 0,
+            heard: {
+                let heard = heard.clone();
+                move |coming: usize| {
+                    if coming > PONG_LINE {
+                        *locked(&heard) = Instant::now();
+                    }
+                }
+            },
         };
 
         let reader = std::thread::Builder::new()
@@ -227,13 +315,26 @@ impl Client {
             .spawn({
                 let (pending, dead) = (pending.clone(), dead.clone());
                 let (closing, stop) = (closing.clone(), notes.clone());
+                let (heard, pings) = (heard.clone(), pings.clone());
                 move || {
                     for line in BufReader::new(input).lines() {
                         let Ok(line) = line else { break };
                         if line.trim().is_empty() {
                             continue;
                         }
-                        match serde_json::from_str::<Value>(&line) {
+                        let msg = serde_json::from_str::<Value>(&line);
+                        // A pong times the link and is not the host talking, so a call to a
+                        // worker that is stuck still ends at its deadline while pongs come.
+                        if let Ok(msg) = &msg
+                            && msg["method"] == "pong"
+                        {
+                            if let Some(sent) = msg["params"][0].as_u64() {
+                                locked(&pings).pong(sent);
+                            }
+                            continue;
+                        }
+                        *locked(&heard) = Instant::now();
+                        match msg {
                             Ok(msg) => route(msg, &pending, &events),
                             Err(e) => tracing::warn!("unreadable line from the server: {e}"),
                         }
@@ -257,10 +358,18 @@ impl Client {
             .spawn({
                 let out = out.clone();
                 move || {
-                    let ping = encode(&json!({"jsonrpc": "2.0", "method": "ping"}));
+                    let (mut slow, mut said) = (Slow::default(), None);
                     let mut due = Instant::now();
                     loop {
                         if due <= Instant::now() {
+                            // Read before this ping goes, the last one having had its interval
+                            // to come back.
+                            let now = slow.take(locked(&pings).round_trip(), Instant::now());
+                            if now != said {
+                                let _ = told.send(Event::SlowLink(now));
+                                said = now;
+                            }
+                            let ping = locked(&pings).ping();
                             if emit(&out, &ping).is_err() {
                                 break;
                             }
@@ -610,11 +719,12 @@ pub(crate) fn serve_local(
     let receiving = encode(&json!({"jsonrpc": "2.0", "method": "receiving"}));
     let input = Heard {
         input,
-        at: heard.clone(),
-        arriving: {
-            let out = out.clone();
-            move || {
-                if told.is_none_or(|told| told.elapsed() >= ARRIVING) {
+        line: 0,
+        heard: {
+            let (out, heard) = (out.clone(), heard.clone());
+            move |coming: usize| {
+                *locked(&heard) = Instant::now();
+                if coming > 0 && told.is_none_or(|told| told.elapsed() >= ARRIVING) {
                     told = Some(Instant::now());
                     // Never waited for: the reading must not wait on the writer.
                     let _ = out.try_send(receiving.clone());
@@ -696,9 +806,12 @@ pub(crate) fn serve_local(
             }
             continue;
         }
-        // Nothing to answer either: the client saying it is still there.
+        // The client saying it is still there. Its pong, which times the link, goes from here
+        // rather than from a worker, and is never waited for, as `receiving` is not.
         if method == "ping" {
             pinged = true;
+            let pong = json!({"jsonrpc": "2.0", "method": "pong", "params": params});
+            let _ = out.try_send(encode(&pong));
             continue;
         }
 
@@ -830,22 +943,24 @@ fn capped_lines(input: impl Read) -> impl Iterator<Item = Vec<u8>> {
     })
 }
 
-/// A reader that stamps `at` with every read that brings bytes, and runs `arriving` when one
-/// ends inside a line: the peer is there while any of its line is still coming.
+/// A reader that tells `heard` of every read that brings bytes, with how much of a line it
+/// leaves still coming, 0 at a line's end: the peer is there while any of its line is coming.
 struct Heard<R, F> {
     input: R,
-    at: Arc<Mutex<Instant>>,
-    arriving: F,
+    /// The bytes of the line still coming that have been read so far.
+    line: usize,
+    heard: F,
 }
 
-impl<R: Read, F: FnMut()> Read for Heard<R, F> {
+impl<R: Read, F: FnMut(usize)> Read for Heard<R, F> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let read = self.input.read(buf)?;
         if read > 0 {
-            *locked(&self.at) = Instant::now();
-            if buf[read - 1] != b'\n' {
-                (self.arriving)();
-            }
+            self.line = match buf[..read].iter().rposition(|&b| b == b'\n') {
+                Some(end) => read - end - 1,
+                None => self.line + read,
+            };
+            (self.heard)(self.line);
         }
         Ok(read)
     }

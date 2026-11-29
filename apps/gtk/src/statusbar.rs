@@ -32,6 +32,8 @@ pub enum Indexing {
 /// line rather than a row of dashes.
 pub struct Bar {
     row: gtk::Box,
+    /// A remote vault's slow link and its round trip, while it is slow (`Event::SlowLink`).
+    slow: gtk::Label,
     /// The busy line, over a copy of the widest it has been while it names the same work, which
     /// holds its room ([`Bar::show_line`]).
     busy: gtk::Stack,
@@ -91,6 +93,12 @@ impl Bar {
         // The bar goes with the rest of the chrome while the user types (DESIGN.md).
         row.add_css_class("chrome-fade");
         row.add_css_class("accent-statusbar");
+
+        // In the warning colour rather than dimmed: it says why the window is waiting.
+        let slow = label(true);
+        slow.remove_css_class("dimmed");
+        slow.add_css_class("warning");
+        slow.set_tooltip_text(Some("How long the host takes to answer over the network"));
 
         let progress = label(true);
         progress.set_xalign(0.0);
@@ -167,6 +175,7 @@ impl Bar {
         laser.add_css_class("flat");
         laser.add_css_class("accent-bar-button");
 
+        row.append(&slow);
         row.append(&busy);
         row.append(&index);
         row.append(&transfer_stop);
@@ -185,6 +194,7 @@ impl Bar {
 
         Bar {
             row,
+            slow,
             busy,
             progress,
             widest,
@@ -218,6 +228,11 @@ impl Bar {
 
     pub fn widget(&self) -> &gtk::Widget {
         self.row.upcast_ref()
+    }
+
+    /// How long a remote vault's host takes to answer while that is slow, or `None`.
+    pub fn set_slow(&self, round_trip: Option<Duration>) {
+        set(&self.slow, round_trip.map(slow_label).as_deref());
     }
 
     /// What the vault is busy with: "Indexing… 1200/42700 files", "Connecting…".
@@ -726,6 +741,14 @@ pub async fn counting<T>(
 
 /// Format 0-based `page` as a 1-based PDF readout.
 /// Return `None` before page counts arrive to avoid displaying Page 1 of 0.
+/// A slow link's line: "Slow connection · 420 ms", in seconds from one up ("2.5 s").
+pub fn slow_label(round_trip: Duration) -> String {
+    match round_trip.as_millis() {
+        ms @ 0..1000 => format!("Slow connection · {ms} ms"),
+        _ => format!("Slow connection · {:.1} s", round_trip.as_secs_f64()),
+    }
+}
+
 pub fn page_label(page: usize, count: usize) -> Option<String> {
     (count > 0).then(|| format!("Page {} of {count}", page + 1))
 }
@@ -811,6 +834,18 @@ mod tests {
         assert_eq!(
             bytes.line("Downloading paper.pdf").as_deref(),
             Some("Downloading paper.pdf… 12.3/80.0 MB")
+        );
+    }
+
+    #[test]
+    fn a_slow_link_says_its_round_trip_in_milliseconds_then_seconds() {
+        assert_eq!(
+            slow_label(Duration::from_millis(420)),
+            "Slow connection · 420 ms"
+        );
+        assert_eq!(
+            slow_label(Duration::from_millis(2480)),
+            "Slow connection · 2.5 s"
         );
     }
 

@@ -789,7 +789,8 @@ fn a_call_waits_for_as_long_as_it_was_given() {
 fn an_answer_still_arriving_holds_its_call_past_the_deadline() {
     let (server_in, client_out) = std::io::pipe().unwrap();
     let (client_in, mut server_out) = std::io::pipe().unwrap();
-    // A host that sends each answer in twelve pieces, 50 ms apart.
+    // A host that sends each answer in twelve pieces, 50 ms apart, each longer than a pong, whose
+    // pieces count for nothing.
     let server = std::thread::spawn(move || {
         for line in BufReader::new(server_in)
             .lines()
@@ -799,7 +800,7 @@ fn an_answer_still_arriving_holds_its_call_past_the_deadline() {
             let Some(id) = message.get("id").cloned() else {
                 continue;
             };
-            let answer = encode(&json!({"jsonrpc": "2.0", "id": id, "result": "x".repeat(600)}));
+            let answer = encode(&json!({"jsonrpc": "2.0", "id": id, "result": "x".repeat(6000)}));
             for piece in answer.chunks(answer.len().div_ceil(12)) {
                 std::thread::sleep(Duration::from_millis(50));
                 if server_out.write_all(piece).is_err() {
@@ -817,7 +818,7 @@ fn an_answer_still_arriving_holds_its_call_past_the_deadline() {
     let t = Instant::now();
     let deadline = Duration::from_millis(200);
     let answer = client.call_tracked::<String>("read", json!([]), &Mutex::new(None), deadline);
-    assert_eq!(answer.map(|text| text.len()), Ok(600));
+    assert_eq!(answer.map(|text| text.len()), Ok(6000));
     assert!(t.elapsed() > 2 * deadline, "it took {:?}", t.elapsed());
     client.shutdown();
     server.join().unwrap();
@@ -1491,4 +1492,153 @@ fn a_window_gone_while_the_index_opens_ends_the_server() {
     let opened = opening(&mut Gone, || std::thread::sleep(Duration::from_secs(3)));
     assert!(matches!(opened, Err(Error::Lost(_))), "{opened:?}");
     assert!(t.elapsed() < Duration::from_secs(2));
+}
+
+/// A round trip past `SLOW` is said once it has stayed there for `SLOW_FOR`, and unsaid at the
+/// first one back within it.
+#[test]
+fn a_slow_round_trip_is_said_once_it_has_lasted() {
+    let mut slow = Slow::default();
+    let start = Instant::now();
+    let at = |s: u64| start + Duration::from_secs(s);
+    let rtt = Some(Duration::from_millis(420));
+    for s in 0..5 {
+        assert_eq!(slow.take(rtt, at(s)), None, "said after {s} s");
+    }
+    assert_eq!(slow.take(rtt, at(5)), rtt);
+    assert_eq!(
+        slow.take(Some(SLOW), at(6)),
+        None,
+        "a round trip of SLOW was slow"
+    );
+    assert_eq!(slow.take(rtt, at(7)), None, "the wait did not start again");
+    assert_eq!(slow.take(None, at(8)), None);
+}
+
+/// A ping still out counts as the link's round trip once the host has answered one, and not
+/// before: a host still opening its index reads none.
+#[test]
+fn a_ping_waits_on_the_link_only_once_the_host_has_answered_one() {
+    let mut pings = Pings::new();
+    pings.ping();
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(pings.round_trip(), None, "an unanswered first ping");
+    pings.pong(0);
+    assert!(pings.round_trip().is_some_and(|rtt| rtt < SLOW));
+    pings.ping();
+    std::thread::sleep(SLOW);
+    assert!(
+        pings.round_trip() >= Some(SLOW),
+        "the ping waiting went uncounted"
+    );
+}
+
+/// What the host writes, passed on to the window `delay` milliseconds after each read, as a slow
+/// network holds it.
+fn delayed(mut from: std::io::PipeReader, delay: Arc<AtomicU64>) -> std::io::PipeReader {
+    let (to, mut into) = std::io::pipe().unwrap();
+    std::thread::spawn(move || {
+        let mut buf = vec![0; 64 * 1024];
+        while let Ok(n @ 1..) = from.read(&mut buf) {
+            std::thread::sleep(Duration::from_millis(delay.load(Ordering::SeqCst)));
+            if into.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+    });
+    to
+}
+
+/// A link slower than `SLOW` for `SLOW_FOR` is said with its round trip, and unsaid once a ping
+/// comes back within it again: the window's word that the wait is the network's.
+#[test]
+fn a_link_slow_for_seconds_is_said_with_its_round_trip_until_it_is_quick_again() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (vault, vault_events) = Local::open_at(
+        root.path(),
+        &cache.path().join("index.db"),
+        VaultConfig::default(),
+    )
+    .unwrap();
+    let (server_in, client_out) = std::io::pipe().unwrap();
+    let (host_out, server_out) = std::io::pipe().unwrap();
+    let server = std::thread::spawn(move || {
+        serve_local(vault, vault_events, server_in, server_out, SILENCE);
+    });
+    let delay = Arc::new(AtomicU64::new(400));
+    let (events, said) = channel();
+    let client = Client::new(
+        Box::new(client_out),
+        Box::new(delayed(host_out, delay.clone())),
+        events,
+        Box::new(|| {}),
+    );
+    // The first `SlowLink` that `want` takes, within `within`.
+    let next = |want: fn(&Option<Duration>) -> bool, within: Duration| {
+        let until = Instant::now() + within;
+        while let Ok(event) = said.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            if let Event::SlowLink(round_trip) = event
+                && want(&round_trip)
+            {
+                return Some(round_trip);
+            }
+        }
+        None
+    };
+
+    let started = Instant::now();
+    let round_trip = next(Option::is_some, SLOW_FOR + 5 * PING).expect("the slow link went unsaid");
+    assert!(
+        started.elapsed() >= SLOW_FOR,
+        "said after {:?}",
+        started.elapsed()
+    );
+    assert!(
+        round_trip.is_some_and(|rtt| rtt >= Duration::from_millis(400)),
+        "{round_trip:?}"
+    );
+
+    delay.store(0, Ordering::SeqCst);
+    assert!(
+        next(Option::is_none, 4 * PING).is_some(),
+        "still said to be slow"
+    );
+    client.shutdown();
+    server.join().unwrap();
+}
+
+/// The pongs that time the link do not count as the host talking, so a call no worker answers
+/// still ends at its deadline while they come, each in the pieces `writeln!` writes it in.
+#[test]
+fn a_call_ends_at_its_deadline_while_pongs_come() {
+    let (server_in, client_out) = std::io::pipe().unwrap();
+    let (client_in, mut server_out) = std::io::pipe().unwrap();
+    // A host whose reading answers every ping, and whose workers answer nothing.
+    let host = std::thread::spawn(move || {
+        for line in BufReader::new(server_in)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            if msg["method"] == "ping" {
+                let pong = json!({"jsonrpc": "2.0", "method": "pong", "params": msg["params"]});
+                if writeln!(server_out, "{pong}").is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    let client = Client::new(
+        Box::new(client_out),
+        Box::new(client_in),
+        channel().0,
+        Box::new(|| {}),
+    );
+    let asked = Instant::now();
+    let answer = client.call_tracked::<Value>("nonesuch", json!([]), &Mutex::new(None), 3 * PING);
+    assert!(matches!(answer, Err(Error::Remote(_))), "{answer:?}");
+    assert!(asked.elapsed() < 5 * PING, "{:?}", asked.elapsed());
+    client.shutdown();
+    host.join().unwrap();
 }
