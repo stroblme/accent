@@ -6,8 +6,8 @@ Choose a result to open its file.
 
 ## Narrow a search
 
-With the search options off and the replace field closed, words match in any order.
-Put a phrase in double quotes to keep its words together.
+With the search options off and the replace field closed, the text you type is found as you typed it, inside words too and whatever its case or accents.
+The best matching files come first, and a sentence a note wraps across two lines is still found.
 Use **Filter** beside the query to insert a qualifier, or type one directly.
 
 | Qualifier | Finds |
@@ -22,9 +22,10 @@ Use **Filter** beside the query to insert a qualifier, or type one directly.
 | `modified:7d` | Files modified in the last seven days, with `12h` and `2w` also accepted |
 | `modified:2026-11-01` | Files modified on that day, with `a..b` for a span of days |
 
-Combine words and qualifiers, for example `quantum #research kind:pdf,note -path:Archive`.
+Combine text and qualifiers, for example `quantum circuit #research kind:pdf,note -path:Archive`.
 All conditions must match, while comma lists in `tag:` and `kind:` accept either value.
-A leading `-` excludes a word or qualifier, such as `-draft` or `-#read`.
+A leading `-` excludes a qualifier or a quoted text, such as `-#read` or `-"first draft"`, and anywhere else it is part of the text.
+Put a word in double quotes to search for it when it looks like a qualifier, such as `"#include"`.
 There is no `OR` operator or grouping with parentheses.
 Qualifiers alone list matching files, newest first.
 
@@ -41,7 +42,7 @@ The buttons under the query let you match case (`Aa`), whole words (`Word`) or a
 Turning on any of them, or opening the replace field, searches the query as text and disables **Filter**.
 Use **All** to search ignored folders too.
 These extra results appear after the indexed ones, and **Replace All** does not change them.
-For a ranked search, this extra walk needs a single word or phrase with no qualifiers.
+For a search with the options off, this extra walk needs a query without qualifiers.
 To replace across indexed files, open the replace field and review the count on **Replace All** before confirming.
 
 For a single open document, press `Ctrl+F` instead.

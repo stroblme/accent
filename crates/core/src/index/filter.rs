@@ -2,7 +2,7 @@
 //! each one a condition ANDed onto the statement's own.
 
 use super::Index;
-use super::search::{fold, fts_term};
+use super::search::{fold, windows};
 use crate::Result;
 use crate::markdown::link_key;
 use crate::query::{self, Filter, On};
@@ -34,10 +34,24 @@ pub(super) fn sql(
         };
         let id = format!("{alias}.id");
         let cond = match &filter.on {
-            On::Term(text) => format!(
-                "{id} IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH {})",
-                param(Value::Text(fts_term(text, false)))
-            ),
+            // As search finds the text, the trigram index naming the files that may hold it where
+            // it has a word of three characters, every body where it has none.
+            On::Term(text) => {
+                let p = param(Value::Text(fold(text)));
+                let holds = |of: &str| format!("holds({of}.body, {p}) OR holds({of}.title, {p})");
+                match windows(text) {
+                    Some(w) => format!(
+                        "{id} IN (SELECT t.rowid FROM notes_tri t \
+                         WHERE notes_tri MATCH {} AND ({}))",
+                        param(Value::Text(w)),
+                        holds("t")
+                    ),
+                    None => format!(
+                        "{id} IN (SELECT n.file_id FROM notes n WHERE {})",
+                        holds("n")
+                    ),
+                }
+            }
             On::Tag(tags) => {
                 let names: Vec<String> = tags
                     .iter()
@@ -52,7 +66,7 @@ pub(super) fn sql(
                 )
             }
             On::Path(path) => format!(
-                "phrase_start({alias}.rel_path, {}) IS NOT NULL",
+                "holds({alias}.rel_path, {})",
                 param(Value::Text(fold(path)))
             ),
             On::Kind(docs) => {

@@ -1,8 +1,9 @@
 //! The Graph tab's find bar (DESIGN.md, Graph; user decisions 2026-11-23): the Search pane's
 //! query, asked of the vault once a query (`Vault::search_files`) off the main loop, the local
 //! graph's files kept to the graph's own and the whole vault's not. Every node it does not answer
-//! is hidden ([`GraphView::set_filter`]) and the view fits what is left; a query of plain words
-//! also finds a node by its name, a tag and a ghost among them, after the files the vault ranks.
+//! is hidden ([`GraphView::set_filter`]) and the view fits what is left; a query of plain text
+//! also finds a node whose name holds it, a tag and a ghost among them, after the files the vault
+//! ranks.
 //! Enter steps through what it found best first, each the node the keyboard is on, kept in the
 //! middle while the layout settles, and the first Enter takes the best; under Open Found Files
 //! each file found opens beside the graph too.
@@ -22,8 +23,8 @@ pub(super) struct Find {
     /// The last query that could be read and said anything, whose answer is shown or on its way:
     /// one that cannot be read leaves it as it is.
     asked: Option<String>,
-    /// The words a node's name holds to be found by it, for a query of plain words.
-    words: Vec<String>,
+    /// The text a node's name holds to be found by it, for a query of plain text.
+    text: Option<String>,
     /// The nodes found, best first, and the one the last step went to.
     hits: Vec<String>,
     current: Option<usize>,
@@ -111,16 +112,13 @@ impl App {
             graph.finding.borrow_mut().query = text.to_string();
             return;
         }
-        // Plain words find a node by its name too.
-        let words = match q.filters.is_empty() {
-            true => q.text.iter().map(|t| t.text.to_lowercase()).collect(),
-            false => Vec::new(),
-        };
+        // Plain text finds a node by its name too.
+        let named = q.filters.is_empty().then(|| q.text.to_lowercase());
         {
             let mut find = graph.finding.borrow_mut();
             find.why = None;
             find.asked = Some(text.to_string());
-            find.words = words;
+            find.text = named;
             find.current = None;
             find.landed = false;
             find.pending = None;
@@ -170,7 +168,7 @@ impl App {
     fn land_graph_find(self: &Rc<Self>, graph: &Rc<GraphTab>, files: &[String], fit: bool) {
         let (keys, pending) = {
             let mut find = graph.finding.borrow_mut();
-            let found = hits(files, &graph.view.graph(), &find.words);
+            let found = hits(files, &graph.view.graph(), find.text.as_deref());
             let was = find.current.and_then(|at| find.hits.get(at).cloned());
             find.current = was.and_then(|key| found.iter().position(|hit| *hit == key));
             find.hits = found;
@@ -238,20 +236,20 @@ impl App {
 }
 
 /// The nodes of `graph` a query finds: the files of the vault's `answer` it holds, best first,
-/// then, for a query of plain `words`, every other node whose name holds each of them, by name.
-fn hits(answer: &[String], graph: &Graph, words: &[String]) -> Vec<String> {
+/// then, for a query of plain `text`, every other node whose name holds it, by name.
+fn hits(answer: &[String], graph: &Graph, text: Option<&str>) -> Vec<String> {
     let mut hits: Vec<String> = (answer.iter())
         .filter(|key| graph.index_of(key).is_some())
         .cloned()
         .collect();
-    if words.is_empty() {
+    let Some(text) = text else {
         return hits;
-    }
+    };
     let found: HashSet<&str> = hits.iter().map(String::as_str).collect();
     let mut named: Vec<(String, &str)> = (graph.nodes.iter())
         .filter(|n| !found.contains(n.key.as_str()))
         .map(|n| (model::label(n).to_lowercase(), n.key.as_str()))
-        .filter(|(name, _)| words.iter().all(|w| name.contains(w.as_str())))
+        .filter(|(name, _)| name.contains(text))
         .collect();
     named.sort();
     let named: Vec<String> = named.into_iter().map(|(_, key)| key.to_string()).collect();
@@ -265,10 +263,10 @@ mod tests {
     use accent_core::graph::{Node, Part};
     use accent_core::query::Doc;
 
-    /// The vault's files the graph holds come first in its order, then for plain words every
-    /// other node whose name holds each word, a tag and a ghost too, by name.
+    /// The vault's files the graph holds come first in its order, then for plain text every other
+    /// node whose name holds it, a tag and a ghost too, by name.
     #[test]
-    fn plain_words_find_a_node_by_its_name_after_the_files_ranked() {
+    fn plain_text_finds_a_node_by_its_name_after_the_files_ranked() {
         let node = |key: &str, kind| Node {
             key: key.into(),
             kind,
@@ -287,15 +285,15 @@ mod tests {
         let mut graph = Graph::default();
         graph.apply(&graph.changes(&part, None));
         let answer = ["e.md".to_string(), "gone.md".into(), "a.md".into()];
-        let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            hits(&answer, &graph, &words(&["bee"])),
+            hits(&answer, &graph, Some("bee")),
             ["e.md", "a.md", "#bees", "Bee.md", "notes/beetle.md"]
         );
         assert_eq!(
-            hits(&answer, &graph, &words(&["bee", "tle"])),
+            hits(&answer, &graph, Some("eetl")),
             ["e.md", "a.md", "notes/beetle.md"]
         );
-        assert_eq!(hits(&answer, &graph, &[]), ["e.md", "a.md"]);
+        assert_eq!(hits(&answer, &graph, Some("bee tle")), ["e.md", "a.md"]);
+        assert_eq!(hits(&answer, &graph, None), ["e.md", "a.md"]);
     }
 }

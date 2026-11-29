@@ -22,7 +22,7 @@ const DRAIN: Duration = Duration::from_secs(30);
 /// catch-up. Expected `before=removed` and `added` has `2n` more rows. For a unique term: 0, 2n,
 /// 0; exact Replace All counts match, while ranked remains disabled at 0.
 ///
-/// `type:<query>` types faster than debounce and reports prefix results, later mid-word results,
+/// `type:<query>` types faster than debounce and reports each change of the rows,
 /// `last_key running`, drained timings and the frames since the last key that took a millisecond
 /// or more of the main thread. `walk:<query>` enables All, appends `Not Indexed` and
 /// reports `all_off` afterward. `RUST_LOG=accent=debug` shows per-query timing and one `sidebar

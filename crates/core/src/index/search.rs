@@ -4,12 +4,12 @@
 use super::{Index, Match, SearchHit, filter};
 use crate::Result;
 use crate::path::{FileType, file_type};
-use crate::query::{self, Query, Term};
+use crate::query::{self, Query};
 use crate::search::Regex;
 use crate::walk::FileKind;
 use rusqlite::types::Value;
 use rusqlite::{OptionalExtension, params, params_from_iter};
-use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// Bytes of a matched line [`Index::grep`] keeps before and after the match. A note can hold a
@@ -18,30 +18,27 @@ const CLIP_BEFORE: usize = 40;
 
 const CLIP_AFTER: usize = 200;
 
-/// Shortest mid-word query supported by the trigram index. Shorter queries would require
-/// reading every body.
-pub const MIN_INFIX: usize = 3;
+/// The trigram index's window: a word shorter than it gives the index nothing to look up.
+const MIN_INFIX: usize = 3;
 
 /// Maximum grep rows per file, preventing one file from filling the result list.
 pub(super) const PER_FILE: usize = 5;
 
 impl Index {
-    /// Search indexed titles and bodies for a query ([`crate::query`]): its words and phrases in
-    /// any order, the last one matched as the start of a word ([`fts_query`]), in the files its
-    /// qualifiers leave, returning byte ranges. Directories, conflict copies, binaries and a PDF
-    /// whose text is not read yet have no searchable body; a PDF's rows are one a page
-    /// ([`SearchHit::page`]). A query of qualifiers alone lists their files, newest first
-    /// ([`listed`](Self::listed)). A qualifier that cannot be read is [`crate::Error::Invalid`].
+    /// Search indexed titles and bodies for a query ([`crate::query`]): its text as one, case and
+    /// Latin diacritics folded and a space matching any run of whitespace ([`folded_find`]), in
+    /// the files its qualifiers leave (user decisions 2026-11-29). A row is one occurrence of it,
+    /// with its line and byte range; a PDF's rows are its pages ([`SearchHit::page`]), and a file
+    /// whose title alone holds the text is one row quoting the file's start. Directories, conflict
+    /// copies, binaries and a PDF whose text is not read yet have no searchable body. A query of
+    /// qualifiers alone lists their files, newest first ([`listed`](Self::listed)). A qualifier
+    /// that cannot be read is [`crate::Error::Invalid`].
     ///
-    /// Exclude ignored non-note files unless `include_ignored`; filter before applying `limit`.
+    /// Exclude ignored non-note files unless `include_ignored`. At most `limit` rows and
+    /// [`PER_FILE`] of them a file, the occurrences past that counted onto its last row.
     ///
-    /// Exact titles lead, then SQLite `bm25` ranks matches with title weight 10 and body weight 1.
-    ///
-    /// Rank before reading bodies and build snippets locally to avoid FTS5 `snippet()`'s costly
-    /// prefix-position merging.
-    ///
-    /// If no prefix result exists, [`infix`](Self::infix) handles mid-word matches. Otherwise
-    /// [`search_mid_word`](Self::search_mid_word) adds them later.
+    /// The files come best first ([`candidates`](Self::candidates)), and their bodies are read in
+    /// that order only until the rows are listed.
     pub fn search(
         &self,
         query: &str,
@@ -68,13 +65,36 @@ impl Index {
                 false => self.listed(&q, limit, include_ignored, hidden),
             };
         }
-        let needles = needles(&q.text);
-        let hits = self.ranked(&q, &needles, limit, include_ignored, hidden)?;
-        let hits = match hits.is_empty() {
-            true => self.infix(&q, &needles, limit, include_ignored, hidden)?,
-            false => hits,
-        };
-        self.per_match(hits, &needles, limit)
+        let needle = fold(&q.text);
+        let mut out: Vec<SearchHit> = Vec::new();
+        self.candidates(
+            &q,
+            include_ignored,
+            hidden,
+            &|_| true,
+            &mut |rel, title, body| {
+                let room = limit.saturating_sub(out.len());
+                if room == 0 {
+                    return false;
+                }
+                let rows = phrase_hits(rel, title, body, &needle, 0, room.min(PER_FILE));
+                if !rows.is_empty() {
+                    out.extend(rows);
+                } else if title.is_some_and(|t| holds(t, &needle)) {
+                    out.push(SearchHit {
+                        rel_path: rel.to_string(),
+                        title: title.map(str::to_string),
+                        snippet: head(body),
+                        at: None,
+                        line: None,
+                        page: None,
+                        more: 0,
+                    });
+                }
+                out.len() < limit
+            },
+        )?;
+        Ok(out)
     }
 
     /// The files holding any of `words`, each matched as the start of a word, best first by
@@ -106,101 +126,141 @@ impl Index {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// What the trigram index adds below a [`search`](Self::search) that found something: the
-    /// files holding the query's words mid-word, in [`infix`](Self::infix)'s order, leaving out
-    /// the `skip` files already listed, at most `limit` rows. `toggle` finds `retoggle.md` here.
-    ///
-    /// Nothing where the prefix index found nothing, because `search` has already answered that
-    /// query from the trigram index and this would list the same files again.
-    pub fn search_mid_word(
-        &self,
-        query: &str,
-        limit: usize,
-        include_ignored: bool,
-        skip: &[String],
-    ) -> Result<Vec<SearchHit>> {
-        let q = query::parse(query, &chrono::Local::now())?;
-        let needles = needles(&q.text);
-        if q.text.is_empty()
-            || self
-                .ranked(&q, &needles, 1, include_ignored, &[])?
-                .is_empty()
-        {
-            return Ok(Vec::new());
-        }
-        let hits = self.infix(&q, &needles, limit + skip.len(), include_ignored, &[])?;
-        let hits = hits.into_iter().filter(|h| !skip.contains(&h.rel_path));
-        self.per_match(hits.take(limit).collect(), &needles, limit)
-    }
-
-    /// The files `query` answers, best first as [`search`](Self::search) ranks them, with no row
-    /// read for them and no cap: what the Graph tab's find bar keeps of the graph. With `within`,
-    /// only those of these files, in the same order. A query of qualifiers alone lists their files
-    /// newest first, and one whose words start none falls back to the mid-word index, as `search`
-    /// does. What git ignores is left out, a note never.
+    /// The files `query` answers, best first as [`search`](Self::search) ranks them, each once and
+    /// with no row made for it, and no cap: what the Graph tab's find bar keeps of the graph. With
+    /// `within`, only those of these files, in the same order, and only their bodies read. A query
+    /// of qualifiers alone lists their files newest first. What git ignores is left out, a note
+    /// never.
     pub fn search_files(&self, query: &str, within: Option<&[String]>) -> Result<Vec<String>> {
         let q = query::parse(query, &chrono::Local::now())?;
-        let rows = match q.text.is_empty() {
-            true if q.filters.is_empty() => return Ok(Vec::new()),
-            true => self.listed(&q, EVERY, false, &[])?,
-            false => {
-                let ranked = self.ranked_files(&q)?;
-                if !ranked.is_empty() {
-                    return Ok(only(ranked, within));
-                }
-                self.infix(&q, &needles(&q.text), EVERY, false, &[])?
+        let within: Option<HashSet<&str>> = within.map(|w| w.iter().map(String::as_str).collect());
+        let wanted = |rel: &str| within.as_ref().is_none_or(|w| w.contains(rel));
+        if q.text.is_empty() {
+            if q.filters.is_empty() {
+                return Ok(Vec::new());
             }
-        };
-        Ok(only(rows.into_iter().map(|h| h.rel_path).collect(), within))
+            let rows = self.listed(&q, EVERY, false, &[])?;
+            return Ok(rows
+                .into_iter()
+                .map(|h| h.rel_path)
+                .filter(|r| wanted(r))
+                .collect());
+        }
+        let needle = fold(&q.text);
+        let mut out = Vec::new();
+        self.candidates(&q, false, &[], &wanted, &mut |rel, title, body| {
+            if holds(body, &needle) || title.is_some_and(|t| holds(t, &needle)) {
+                out.push(rel.to_string());
+            }
+            true
+        })?;
+        Ok(out)
     }
 
-    /// [`ranked`](Self::ranked)'s files alone, every one of them, no body read.
-    fn ranked_files(&self, q: &Query) -> Result<Vec<String>> {
-        let (filter, values) = filter::sql(&q.filters, &[], "g", 4);
-        let mut st = self.conn.prepare_cached(&ranked_files_sql(&filter))?;
-        let title: Vec<&str> = q.text.iter().map(|t| t.text.as_str()).collect();
-        let mut args = vec![
-            Value::Text(fts_query(&q.text)),
-            Value::Text(title.join(" ")),
-            Value::Integer(FileKind::Markdown.as_i64()),
-        ];
-        args.extend(values);
-        let rows = st.query_map(params_from_iter(args), |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// The files the prefix index ranks for `q`, best first, at most `limit` of them: one hit
-    /// each, before [`per_match`](Self::per_match) makes rows of them.
-    fn ranked(
+    /// The files that may hold `q`'s text, among those its qualifiers leave, best first, each
+    /// handed to `each` with its title and body until `each` returns false; `wanted` says before a
+    /// body is read whether a file is asked about at all. `each` is what tells whether the text is
+    /// in it.
+    ///
+    /// First the files the prefix index finds the text's words in as one phrase, its last word as
+    /// the start of one ([`ranked_sql`]): an exact title first, then `bm25` with the title weighted
+    /// 10 and the body 1. Then the rest, those the text starts mid-word in or holds no word of, by
+    /// a title holding it and then by size, smallest first: the files holding every three
+    /// characters of each of its words where one is that long ([`windows`]), and every body where
+    /// none is, a text that short being in most files, which the list fills from the first few
+    /// of; the prefix index narrows them to those holding the text past its first word as a
+    /// phrase. Neither half is capped, so a common text costs the ranking of every file holding
+    /// its words and a rare one the reading of every candidate.
+    fn candidates(
         &self,
         q: &Query,
-        needles: &str,
-        limit: usize,
         include_ignored: bool,
         hidden: &[String],
-    ) -> Result<Vec<SearchHit>> {
-        let fts = fts_query(&q.text);
-        if fts.is_empty() {
-            return Ok(Vec::new());
+        wanted: &dyn Fn(&str) -> bool,
+        each: &mut dyn FnMut(&str, Option<&str>, &str) -> bool,
+    ) -> Result<()> {
+        let mut body = self
+            .conn
+            .prepare_cached("SELECT body FROM notes WHERE file_id = ?1")?;
+        let mut visit = |row: &rusqlite::Row<'_>| -> Result<bool> {
+            let rel: String = row.get(1)?;
+            if !wanted(&rel) {
+                return Ok(true);
+            }
+            let title: Option<String> = row.get(2)?;
+            let id: i64 = row.get(0)?;
+            let text: Option<String> = body.query_row([id], |r| r.get(0)).optional()?;
+            Ok(text.is_none_or(|text| each(&rel, title.as_deref(), &text)))
+        };
+        let shown = |args: &mut Vec<Value>| {
+            let all = bind(args, Value::Integer(include_ignored.into()));
+            let note = bind(args, Value::Integer(FileKind::Markdown.as_i64()));
+            format!("({all} OR g.git_ignored = 0 OR g.kind = {note})")
+        };
+        let phrase = q
+            .text
+            .chars()
+            .any(char::is_alphanumeric)
+            .then(|| fts_term(&q.text, true));
+        if let Some(phrase) = &phrase {
+            let mut args = vec![Value::Text(phrase.clone()), Value::Text(q.text.clone())];
+            let shown = shown(&mut args);
+            let (filter, values) = filter::sql(&q.filters, hidden, "g", args.len() + 1);
+            args.extend(values);
+            let mut st = self.conn.prepare_cached(&ranked_sql(&shown, &filter))?;
+            let mut rows = st.query(params_from_iter(args))?;
+            while let Some(row) = rows.next()? {
+                if !visit(row)? {
+                    return Ok(());
+                }
+            }
         }
-        // The qualifiers narrow the files that are ranked, so `LIMIT` counts the ones they leave.
-        let (filter, values) = filter::sql(&q.filters, hidden, "g", 7);
-        let mut st = self.conn.prepare_cached(&ranked_sql(&filter))?;
-        // The window is cut around the first of the words in the note, and the snippet marks every
-        // one in it. They go in folded, and with their whitespace squeezed, because that is how
-        // `snippet_window` reads the body it looks through.
-        let title: Vec<&str> = q.text.iter().map(|t| t.text.as_str()).collect();
-        let mut args = vec![
-            Value::Text(fts),
-            Value::Text(title.join(" ")),
-            Value::Integer(limit as i64),
-            Value::Text(needles.to_string()),
-            Value::Integer(include_ignored.into()),
-            Value::Integer(FileKind::Markdown.as_i64()),
-        ];
+        // A text that opens with punctuation starts a word wherever a file holds it, so the first
+        // half has listed every such file already.
+        if phrase.is_some() && q.text.starts_with(|c: char| c.is_ascii_punctuation()) {
+            return Ok(());
+        }
+        let mut args = Vec::new();
+        let from = match windows(&q.text) {
+            Some(w) => {
+                let w = bind(&mut args, Value::Text(w));
+                format!("notes_tri t JOIN files g ON g.id = t.rowid WHERE notes_tri MATCH {w}")
+            }
+            None => "files g WHERE g.id IN (SELECT file_id FROM notes)".to_string(),
+        };
+        let ranked = match phrase {
+            Some(phrase) => format!(
+                " AND g.id NOT IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH {})",
+                bind(&mut args, Value::Text(phrase))
+            ),
+            None => String::new(),
+        };
+        // What follows the text's first word starts a word wherever a file holds the text, so a
+        // file the text starts mid-word in holds that as a phrase the prefix index answers.
+        let rest = (q.text.split_once(' ').map(|(_, rest)| rest))
+            .filter(|rest| rest.chars().any(char::is_alphanumeric));
+        let whole = match rest {
+            Some(rest) => format!(
+                " AND g.id IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH {})",
+                bind(&mut args, Value::Text(fts_term(rest, true)))
+            ),
+            None => String::new(),
+        };
+        let title = bind(&mut args, Value::Text(fold(&q.text)));
+        let shown = shown(&mut args);
+        let (filter, values) = filter::sql(&q.filters, hidden, "g", args.len() + 1);
         args.extend(values);
-        let rows = st.query_map(params_from_iter(args), |r| hit(r, needles))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut st = self.conn.prepare_cached(&format!(
+            "SELECT g.id, g.rel_path, g.title FROM {from} AND {shown}{ranked}{whole}{filter}
+             ORDER BY holds(ifnull(g.title, ''), {title}) DESC, g.size"
+        ))?;
+        let mut rows = st.query(params_from_iter(args))?;
+        while let Some(row) = rows.next()? {
+            if !visit(row)? {
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 
     /// A query of qualifiers alone: the files they leave, newest first, at most `limit`, one
@@ -238,91 +298,6 @@ impl Index {
                 more: 0,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// Expand ranked files into occurrence rows, at most [`PER_FILE`] per file and `limit`
-    /// overall, counting omitted occurrences on the last row. Title-only hits retain one row
-    /// quoting the body start.
-    ///
-    /// Read bodies only for listed files through keyed lookups, keeping large bodies out of the
-    /// ranking sorter.
-    fn per_match(
-        &self,
-        hits: Vec<SearchHit>,
-        needles: &str,
-        limit: usize,
-    ) -> Result<Vec<SearchHit>> {
-        let mut st = self.conn.prepare_cached(
-            "SELECT n.body FROM notes n JOIN files f ON f.id = n.file_id WHERE f.rel_path = ?1",
-        )?;
-        let mut out: Vec<SearchHit> = Vec::with_capacity(hits.len());
-        for hit in hits {
-            let room = limit.saturating_sub(out.len());
-            if room == 0 {
-                break;
-            }
-            let body: Option<String> = st.query_row([&hit.rel_path], |r| r.get(0)).optional()?;
-            let rows = body.map_or_else(Vec::new, |body| {
-                let cap = room.min(PER_FILE);
-                phrase_hits(&hit.rel_path, hit.title.as_deref(), &body, needles, 0, cap)
-            });
-            match rows.is_empty() {
-                true => out.push(hit),
-                false => out.extend(rows),
-            }
-        }
-        Ok(out)
-    }
-
-    /// Find literal mid-word substrings with the trigram index, avoiding a scan of every body.
-    /// [`search`](Self::search) uses this when prefix search is empty;
-    /// [`search_mid_word`](Self::search_mid_word) adds results after typing stops.
-    ///
-    /// Every word of the query has to be in the body or the title, mid-word or not; the ones of
-    /// [`MIN_INFIX`] characters or more are what the trigram index is asked for, so a query of
-    /// shorter words only has no answer here.
-    ///
-    /// Matches fold case and Latin diacritics, treating `%` and `_` literally. Trigram
-    /// candidates are verified with [`folded_find`] through `holds_all` rather than an
-    /// unfolded wildcard `LIKE`.
-    ///
-    /// Without term statistics (`detail=none`), title matches lead, then shorter files.
-    fn infix(
-        &self,
-        q: &Query,
-        needles: &str,
-        limit: usize,
-        include_ignored: bool,
-        hidden: &[String],
-    ) -> Result<Vec<SearchHit>> {
-        // One quoted term per window: `detail='none'` answers no phrase of several.
-        let windows: Vec<String> = q
-            .text
-            .iter()
-            .flat_map(|t| {
-                let chars: Vec<char> = t.text.chars().collect();
-                let windows: Vec<String> = chars
-                    .windows(MIN_INFIX)
-                    .map(|w| format!("\"{}\"", String::from_iter(w).replace('"', "\"\"")))
-                    .collect();
-                windows
-            })
-            .collect();
-        if windows.is_empty() {
-            return Ok(Vec::new());
-        }
-        let (filter, values) = filter::sql(&q.filters, hidden, "g", 6);
-        let mut st = self.conn.prepare_cached(&infix_sql(&filter))?;
-        let mut args = vec![
-            Value::Text(windows.join(" AND ")),
-            Value::Text(needles.to_string()),
-            Value::Integer(limit as i64),
-            Value::Integer(include_ignored.into()),
-            Value::Integer(FileKind::Markdown.as_i64()),
-        ];
-        args.extend(values);
-        let rows = st.query_map(params_from_iter(args), |r| hit(r, needles))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -445,9 +420,9 @@ impl Index {
     }
 
     /// [`matches_from`](Self::matches_from) for the rows [`search`](Self::search) lists: the
-    /// ranked query's occurrences in one body from byte `from` on, one row each, at most `cap`
-    /// and the rest counted onto the last. Its words are folded as `search` folds them, so the
-    /// rows go on where that file's listed ones stopped.
+    /// query's occurrences in one body from byte `from` on, one row each, at most `cap` and the
+    /// rest counted onto the last. Its text is folded as `search` folds it, so the rows go on
+    /// where that file's listed ones stopped.
     pub fn phrase_hits_from(
         rel: &str,
         body: &str,
@@ -455,8 +430,7 @@ impl Index {
         from: usize,
         cap: usize,
     ) -> Vec<SearchHit> {
-        let words: Vec<String> = query::free_text(query).iter().map(|t| fold(t)).collect();
-        phrase_hits(rel, None, body, &words.join("\n"), from, cap)
+        phrase_hits(rel, None, body, &fold(&query::free_text(query)), from, cap)
     }
 
     /// The files whose indexed body matches at all, in `rel_path` order: the bodies
@@ -480,67 +454,47 @@ impl Index {
     }
 }
 
-/// [`Index::ranked`]'s query, `filter` narrowing the files it ranks (`filter::sql` on `g`, its
-/// values from `?7`).
+/// [`Index::candidates`]' first half: the files the prefix index finds the text's words in as one
+/// phrase (`?1`), an exact title (`?2`) first and then `bm25`, `shown` leaving out what git
+/// ignores and `filter` narrowing them (`filter::sql` on `g`).
 ///
 /// The files are ranked once and their bodies then read by key. A second `MATCH` beside
 /// `rowid IN (…)` ran the full-text query again for each ranked file, and `quantum circuit noise`
-/// took 396 ms that way against 29 ms now (generated vault, 2026-11-05).
-fn ranked_sql(filter: &str) -> String {
+/// took 396 ms that way against 29 ms (generated vault, 2026-11-05).
+fn ranked_sql(shown: &str, filter: &str) -> String {
     format!(
-        "WITH r AS (
-             SELECT notes_fts.rowid AS id, lower(ifnull(g.title, '')) = lower(?2) AS exact,
-                    bm25(notes_fts, 1.0, 10.0) AS score
-             FROM notes_fts JOIN files g ON g.id = notes_fts.rowid
-             WHERE notes_fts MATCH ?1 AND (?5 OR g.git_ignored = 0 OR g.kind = ?6){filter}
-             ORDER BY exact DESC, score LIMIT ?3)
-         SELECT f.rel_path, f.title, snippet_window(n.body, ?4), phrase_start(n.body, ?4)
-         FROM r JOIN files f ON f.id = r.id JOIN notes n ON n.file_id = r.id
-         ORDER BY r.exact DESC, r.score"
-    )
-}
-
-/// [`Index::ranked_files`]'s query: [`ranked_sql`]'s ranking without its rows, `filter` on `g`
-/// from `?4` on.
-fn ranked_files_sql(filter: &str) -> String {
-    format!(
-        "SELECT g.rel_path FROM notes_fts JOIN files g ON g.id = notes_fts.rowid
-         WHERE notes_fts MATCH ?1 AND (g.git_ignored = 0 OR g.kind = ?3){filter}
+        "SELECT g.id, g.rel_path, g.title FROM notes_fts JOIN files g ON g.id = notes_fts.rowid
+         WHERE notes_fts MATCH ?1 AND {shown}{filter}
          ORDER BY lower(ifnull(g.title, '')) = lower(?2) DESC, bm25(notes_fts, 1.0, 10.0)"
     )
 }
 
+/// `value` as the next of a statement's `args`, and the parameter that names it.
+fn bind(args: &mut Vec<Value>, value: Value) -> String {
+    args.push(value);
+    format!("?{}", args.len())
+}
+
+/// The `notes_tri` query a file holding `text` answers: every three characters of each of its
+/// words that has as many, quoted and ANDed, so whatever whitespace the file writes between the
+/// words it still answers, as [`folded_find`] reads a space. `None` where no word is that long.
+pub(super) fn windows(text: &str) -> Option<String> {
+    let windows: Vec<String> = text
+        .split_whitespace()
+        .flat_map(|word| {
+            let chars: Vec<char> = word.chars().collect();
+            let windows: Vec<String> = chars
+                .windows(MIN_INFIX)
+                .map(|w| format!("\"{}\"", String::from_iter(w).replace('"', "\"\"")))
+                .collect();
+            windows
+        })
+        .collect();
+    (!windows.is_empty()).then(|| windows.join(" AND "))
+}
+
 /// No cap on how many files a query lists: SQLite reads a `LIMIT` of `i64::MAX` as none.
 const EVERY: usize = i64::MAX as usize;
-
-/// `files` but those `within` leaves out, in their order.
-fn only(mut files: Vec<String>, within: Option<&[String]>) -> Vec<String> {
-    if let Some(within) = within {
-        let within: std::collections::HashSet<&str> = within.iter().map(String::as_str).collect();
-        files.retain(|f| within.contains(f.as_str()));
-    }
-    files
-}
-
-/// [`Index::infix`]'s statement, the qualifiers' conditions `filter` on `g` from `?6` on.
-///
-/// A candidate's body is read only once its `files` row has passed the qualifiers: the check
-/// takes the title from that row (the one `notes` holds), and SQLite tests a condition in the
-/// innermost loop it names, in the order written. Taken from `notes_tri`, it was tested before
-/// the join, so `quantum kind:notebook` read 14k bodies for 3 notebooks (generated vault).
-fn infix_sql(filter: &str) -> String {
-    format!(
-        "SELECT f.rel_path, f.title, snippet_window(n.body, ?2), phrase_start(n.body, ?2)
-         FROM notes n JOIN files f ON f.id = n.file_id
-         WHERE n.file_id IN (
-             SELECT t.rowid FROM notes_tri t JOIN files g ON g.id = t.rowid
-              WHERE notes_tri MATCH ?1 AND (?4 OR g.git_ignored = 0 OR g.kind = ?5){filter}
-                AND holds_all(t.body, ifnull(g.title, ''), ?2)
-              ORDER BY holds_all(ifnull(g.title, ''), '', ?2) DESC, g.size
-              LIMIT ?3)
-         ORDER BY holds_all(ifnull(f.title, ''), '', ?2) DESC, f.size"
-    )
-}
 
 /// Every indexed path, title and text, for the sidebar's regex scan. Ordered so a capped list
 /// and an uncapped one agree on which matches they drop.
@@ -617,14 +571,10 @@ impl<'a> Lines<'a> {
     }
 }
 
-/// Every occurrence of any of the folded `needles` (a line each) in `body` from byte `from` on as a
-/// hit of its own: the line it sits on, clipped the way an exact search clips one, with that
-/// occurrence alone marked in it. At most `cap` rows, the occurrences past that counted onto the
-/// last row. Where two start together the longer is the occurrence, and one inside another's is
-/// none.
-///
-/// Empty where the body holds none of them — a hit on the title, or one folded across a stretch
-/// [`folded_find`] cannot put back together — and the caller keeps its file row then.
+/// Every occurrence of the folded `needle` in `body` from byte `from` on as a hit of its own: the
+/// line it sits on, clipped the way an exact search clips one, with that occurrence marked in it.
+/// At most `cap` rows, the occurrences past that counted onto the last row. Empty where the body
+/// holds none, and the caller keeps a row for a title that holds it then.
 ///
 /// A PDF's rows are its pages: the first occurrence on a page is its row, the next row is on a
 /// later page, and a `from` inside a page goes on from the next.
@@ -632,7 +582,7 @@ fn phrase_hits(
     rel: &str,
     title: Option<&str>,
     body: &str,
-    needles: &str,
+    needle: &str,
     from: usize,
     cap: usize,
 ) -> Vec<SearchHit> {
@@ -647,30 +597,15 @@ fn phrase_hits(
     if pdf && from > 0 {
         from = next_page(body, from);
     }
-    // Each needle's next occurrence, looked for again only once the walk has passed it, so every
-    // needle reads the body once however many rows the others make.
-    let needles: Vec<&str> = needles.split('\n').filter(|n| !n.is_empty()).collect();
-    let find = |from: usize, needle: &str| {
-        folded_find(&body[from..], needle).map(|(at, len)| (from + at, len))
-    };
-    let mut next: Vec<Option<(usize, usize)>> = needles.iter().map(|n| find(from, n)).collect();
     // A zero-length match would never advance, so an empty query lists nothing rather than looping.
-    while let Some((start, len)) = next
-        .iter()
-        .flatten()
-        .min_by_key(|&&(start, len)| (start, Reverse(len)))
-        .copied()
+    while let Some((start, len)) = folded_find(&body[from..], needle)
+        .map(|(at, len)| (from + at, len))
         .filter(|&(_, len)| len > 0)
     {
         from = match pdf {
             true => next_page(body, start),
             false => start + len,
         };
-        for (at, needle) in next.iter_mut().zip(&needles) {
-            if at.is_some_and(|(start, _)| start < from) {
-                *at = find(from, needle);
-            }
-        }
         if out.len() >= cap {
             if let Some(last) = out.last_mut() {
                 last.more += 1;
@@ -728,44 +663,8 @@ fn clip(line: &str, range: Range<usize>) -> (String, Range<usize>) {
     (text, at(range.start)..at(range.end))
 }
 
-/// One row of either search: `rel_path, title, snippet_window(body, needles),
-/// phrase_start(body, needles)`, turned into the hit the sidebar paints. `needles` arrive folded,
-/// a line each, the way both SQL functions read them.
-fn hit(r: &rusqlite::Row<'_>, needles: &str) -> rusqlite::Result<SearchHit> {
-    let window: String = r.get(2)?;
-    let start: Option<i64> = r.get(3)?;
-    Ok(SearchHit {
-        rel_path: r.get(0)?,
-        title: r.get(1)?,
-        // The window holds the same first occurrence `phrase_start` found — it starts
-        // [`SNIPPET_LEAD`] characters ahead of it — so its length is measured over those few
-        // hundred characters rather than over the note a second time. Folding can make it differ
-        // from the needle's, which is why it is measured.
-        at: start.map(|s| {
-            let s = s as usize;
-            let len = first_of(&window, needles).map_or(0, |(_, n)| n);
-            s..s + len
-        }),
-        snippet: mark_terms(&window, needles),
-        // A file row until [`Index::per_match`] has read the body and found where in it the
-        // phrase occurs; what is left of one is the hit whose body does not hold it at all.
-        line: None,
-        page: None,
-        more: 0,
-    })
-}
-
-/// What the text of a query is found by in a body: its words and phrases folded, a line each,
-/// which is how the SQL functions take them.
-fn needles(text: &[Term]) -> String {
-    let folded: Vec<String> = text.iter().map(|t| fold(&t.text)).collect();
-    folded.join("\n")
-}
-
-/// How much of a note a snippet quotes, and how much of that comes before the term it found.
+/// How much of a file the row of a hit on its title alone quotes.
 const SNIPPET_CHARS: usize = 240;
-
-const SNIPPET_LEAD: usize = 40;
 
 /// U+00C0..U+017F (Latin-1 Supplement and Latin Extended-A) folded to their unaccented ASCII
 /// base, in code-point order; `_` means the character keeps itself, because nothing in ASCII
@@ -775,8 +674,7 @@ const LATIN_BASE: &[u8; 192] = b"aaaaaa_ceeeeiiii_nooooo__uuuuy__aaaaaa_ceeeeiii
                                  aaaaaaccccccccdd__eeeeeeeeeegggggggghh__iiiiiiiii___jjkk_llllll_\
                                  ___nnnnnn___oooooo__rrrrrrsssssssstttt__uuuuuuuuuuuuwwyyyzzzzzz_";
 
-/// Fold characters consistently for snippet selection and highlighting: lowercase and remove
-/// Latin diacritics.
+/// Fold a character as search matches it: lowercase, and Latin diacritics removed.
 ///
 /// Approximates SQLite's unexposed `unicode61 remove_diacritics 2` table for Latin ranges, using
 /// lowercase elsewhere.
@@ -796,9 +694,8 @@ pub(crate) fn fold(s: &str) -> String {
 /// `needle` is folded already; folding `hay` lazily is what keeps the byte offsets those of the
 /// original text, which a fold that shortens `café` to `cafe` would otherwise lose.
 ///
-/// A space in `needle` matches any run of whitespace, so a phrase still marks where the note wrote
-/// it across two lines — which is how FTS5 matched it in the first place, tokens being adjacent
-/// whatever separates them.
+/// A space in `needle` matches any run of whitespace, so a text a note wrapped across two lines is
+/// still found there, as the prefix index finds it, its tokens adjacent whatever separates them.
 fn folded_prefix(hay: &str, needle: &str) -> Option<usize> {
     let mut hay = hay.chars().peekable();
     let mut used = 0;
@@ -832,88 +729,20 @@ pub(super) fn folded_find(hay: &str, needle: &str) -> Option<(usize, usize)> {
         .find_map(|(i, _)| folded_prefix(&hay[i..], needle).map(|n| (i, n)))
 }
 
-/// The first folded match of any of `needles` (a line each) in `hay`, the longer where two start
-/// together: [`folded_find`] for a query of several words.
-pub(super) fn first_of(hay: &str, needles: &str) -> Option<(usize, usize)> {
-    needles
-        .split('\n')
-        .filter(|n| !n.is_empty())
-        .filter_map(|needle| folded_find(hay, needle))
-        .min_by_key(|&(at, len)| (at, Reverse(len)))
+/// Whether `hay` holds the folded `needle`, as [`folded_find`] finds it.
+pub(super) fn holds(hay: &str, needle: &str) -> bool {
+    folded_find(hay, needle).is_some()
 }
 
-/// Whether every one of `needles` (a line each) is in `body` or in `title`: what makes a trigram
-/// candidate an answer to a query of several words.
-pub(super) fn holds_all(body: &str, title: &str, needles: &str) -> bool {
-    needles
-        .split('\n')
-        .filter(|n| !n.is_empty())
-        .all(|n| folded_find(body, n).is_some() || folded_find(title, n).is_some())
-}
-
-/// Snippet around the first folded match of any of `needles`: [`SNIPPET_LEAD`] preceding
-/// characters and [`SNIPPET_CHARS`] total, with `…` at clipped ends. `needles` are already folded;
-/// local matching handles diacritics that SQLite's ASCII-only `lower()` cannot.
-pub(super) fn snippet_window(body: &str, needles: &str) -> String {
-    // Characters, not bytes: the window is cut by character position on both ends.
-    let hit = match first_of(body, needles) {
-        Some((at, _)) => body[..at].chars().count(),
-        None => 0,
-    };
-    let start = hit.saturating_sub(SNIPPET_LEAD);
-    let mut rest = body.chars().skip(start);
-    let mut out = String::new();
-    if start > 0 {
-        out.push('…');
-    }
-    out.extend(rest.by_ref().take(SNIPPET_CHARS));
-    if rest.next().is_some() {
+/// The start of a body, as much as a row quotes, for a file whose title alone holds the text: an
+/// elided end is marked with an ellipsis.
+fn head(body: &str) -> String {
+    let mut chars = body.chars();
+    let mut out: String = chars.by_ref().take(SNIPPET_CHARS).collect();
+    if chars.next().is_some() {
         out.push('…');
     }
     out
-}
-
-/// Wrap every occurrence of the query's words and phrases in the guillemets the UI turns into
-/// bold, the way FTS5's own `snippet()` did. The input is the window [`snippet_window`] already
-/// cut, so this is a pass over a row of text rather than over a note, and it folds the same way
-/// that cut did.
-///
-/// A phrase is marked as one run: the query matched those words in that order, and marking them
-/// separately would highlight text the query did not find.
-fn mark_terms(window: &str, needles: &str) -> String {
-    let needles: Vec<&str> = needles.split('\n').collect();
-    let mut out = String::with_capacity(window.len() + 8);
-    let mut rest = window;
-    while !rest.is_empty() {
-        // A zero-length match — an empty query — would mark nothing and never advance.
-        let longest = needles.iter().filter_map(|n| folded_prefix(rest, n)).max();
-        match longest.filter(|n| *n > 0) {
-            Some(n) => {
-                out.push('«');
-                out.push_str(&rest[..n]);
-                out.push('»');
-                rest = &rest[n..];
-            }
-            None => {
-                let c = rest.chars().next().expect("rest is not empty");
-                out.push(c);
-                rest = &rest[c.len_utf8()..];
-            }
-        }
-    }
-    out
-}
-
-/// A query's words and phrases as FTS5 terms that must all match, each quoted so its operators
-/// and punctuation are text, never syntax: `toggle "split view" vie` becomes `"toggle" AND
-/// "split view" AND "vie"*`, the last matched as a prefix while it is being typed.
-fn fts_query(text: &[Term]) -> String {
-    let terms: Vec<String> = text
-        .iter()
-        .filter(|t| t.text.chars().any(char::is_alphanumeric))
-        .map(|t| fts_term(&t.text, t.prefix))
-        .collect();
-    terms.join(" AND ")
 }
 
 /// `text` as one FTS5 phrase, `*` after it for a prefix.
@@ -972,42 +801,33 @@ mod tests {
         assert!(ix.search("", 10, false).unwrap().is_empty());
     }
 
+    /// The query's text is found as one, whatever case and accents the file writes it in and
+    /// whatever whitespace it puts between its words.
     #[test]
-    fn a_snippet_marks_the_phrase_and_not_its_words_apart() {
+    fn the_text_is_found_whole_case_accents_and_line_breaks_aside() {
         let phrase = fold("Ferris the crab");
         assert_eq!(
-            mark_terms("a FERRIS THE CRAB here", &phrase),
-            "a «FERRIS THE CRAB» here"
+            folded_find("a FERRIS THE CRAB here", &phrase),
+            Some((2, 15))
         );
-        // The words on their own are not what the query matched, so they are not marked.
+        // Its words on their own are not the text.
+        assert_eq!(folded_find("a crab, and Ferris too", &phrase), None);
+        // A text the note wrapped across two lines is found where it is.
         assert_eq!(
-            mark_terms("a crab, and Ferris too", &phrase),
-            "a crab, and Ferris too"
+            folded_find("a ferris\nthe  crab here", &phrase),
+            Some((2, 16))
         );
-        // A phrase the note wrapped across two lines is one match, the way FTS5 read it.
         assert_eq!(
-            mark_terms("a ferris\nthe  crab here", &phrase),
-            "a «ferris\nthe  crab» here"
+            folded_find("un café au coin", &fold("cafe au")),
+            Some((3, 8))
         );
-        assert_eq!(mark_terms("as is", &fold("")), "as is");
-        // The index folds diacritics to find the note, so the marking folds them to show why.
-        assert_eq!(
-            mark_terms("un café au coin", &fold("cafe au")),
-            "un «café au» coin"
-        );
-        assert_eq!(mark_terms("ÄHNLICH", &fold("ahnlich")), "«ÄHNLICH»");
-        // Several words are marked each where it stands, the longer where two start together.
-        assert_eq!(
-            mark_terms("a crab, and Ferris too", "crab\nferris"),
-            "a «crab», and «Ferris» too"
-        );
-        assert_eq!(mark_terms("the crabs", "crab\ncrabs"), "the «crabs»");
+        assert_eq!(folded_find("ÄHNLICH", &fold("ahnlich")), Some((0, 8)));
     }
 
-    /// Words are found in any order (user decision 2026-11-03), and a quoted phrase only as one:
-    /// adjacent, in its order.
+    /// The query is one text (user decision 2026-11-29): a note holding its words apart is no
+    /// answer, one that wraps it across a line break is.
     #[test]
-    fn a_ranked_query_finds_its_words_anywhere_and_a_phrase_whole() {
+    fn a_query_is_one_text_found_as_it_is_typed() {
         let vault = tempfile::tempdir().unwrap();
         fs::write(
             vault.path().join("shortcuts.md"),
@@ -1019,46 +839,33 @@ mod tests {
             "# Notes\nToggle the sidebar. Split the day in two. A view of the lake.\n",
         )
         .unwrap();
+        fs::write(
+            vault.path().join("wrapped.md"),
+            "# Wrapped\nfirst Toggle Split\nView here\n",
+        )
+        .unwrap();
         let db = tempfile::tempdir().unwrap();
         let mut ix = open(&db);
         ix.reconcile(vault.path(), |_| {}).unwrap();
 
-        // Still being typed, so the quote is open and its last word a prefix.
-        let hits = ix.search("\"Toggle Split Vie", 10, false).unwrap();
-        assert_eq!(
-            hits.iter().map(|h| h.rel_path.as_str()).collect::<Vec<_>>(),
-            ["shortcuts.md"],
-            "only the note that runs the words together matches: {hits:?}"
-        );
-        assert!(hits[0].snippet.contains("«Toggle Split Vie»"), "{hits:?}");
-
-        // The hit opens where the phrase is, not at the top of the note.
-        let body = fs::read_to_string(vault.path().join("shortcuts.md")).unwrap();
-        let at = hits[0].at.clone().expect("the body holds the phrase");
-        assert_eq!(&body[at], "Toggle Split Vie");
-
-        // Unquoted, both notes hold the three words, each a row of its own where it stands.
-        let hits = ix.search("vie split Toggle", 10, false).unwrap();
+        let hits = ix.search("toggle split vie", 10, false).unwrap();
         let mut found = files(&hits);
         found.sort();
-        assert_eq!(found, ["scattered.md", "shortcuts.md"], "{hits:?}");
-        let rows: Vec<&str> = hits
-            .iter()
-            .filter(|h| h.rel_path == "scattered.md")
-            .map(|h| h.snippet.as_str())
-            .collect();
+        assert_eq!(found, ["shortcuts.md", "wrapped.md"], "{hits:?}");
+        let row = hits.iter().find(|h| h.rel_path == "shortcuts.md").unwrap();
         assert_eq!(
-            rows,
-            [
-                "«Toggle» the sidebar. Split the day in two. A view of the lake.",
-                "Toggle the sidebar. «Split» the day in two. A view of the lake.",
-                // Clipped as an exact search's row is, the word that far into its line.
-                "…le the sidebar. Split the day in two. A «vie»w of the lake.",
-            ]
+            row.snippet,
+            "Use «Toggle Split Vie»w to open a second pane."
         );
+        // The hit opens where the text is, not at the top of the note.
+        let body = fs::read_to_string(vault.path().join("shortcuts.md")).unwrap();
+        assert_eq!(&body[row.at.clone().unwrap()], "Toggle Split Vie");
 
+        // A quote around it changes nothing, and the words in another order are another text.
+        assert_eq!(ix.search("\"Toggle Split Vie", 10, false).unwrap().len(), 2);
+        assert!(ix.search("vie split Toggle", 10, false).unwrap().is_empty());
         // A one-word query is what it always was.
-        assert_eq!(ix.search("split", 10, false).unwrap().len(), 2);
+        assert_eq!(ix.search("split", 10, false).unwrap().len(), 3);
     }
 
     #[test]
@@ -1068,20 +875,17 @@ mod tests {
         assert_eq!(fold("Ünïcode").chars().count(), "Ünïcode".chars().count());
     }
 
-    /// A window cut out of the middle of a note says so at the end it cut; one that starts where
-    /// the note does must not claim otherwise.
+    /// The row of a file whose title alone holds the text quotes its start, and says where it cut.
     #[test]
-    fn a_snippet_says_which_ends_it_cut() {
-        assert_eq!(snippet_window("a café here", "cafe"), "a café here");
-
-        let long: String = "wide ".repeat(200) + "café";
-        let tail = snippet_window(&long, "cafe");
-        assert!(tail.starts_with('…') && !tail.ends_with('…'), "{tail}");
-        assert!(tail.contains("café"), "{tail}");
-
-        // A term the note does not hold quotes the note's start, so only its end was cut.
-        let head = snippet_window(&long, "zzz");
-        assert!(!head.starts_with('…') && head.ends_with('…'), "{head}");
+    fn a_title_rows_quote_says_where_it_ends() {
+        assert_eq!(head("a café here"), "a café here");
+        let long: String = "wide ".repeat(200);
+        let quoted = head(&long);
+        assert!(
+            !quoted.starts_with('…') && quoted.ends_with('…'),
+            "{quoted}"
+        );
+        assert_eq!(quoted.chars().count(), SNIPPET_CHARS + 1);
     }
 
     /// The whole of the diacritic path, through SQLite: the tokenizer finds the note through the
@@ -1366,12 +1170,13 @@ mod tests {
     fn a_ranked_query_asks_the_full_text_index_once() {
         let (_vault, db) = ranking_vault();
         let ix = open(&db);
+        let shown = "(?3 OR g.git_ignored = 0 OR g.kind = ?4)";
         let mut st = ix
             .conn
-            .prepare(&format!("EXPLAIN QUERY PLAN {}", ranked_sql("")))
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", ranked_sql(shown, "")))
             .unwrap();
         let plan: Vec<String> = st
-            .query_map(params_from_iter(vec![Value::Null; 6]), |r| r.get(3))
+            .query_map(params_from_iter(vec![Value::Null; 4]), |r| r.get(3))
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
@@ -1416,16 +1221,14 @@ mod tests {
         assert!(mid[0].snippet.contains('\u{ab}'), "{:?}", mid[0].snippet);
         let body = fs::read_to_string(vault.path().join("target.md")).unwrap();
         let at = mid[0].at.clone().expect("the body holds it");
-        assert_eq!(&body[at], "oggle");
+        assert_eq!(&body[at], "oggle split");
 
-        // A vault that does not hold the words is still no result, and nothing shorter than a
-        // trigram is asked of the index at all.
+        // A vault that does not hold the text is still no result, and one shorter than a trigram
+        // is looked for in every body.
         assert!(ix.search("zqxjv split", 10, false).unwrap().is_empty());
-        assert!(ix.search("gg", 10, false).unwrap().is_empty());
+        assert_eq!(files(&ix.search("gg", 10, false).unwrap()), ["target.md"]);
     }
 
-    /// `toggle` is a prefix hit in `target.md` and a mid-word one in `retoggle.md`: the prefix hit
-    /// comes first, the mid-word one is listed below it, and neither twice.
     /// The mid-word path folds as the ranked one does, case and Latin diacritics, and takes the
     /// query as it is written: `%` and `_` are characters, not `LIKE` wildcards.
     #[test]
@@ -1436,6 +1239,7 @@ mod tests {
             ("mini.md", "a minicafeteria\n"),
             ("share.md", "a 50% share\n"),
             ("five.md", "a 500 share\n"),
+            ("dot.md", "see notes.md and a superquantum circuit noise\n"),
         ] {
             fs::write(vault.path().join(name), body).unwrap();
         }
@@ -1446,39 +1250,29 @@ mod tests {
         let hits = ix.search("CAFE", 10, false).unwrap();
         assert_eq!(files(&hits), ["mini.md", "u.md"], "shortest first");
         assert!(hits[1].snippet.contains("Uni«café»"), "{:?}", hits[1]);
-        let q = query::parse("50%", &chrono::Local::now()).unwrap();
-        let hits = ix.infix(&q, &needles(&q.text), 10, false, &[]).unwrap();
-        assert_eq!(files(&hits), ["share.md"]);
-        // Each word mid-word or not, in any order; one shorter than a trigram is checked too.
-        let hits = ix.search("afe un", 10, false).unwrap();
-        assert_eq!(files(&hits), ["u.md"], "{hits:?}");
-        assert!(ix.search("afe zz", 10, false).unwrap().is_empty());
+        assert_eq!(files(&ix.search("50%", 10, false).unwrap()), ["share.md"]);
+        // Mid-word at both ends and across a space, accents folded.
+        assert_eq!(files(&ix.search("icafe op", 10, false).unwrap()), ["u.md"]);
+        assert!(ix.search("afe un", 10, false).unwrap().is_empty());
+        // Punctuation first starts a word, and a text starting mid-word goes on in whole ones.
+        assert_eq!(files(&ix.search(".md", 10, false).unwrap()), ["dot.md"]);
+        let hits = ix.search("quantum circuit noi", 10, false).unwrap();
+        assert_eq!(files(&hits), ["dot.md"]);
     }
 
+    /// `toggle` is a ranked hit in `target.md` and a mid-word one in `retoggle.md`: the ranked hit
+    /// comes first, the mid-word one below it, and neither twice.
     #[test]
-    fn mid_word_hits_come_below_the_prefix_ones_and_never_repeat_them() {
+    fn mid_word_hits_come_below_the_ranked_ones_and_never_repeat_them() {
         let (vault, db) = ranking_vault();
         fs::write(vault.path().join("retoggle.md"), "Retoggle the pane.\n").unwrap();
         let mut ix = open(&db);
         ix.reconcile(vault.path(), |_| {}).unwrap();
 
-        let prefix = ix.search("toggle", 10, false).unwrap();
-        assert_eq!(files(&prefix), ["target.md"]);
-        let skip: Vec<String> = files(&prefix).iter().map(|f| f.to_string()).collect();
-        let mid = ix.search_mid_word("toggle", 10, false, &skip).unwrap();
-        assert_eq!(files(&mid), ["retoggle.md"], "{mid:?}");
-        assert_eq!(&mid[0].snippet, "Re«toggle» the pane.");
-
-        // A query only the trigram index answers was answered by `search` already.
-        assert_eq!(
-            files(&ix.search("oggle split", 10, false).unwrap()),
-            ["target.md"]
-        );
-        assert!(
-            ix.search_mid_word("oggle split", 10, false, &[])
-                .unwrap()
-                .is_empty()
-        );
+        let hits = ix.search("toggle", 10, false).unwrap();
+        assert_eq!(files(&hits), ["target.md", "retoggle.md"], "{hits:?}");
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert_eq!(&hits[1].snippet, "Re«toggle» the pane.");
     }
 
     /// The delete half of the FTS triggers, which is the half that fails silently: a stale title
@@ -1625,10 +1419,12 @@ mod tests {
         );
         assert_eq!(listed(&ix, "ferris tag:reading"), reading);
         assert_eq!(listed(&ix, "ferris -#reading"), ["plain.md", "tool.py"]);
+        // A quoted text leaves out the files holding it; unquoted, `-draft` is the text's own.
         assert_eq!(
-            listed(&ix, "ferris -draft"),
+            listed(&ix, "ferris -\"draft\""),
             ["Reading/paper notes.md", "plain.md", "tool.py"]
         );
+        assert!(listed(&ix, "ferris -draft").is_empty());
         assert_eq!(listed(&ix, "path:old"), ["Reading/Old/draft.md"]);
         assert_eq!(
             listed(&ix, "path:\"paper notes\""),
@@ -1687,13 +1483,13 @@ mod tests {
             "{hits:?}"
         );
         assert_eq!(ix.search("kind:note", 1, false).unwrap().len(), 1);
-        // Neither a query of nothing nor one of punctuation lists the vault.
+        // A query of punctuation is text like any other, which nothing here holds.
         assert!(ix.search("# -", 10, false).unwrap().is_empty());
     }
 
     /// The files a query answers, ranked as the Search pane ranks them, each once: an exact title
-    /// first, then `bm25`, the mid-word index where no word starts one, and qualifiers alone
-    /// newest first. `within` keeps the files it names in that order.
+    /// first, then `bm25`, the files it is in mid-word after them, and qualifiers alone newest
+    /// first. `within` keeps the files it names in that order.
     #[test]
     fn search_files_lists_each_file_once_as_search_ranks_them() {
         let (vault, db) = ranking_vault();
@@ -1733,10 +1529,9 @@ mod tests {
         ));
     }
 
-    /// The trigram path's qualifiers narrow as the ranked path's do, and they are tested before a
-    /// candidate's body is read: the files row is looked up first, its body read after.
+    /// The mid-word half's qualifiers narrow as the ranked half's do.
     #[test]
-    fn a_mid_word_query_reads_only_the_bodies_its_qualifiers_leave() {
+    fn a_mid_word_query_is_narrowed_as_a_ranked_one() {
         let (vault, db) = qualified_vault();
         let mut ix = open(&db);
         ix.reconcile(vault.path(), |_| {}).unwrap();
@@ -1756,20 +1551,6 @@ mod tests {
                 "{qualifier}"
             );
         }
-
-        let q = query::parse("kind:notebook", &chrono::Local::now()).unwrap();
-        let (filter, _) = filter::sql(&q.filters, &[], "g", 6);
-        let mut st = ix
-            .conn
-            .prepare(&format!("EXPLAIN {}", infix_sql(&filter)))
-            .unwrap();
-        let ops: Vec<String> = st
-            .query_map(params_from_iter(vec![Value::Null; 5]), |r| r.get(1))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        let first = |op: &str| ops.iter().position(|o| o == op).expect(op);
-        assert!(first("SeekRowid") < first("VColumn"), "{ops:?}");
     }
 
     /// `ACCENT_GRAPH_VAULT=/tmp/<scratch> cargo test --release -p accent-core -- --ignored

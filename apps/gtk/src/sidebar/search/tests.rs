@@ -246,7 +246,7 @@ fn a_grep_row_marks_the_match_and_then_the_replacement() {
 }
 
 #[test]
-fn the_slower_halves_wait_for_the_typing_to_stop() {
+fn the_walk_waits_for_the_typing_to_stop() {
     assert_eq!((DEBOUNCE + WIDEN_AFTER).as_millis(), 400);
 }
 
@@ -271,24 +271,4 @@ fn walked_rows_come_under_a_heading_that_opens_nothing() {
         .collect();
     assert_eq!(seen, [("", NOT_INDEXED), ("node_modules/dep.js", "dep.js")]);
     assert_eq!(rows[1].snippet, "// <b>zorblat</b>");
-}
-
-#[test]
-fn mid_word_rows_come_under_a_heading_of_their_own() {
-    assert!(mid_word_rows(Vec::new(), "afe").is_empty());
-    let hit = SearchHit {
-        rel_path: "menu.md".into(),
-        title: None,
-        snippet: "Uni«café»".into(),
-        at: Some(3..8),
-        line: Some(1),
-        page: None,
-        more: 0,
-    };
-    let rows = mid_word_rows(vec![hit], "afe");
-    let seen: Vec<_> = rows
-        .iter()
-        .map(|r| (r.rel_path.as_str(), r.name.as_str()))
-        .collect();
-    assert_eq!(seen, [("", INSIDE_WORDS), ("menu.md", "menu.md")]);
 }

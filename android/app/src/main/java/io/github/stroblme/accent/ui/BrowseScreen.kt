@@ -817,9 +817,10 @@ private fun newName(): String {
 }
 
 /**
- * The words a search row marks, which the page's own find marks again on opening it: the query's
- * words are found in any order, so the query as typed is no text the page holds. Null for a row
- * that marks none, a title's hit or a file a qualifier listed, which opens at its top.
+ * The text a search row marks, which the page's own find marks again on opening it: the query
+ * folds case, accents and line breaks, so the note's own spelling of its text is what the page
+ * holds. Null for a row that marks none, a title's hit or a file a qualifier listed, which opens
+ * at its top.
  */
 private fun marked(snippet: String): String? =
     snippet.substringAfter('«', "").substringBefore('»', "").takeIf { it.isNotEmpty() }

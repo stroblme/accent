@@ -115,9 +115,9 @@ CREATE TABLE crates(file_id INTEGER NOT NULL, name TEXT NOT NULL, dir TEXT NOT N
 -- `body` stays column 0 so `snippet(notes_fts, 0, ...)` keeps quoting the note text, and so the
 -- bm25 weights below read in the same order: body first, title second.
 --
--- `prefix` is what makes the sidebar usable: every query ends in a prefix term (see `fts_query`),
--- and without a prefix index FTS5 answers `t*` by expanding it over the term index once per row
--- the snippet is cut for. Measured on the 3.6k-note testvault, a one-character query took 5.1 s
+-- `prefix` is what makes the sidebar usable: every query ends in a prefix term
+-- (`Index::candidates`), and without a prefix index FTS5 answers `t*` by expanding it over the
+-- term index once per row the snippet is cut for. Measured on the 3.6k-note testvault, a one-character query took 5.1 s
 -- without it and 41 ms with it; the index file grew from 106 to 134 MiB, which a disposable cache
 -- can afford.
 CREATE VIRTUAL TABLE notes_fts USING fts5(
@@ -129,12 +129,12 @@ CREATE VIRTUAL TABLE notes_fts USING fts5(
 -- makes it answer "contains": `oggle split` is not a term `notes_fts` holds, so the ranked path
 -- found nothing where `toggle split` found the note. The trigram tokenizer indexes every
 -- three-character window instead, which is what turns a substring query into an index lookup
--- rather than a pass over every stored body (`Index::infix`).
+-- rather than a pass over every stored body (`Index::candidates`).
 --
 -- `detail='none', columnsize=0` is what makes it affordable, and it costs nothing that is read:
 -- a query asks for the files holding each of its trigrams and reads every one for the query
--- itself (`Index::infix`), so the token positions and per-column sizes a phrase query would need
--- are dead weight — and the snippet is cut in Rust here anyway, as it is for `notes_fts`.
+-- itself (`Index::candidates`), so the token positions and per-column sizes a phrase query would
+-- need are dead weight — and the snippet is cut in Rust here anyway, as it is for `notes_fts`.
 -- `remove_diacritics 1` folds the trigrams as `unicode61 remove_diacritics 2` folds the terms
 -- above, for Latin letters, so `cafe` finds `Unicafé` mid-word as it finds `café` whole; on the
 -- generated vault, which holds no diacritics, the index and the first index are the same size and

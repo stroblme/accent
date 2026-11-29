@@ -1165,7 +1165,7 @@ drill_search_provider() {
 	{
 		ask GetInitialResultSet '["swims"]'
 		ask GetInitialResultSet '["again"]'
-		ask GetSubsearchResultSet "[$a]" '["swims", "zebrafish"]'
+		ask GetSubsearchResultSet "[$a, $b]" '["zebrafish", "swims"]'
 		ask GetResultMetas "[$a, $b]"
 		ask ActivateResult "$a" '["swims"]' 0
 		gdbus wait --session --timeout 30 io.github.stroblme.Accent

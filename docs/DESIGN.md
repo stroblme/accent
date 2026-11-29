@@ -58,20 +58,28 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   What stays unresolved is the 900 to crates.io's crates, among them 8 to a module a glob brings into scope (`use super::*`, then `use attach::InsertAt`) and a macro re-exported by `use`, which read as crates.
   An import nothing in the vault answers is never drawn, and a Go import names a package, so it is an edge to each file of that folder but its tests.
   The force layout (`graph::layout`, d3-force's model over a Barnes–Hut quadtree) lives in core as plain data that a worker thread steps, so Android can draw the same graph later.
-  The Graph tab's find bar asks `search_files`, the files a ranked query answers best first with no row read for them, kept on the host to the local graph's nodes, so a remote vault sends back no more than the graph holds.
+  The Graph tab's find bar asks `search_files`, the files a query's text is in, best first and with no row made for them, kept on the host to the local graph's nodes, so a remote vault reads and sends back no more than the graph holds.
   It runs on the graph's own connection, so it neither cancels the Search pane's query nor is cancelled by it.
-- **Mid-word search**: a second FTS5 table, `notes_tri` (trigram tokenizer, `detail='none'`), finds a query in the middle of a word — a term index answers "starts with", never "contains".
-  It folds case and Latin diacritics as the ranked path does (`remove_diacritics 1`, so `cafe` finds `Unicafé`), and the query is literal: the files holding all of its trigrams that its qualifiers leave are read for it, never matched with a `LIKE`, whose `%` and `_` are wildcards.
-  A query the prefix index cannot answer at all is answered from it at once; below one it can (while its rows leave room under the list's cap and the query has three characters or more), its files are listed after the prefix hits, once the box has been still for 400 ms, in its own order (a title holding the query first, then the shortest file), and never twice.
-  Each word of a query is looked for alone, so a file answers once every word is in it, mid-word or not, and a word shorter than a trigram is checked in the files the longer ones find.
-- **A ranked query is words and qualifiers** (user decisions 2026-11-03). `accent_core::query` reads it where the index is, the host for a remote vault, and `index::filter` turns each qualifier into a condition on the file the rows come from.
-  Free words are found in any order and a `"quoted phrase"` only whole, its last word matched as the start of one while it is being typed. Every one of them is marked in a row's line, and a row is one occurrence of one of them.
+- **Mid-word search**: a second FTS5 table, `notes_tri` (trigram tokenizer, `detail='none'`), names the files a text sits inside a word in, since a term index answers "starts with" and never "contains".
+  It folds case and Latin diacritics as the prefix index does (`remove_diacritics 1`, so `cafe` finds `Unicafé`), and every three characters of each word of the text name its candidates, which are then read for the text itself and never matched with a `LIKE`, whose `%` and `_` are wildcards.
+  A text with no word that long gives it nothing to look up, so every body is a candidate then, and a text that short is in so many files that the first few fill the list.
+- **A query is one text and qualifiers** (user decisions 2026-11-03, 2026-11-29). `accent_core::query` reads it where the index is, the host for a remote vault, and `index::filter` turns each qualifier into a condition on the file the rows come from.
+  Every token that is no qualifier is part of the text, punctuation included, in the order typed with one space between them, so a query is found whole as VS Code finds one.
+  The text is found as typed, inside words too, with case and Latin diacritics folded and a space standing for any run of whitespace, so a sentence a note wraps across two lines is still found.
+  A row is one occurrence of it, marked in its line.
+  Its files come best first, and those the prefix index holds the text's words in as one phrase, its last word as the start of one, lead by an exact title and then by `bm25`, the title weighted 10 and the body 1.
+  The rest follow with a title holding the text first and then the smallest file, being those the text starts mid-word in or holds no word of (`- [ ]`), and the prefix index narrows them to the files holding what follows the text's first word as a phrase, since that starts a word wherever the text is.
+  Their bodies are read in that order and only until the list is full (`Index::candidates`), so a common text costs the ranking of every file holding its words and a rare one the reading of every candidate.
   `#tag` and `tag:a,b` take a tag or one nested under it, case aside, and `path:` takes a piece of the vault path.
   `kind:` names one of seven kinds kept in `files.doc` (schema 18), which are note (markdown and org), pdf, diagram, notebook, code, text and image. Tables and configuration files count as text, and a draw.io `.xml` or a marimo `.py` is known by its bytes.
   `links:` and `linked-from:` follow the links the index resolved, and a dangling `links:` finds the notes waiting for its note. `has:highlights` is a note quoting a PDF's highlight or the PDF it quotes.
   `modified:` takes a day (`2026-10-01`), a span of days (`a..b`) or an age (`12h`, `7d`, `2w`), and a later time is greater, so `>7d` and a bare `7d` are the last seven days.
-  A `-` before any of them leaves out what it names and a comma list takes either of its values. Everything else is ANDed, with no `OR` and no parentheses.
-  A name the language does not know is text (`std::vec`, `TODO:`) and a known one with nothing after it yet is passed over. One with a value it cannot read is an error that says what it takes. A relative date follows the host's clock and a day its zone.
+  A `-` before any of them leaves out what it names, and so does one before a quoted text (`-"foo bar"`), while before anything else it is text (`--force`).
+  A comma list takes either of its values, and everything else is ANDed, with no `OR` and no parentheses.
+  A name the language does not know is text (`std::vec`, `TODO:`) and a known one with nothing after it yet is passed over.
+  One with a value it cannot read is an error that says what it takes.
+  A quoted token is text whatever it says, its quotes taken off, which is how `"#include"` is looked for.
+  A relative date follows the host's clock and a day its zone.
   Qualifiers alone list their files, newest first, with no line quoted.
 - **PDF text** (user decision 2026-10-24): a PDF's text is the body of its row, as any other file's is, its pages joined by form feeds, so every kind of search finds it and the page of a match is the form feeds before it; a row of its own per page in a second pair of FTS tables would have been a second ranked, mid-word and exact path, whose scores do not compare with the first's.
   A pass of its own reads it behind the walk (`accent_api` `local::pdf_text`): a thread and an index connection of its own at the lowest priority (nice 19 on Linux, utility QoS on macOS), started once a walk has finished and again for a PDF the watcher saw change, taking 16 PDFs at a time (`text_pages` -1) newest first, its writes short transactions of at most 256 KiB of text, a PDF's text kept only where its row still has the stat it was taken at — a save's reindex waits for one of those at most.
@@ -145,7 +153,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   `--max-size PX` keeps a PNG's longer side within PX pixels, and pictures on the web are drawn as their boxes, since a download per export would tie what it writes to the network.
   It needs a display all the same, as GTK lays out the text it draws.
 - **GNOME's search** (user decisions 2026-11-29) is answered by `accent --search-provider`, a process of its own that owns `io.github.stroblme.Accent.SearchProvider`, never starts GTK and ends 30 s after its last answer, D-Bus starting it from the `.service` file installed beside the shell's `.ini`.
-  It asks the index of each local vault in the recent list, read alone as `--export` reads one, with the shell's terms as the Search pane's query, and keeps five files a vault.
+  It asks the index of each local vault in the recent list, read alone as `--export` reads one, with the shell's terms joined by a space as the Search pane's query, so the text typed into the overview is found as one, and keeps five files a vault.
   A host's vault, whose index is on the host, answers nothing, and neither does an index another accent version wrote.
   A row is the file's title or name over the line that matched, or over its vault and folder where that line only repeats the name, with the icon of its type.
   Opening one runs `accent <vault> <file>` as a launch does, and the shell's More Results opens the app on its last vault, since no launch reaches the Search pane.
@@ -274,7 +282,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - **MCP**: `accent-cli mcp` serves the shared core and index over stdio while the app is closed; writes reach an open window through the shared index.
   Its tools include `explore`, reads, `render_diagram` and etag-checked writes; `--read-only` omits mutation tools.
   `search_notes` gives a PDF's rows a 1-based `page` and no line, one a page, and `accent-cli search` writes one as `paper.pdf#page=12`.
-  Both read the Search pane's query language (Architecture, A ranked query is words and qualifiers), its grammar in the tool's description, and a qualifier they cannot read is the tool's error. Qualifiers alone give rows with no line and an empty snippet.
+  Both read the Search pane's query language (Architecture, A query is one text and qualifiers), its grammar in the tool's description, and a qualifier they cannot read is the tool's error. Qualifiers alone give rows with no line and an empty snippet.
   `read_note` and `explore` read a PDF as the text the index holds of it, each page under a `--- page N ---` line (1-based), without an etag; a PDF it holds none of, scanned or not read yet, says so.
   `--allow-jobs` opts into detached direct-argv jobs and held PTY terminals: start, list, cursor read and stop, plus literal terminal input. A shell command needs explicit `sh -lc`. Finished jobs remain for seven days; each job keeps a rolling 16 MiB output tail with byte offsets and a gap when earlier output was dropped. In read-only mode only list and read are available. A GTK terminal appears only after its Share with MCP action and may be revoked; this gates Accent's terminal tools, not arbitrary same-user host commands.
   MCP returns a host-local `attach --existing --vault` command for a detached terminal; it never starts a replacement and is omitted while a terminal is attached elsewhere. Holder lifetime follows the host's login-session policy, so final logout can end shells on some hosts.
@@ -422,10 +430,11 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 **Search**
 
 - The entry shares a line with the Filter menu button. Under it come a `.linked` group of Match Case / Match Whole Word / Regular Expression / All toggles with the replace toggle at the row's far end, a revealer with the replace field and a progress bar above the results.
-- A ranked search reads the query language (Architecture, A ranked query is words and qualifiers) as plain text without chips. The prompt page shows it at a glance, and a qualifier it cannot read marks the box as an invalid pattern does and shows an Invalid Search page saying why.
+- A ranked search reads the query language (Architecture, A query is one text and qualifiers) as plain text without chips. The prompt page shows it at a glance, and a qualifier it cannot read marks the box as an invalid pattern does and shows an Invalid Search page saying why.
   The Filter menu puts a qualifier in at the box's cursor as a token of its own (user decision 2026-11-03). It offers a tag's `#`, `path:`, each kind under Kind, `links:`, `linked-from:`, `has:highlights`, today or the last 7 or 30 days under Modified, and Exclude's `-`, and there is no completion popover for them.
   An exact search reads a qualifier as the text it is, so the button is hidden while Aa, Word or `.*` is on or the replace row is open, the entry taking its room.
-- Qualifiers alone list a row per file, newest first, with no line quoted, counted as files ("12 files"). With words beside them they narrow the files the words are ranked in. All's walk past the index only runs for a query of one word or phrase and no qualifier, since the walk is one literal grep.
+- Qualifiers alone list a row per file, newest first, with no line quoted, counted as files ("12 files").
+  With text beside them they narrow the files it is looked for in, and All's walk past the index then stays off, since no row of the index tells the walk what a qualifier would leave.
 - The four toggles are text (`Aa`, `Word`, `.*`, `All`): Adwaita has no glyph for them.
   The first three are the find bar's too (Find bar), built and read by the same code.
   The replace toggle is `edit-find-replace-symbolic`, outside the group: it opens a panel rather than changing the query.
@@ -437,9 +446,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A marimo notebook is the Python it is: searched and rewritten as its file, a hit opening the notebook on the cell it is in.
 - A PDF's rows are its pages, one a page that holds the match, with the page instead of a line (`p. 12`) and the line of the match quoted; it opens the PDF on that page with the match marked by the PDF's own Find, the current one of its marks, so F3 steps on from it. Replace All never rewrites a PDF: its rows preview no replacement, and its button counts none of them.
 - `All` drops that exclusion in either mode, and reaches the trees the walk never entered by walking them: at once in an exact search, and in a ranked one once the box has been still for 400 ms, the next keystroke cancelling the wait and the walk.
-  What it finds has no FTS row to rank it by, so it comes last, after the mid-word matches, in path order, under a Not Indexed heading.
+  What it finds has no FTS row to rank it by, so it comes last, in path order, under a Not Indexed heading.
+  The walk greps the text as a case-insensitive literal, which folds no accent and takes a space for a space.
   Its tooltip names both halves.
-- A ranked search lists the notes that hold the query mid-word below the ones it ranks, under an Inside Words heading, once the box has been still for 400 ms: they cannot be ranked against a prefix hit, and the trigram query behind them is too slow to run on every keystroke.
 - Replace All rewrites every file the index holds a body for, source files included, so its button counts every match the index lists, uncapped.
   Rows `All` adds past the index get no replacement preview: the rewrite never opens them.
 - A note is never excluded, whatever ignores it: a notes vault gitignoring its own `*.md` is ordinary, so every filter has a markdown escape, and the tree dims an ignored file rather than hiding it.
@@ -867,7 +876,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A picture is read again when the vault's watcher says its file changed, came, went or was renamed, so one missing until a download or a sync brings it shows once it is there.
 - Code blocks, fences and org src blocks alike, are coloured as the editor colours them.
   A mermaid fence shows its source under a dim "Mermaid diagram" caption: drawing one is deferred (user decision 2026-10-22).
-- **A `search` fence is a saved search** (user decisions 2026-11-03), and so is org's `#+begin_src search`. Its lines are one query of the Search pane's language (Architecture, A ranked query is words and qualifiers), and `limit=N` in its info string lists at most N rows, 20 unless it says and 100 at most.
+- **A `search` fence is a saved search** (user decisions 2026-11-03), and so is org's `#+begin_src search`. Its lines are one query of the Search pane's language (Architecture, A query is one text and qualifiers), and `limit=N` in its info string lists at most N rows, 20 unless it says and 100 at most.
   It shows its query under a dim "Saved search" caption and one list under that, a row a hit as the Search pane draws one, the note itself never among them. A click or Enter opens the row's file, a PDF on its page, and a last row counts what the limit left out.
   The list says "Searching…" until the first answer and "Nothing in this vault matches this search" for none, and a query that cannot be read says why in the error colour.
   It asks the vault again a second after the vault last changed, never superseding the Search pane's query nor superseded by it, and a preview out of sight asks once it is shown. An edit that leaves the query as it was keeps the list.
@@ -1847,7 +1856,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A picture of the settled graph at another zoom crossfades in over the scaled one, as a newly lit node's does, which softens the edges a larger step leaves empty for a moment.
 - It follows the vault 300 ms after the last change, a note saved here or by another program and a file added, renamed or deleted, each node keeping its place, a renamed one too.
   Behind another tab it waits, and catches up once it is shown again.
-- **The find bar filters the graph** by the Search pane's query, words and phrases in the files' text and qualifiers alike, and a query of words alone also finds a node by its name, a tag's and a ghost's too (user decisions 2026-11-23).
+- **The find bar filters the graph** by the Search pane's query, its text in the files and its qualifiers alike, and a query of text alone also finds a node whose name holds it, a tag's and a ghost's too (user decisions 2026-11-23, 2026-11-29).
   The vault answers it once a query, on its host for a remote vault, the local graph searching its own files and the whole vault's graph all of them.
   Every node the query does not answer is hidden with its links, the file in front too, and the layout settles the rest round one another while the view fits them, so a query nothing answers leaves the canvas empty.
   A hidden node keeps its place, so once the query is cleared or the bar closed the graph comes back round it, and the view from before the query is put back.
@@ -2216,7 +2225,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   `strong` and list markers are weight 700, `em` italic.
 - A section's or a group's title in a sidebar pane is libadwaita's `heading`, bold at the size of the rows under it, its count beside it dim at that size: a title smaller than what it heads reads as a footnote to it.
   A section's header is one of its pane's rows in shape and state (user decision 2026-10-18): a `navigation-sidebar` row's 36 px pill, 6 px in from the pane's sides with 9 px corners, tinted as libadwaita tints the rows — `currentColor` at 7 % under the pointer, 16 % pressed — and ringed as they are on the keyboard, so every theme carries it and the header no longer reads as a label over the list.
-  A group's title set among the rows themselves, which opens nothing, is dimmed as well and takes no hover (Search's Not Indexed and Inside Words, the Outline's Comments, the branch list's Remote, Details' groups).
+  A group's title set among the rows themselves, which opens nothing, is dimmed as well and takes no hover (Search's Not Indexed, the Outline's Comments, the branch list's Remote, Details' groups).
 - Line numbers are optional and off by default (`Config::line_numbers`, a switch in Preferences), and the switch decides for every text tab, code as well as prose.
 - A comparison's second pane is the exception and always numbers its lines.
 - Line numbers sit outside the 48 px page gutter, so turning them on shifts the page rather than crowding it.

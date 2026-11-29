@@ -6,9 +6,9 @@ use gtk::glib;
 use gtk::prelude::*;
 
 /// What the prompt says: the query language at a glance, before anything is typed.
-const PROMPT: &str = "Words are found in any order. Narrow them with #tag, path:, kind:pdf, \
-                      links:, has:highlights, modified:>7d or -word, and turn on All to include \
-                      ignored files.";
+const PROMPT: &str = "Finds the text as typed, case and accents aside. Narrow it with #tag, \
+                      path:, kind:pdf, links:, has:highlights or modified:>7d, put - before one \
+                      to leave it out, and turn on All to include ignored files.";
 
 /// The body under the boxes: a page each for nothing typed (`prompt`), nothing found (`empty`), a
 /// pattern that does not compile (`invalid`) and a query whose qualifier cannot be read

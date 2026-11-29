@@ -505,12 +505,6 @@ methods! {
     /// End the reading of the vault's PDFs' text until the vault is opened again
     /// ([`Event::PdfText`]).
     stop_pdf_text() -> ();
-    search_mid_word(
-        query: ref str,
-        limit: val usize,
-        include_ignored: val bool,
-        skip: ref [String],
-    ) -> Vec<SearchHit>;
     grep(query: ref str, options: val Options, limit: val usize, include_ignored: val bool)
         -> (Vec<Match>, usize);
     tags() -> Vec<(String, i64)>;
@@ -528,8 +522,8 @@ methods! {
     graph_around(keys: ref [String], shown: val Shown) -> Part;
     /// The vault's whole graph (`Index::graph_all`).
     graph_all(shown: val Shown) -> Part;
-    /// The files a ranked query answers, best first, kept to those `within` names where it names
-    /// any, so the host sends back no more than the graph holds (`Index::search_files`).
+    /// The files a query answers, best first, kept to those `within` names where it names any, so
+    /// the host reads and sends back no more than the graph holds (`Index::search_files`).
     search_files(query: ref str, within: val Option<Vec<String>>) -> Vec<String>;
     /// `(note, target, byte offset)` for every link nothing in the vault answers to.
     unresolved_links() -> Vec<(String, String, i64)>;

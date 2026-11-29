@@ -1,10 +1,15 @@
-//! What a ranked search query says (user decisions 2026-11-03): free words, found in any order,
-//! `"quoted phrases"`, and qualifiers that narrow the files those are looked for in.
+//! What a search query says (user decisions 2026-11-03, 2026-11-29): one text, found as typed, and
+//! qualifiers that narrow the files it is looked for in.
 //!
-//! A `-` in front of any token leaves out what it names. Qualifier names are read in any case, and
-//! a name this does not know is text (`std::vec`, `TODO:`, `http://…`), while one it knows with
-//! nothing after it yet (`tag:` as it is typed) is passed over. A known name with a value it cannot
-//! read is an error that says what it takes; a quoted token is always text (`"#include"`).
+//! Every token that is no qualifier is part of the text, punctuation and all, in the order typed
+//! with one space between them, so `quantum #reading circuit` looks for `quantum circuit` in the
+//! files tagged `reading`. A `-` leaves out what a qualifier names, or a quoted text
+//! (`-"foo bar"`), and before anything else it is text (`--force`, `a - b`). Qualifier names are
+//! read in any case, and a name this does not know is text (`std::vec`, `TODO:`, `http://…`),
+//! while one it knows with nothing after it yet (`tag:` as it is typed) is passed over. A known
+//! name with a value it cannot read is an error that says what it takes. A quoted token is text
+//! whatever it says, its quotes taken off, which is how a text that reads as a qualifier is looked
+//! for (`"#include"`).
 
 use crate::markdown::is_tag_char;
 use crate::path::{FileType, file_type, is_notebook, is_org};
@@ -15,21 +20,13 @@ use serde::{Deserialize, Serialize};
 /// A query once read: what the text has to hold, and what the files holding it have to be.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Query {
-    /// The words and phrases the text holds, every one of them in any order, as typed.
-    pub text: Vec<Term>,
+    /// The text the files hold, as one: every token that is no qualifier, in order, with one space
+    /// between them. Empty for a query of qualifiers alone.
+    pub text: String,
     pub filters: Vec<Filter>,
 }
 
-/// A free word, or a quoted phrase with its quotes taken off and its spaces made single.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Term {
-    pub text: String,
-    /// Matched as the start of a word: the query's last token, which is still being typed, unless
-    /// a closing quote ended it.
-    pub prefix: bool,
-}
-
-/// One qualifier, or one word left out.
+/// One qualifier, or one text left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filter {
     /// Written with a `-`: the files it names are the ones left out.
@@ -40,7 +37,7 @@ pub struct Filter {
 /// What a [`Filter`] narrows by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum On {
-    /// A word or phrase in the text, as `-word` names one.
+    /// A text the file holds, as `-"quoted"` names one.
     Term(String),
     /// Any of these tags, as written without their `#`, or a tag nested under one (`a` takes `a/b`).
     Tag(Vec<String>),
@@ -145,25 +142,15 @@ const NAMES: [&str; 7] = [
 /// Read `q`, telling the dates `modified:` names by `now` and its zone.
 pub fn parse<Tz: TimeZone>(q: &str, now: &DateTime<Tz>) -> Result<Query> {
     let mut out = Query::default();
+    let mut text: Vec<String> = Vec::new();
     for token in tokens(q) {
-        let class = class(&token);
-        // Punctuation alone is no word the index holds, so it is neither looked for nor left out.
-        if let Class::Text(text) = &class
-            && !text.chars().any(char::is_alphanumeric)
-        {
+        if let Some(piece) = token.piece() {
+            text.push(piece);
             continue;
         }
-        // Anything after a word says it is typed in full.
-        if let Some(term) = out.text.last_mut() {
-            term.prefix = false;
-        }
-        let on = match class {
-            Class::Text(text) if token.not => On::Term(text),
-            Class::Text(text) => {
-                let prefix = !token.closed;
-                out.text.push(Term { text, prefix });
-                continue;
-            }
+        let on = match class(&token) {
+            Class::Text if token.text.is_empty() => continue,
+            Class::Text => On::Term(token.text),
             Class::Tag(tag) => On::Tag(vec![tag]),
             Class::Named(name, value) => match qualifier(name, &value, now)? {
                 Some(on) => on,
@@ -172,89 +159,101 @@ pub fn parse<Tz: TimeZone>(q: &str, now: &DateTime<Tz>) -> Result<Query> {
         };
         out.filters.push(Filter { not: token.not, on });
     }
+    out.text = text.join(" ");
     Ok(out)
 }
 
-/// The words and phrases `q` looks for, as typed, whatever its qualifiers say and whether or not
-/// they can be read: what a row's further matches are found by.
-pub fn free_text(q: &str) -> Vec<String> {
-    tokens(q)
-        .iter()
-        .filter(|token| !token.not)
-        .filter_map(|token| match class(token) {
-            Class::Text(text) if text.chars().any(char::is_alphanumeric) => Some(text),
-            _ => None,
-        })
-        .collect()
+/// The text `q` looks for, whatever its qualifiers say and whether or not they can be read: what
+/// a row's further matches are found by.
+pub fn free_text(q: &str) -> String {
+    let pieces: Vec<String> = tokens(q).iter().filter_map(Token::piece).collect();
+    pieces.join(" ")
 }
 
-/// One whitespace-separated token of a query, its quotes taken off.
+/// One whitespace-separated token of a query.
 #[derive(Debug, Default)]
 struct Token {
+    /// Written with a `-` before it, which `text` leaves out.
     not: bool,
+    /// As typed, but for a quoted token's quotes and a quoted qualifier value's, the spaces inside
+    /// those made single.
     text: String,
     /// It opened with a quote, so it is text whatever it says.
     quoted: bool,
-    /// It ended with a closing quote, so its last word is whole.
-    closed: bool,
 }
 
-/// Cut `q` at whitespace, a quote holding what it encloses together up to its closing quote or the
-/// end of the query, so `path:"My Folder"` and `"a b` are one token each; a wikilink's brackets
-/// hold theirs together too, so `links:[[My Note]]` is one.
+impl Token {
+    /// What the token adds to the query's text, `None` where it is a qualifier or a quoted text
+    /// left out: a quoted one its inside, any other one as typed, its `-` with it.
+    fn piece(&self) -> Option<String> {
+        match (class(self), self.quoted, self.not) {
+            (Class::Text, true, true) => None,
+            (Class::Text, true, false) => (!self.text.is_empty()).then(|| self.text.clone()),
+            (Class::Text, false, true) => Some(format!("-{}", self.text)),
+            (Class::Text, false, false) => Some(self.text.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// Cut `q` at whitespace. A token that opens with a quote is held together up to its closing quote
+/// or the end of the query, and so is a qualifier's quoted value (`path:"My Folder"`) or one in a
+/// wikilink's brackets that close (`links:[[My Note]]`); a quote or a bracket anywhere else is a
+/// character like any other, so `print("a b")` and an unclosed `[[` are text as typed.
 fn tokens(q: &str) -> Vec<Token> {
     let mut out = Vec::new();
-    let mut chars = q.chars().peekable();
+    let mut rest = q;
     loop {
-        while chars.next_if(|c| c.is_whitespace()).is_some() {}
-        let Some(&first) = chars.peek() else {
+        rest = rest.trim_start();
+        if rest.is_empty() {
             return out;
-        };
+        }
         let mut token = Token::default();
-        if first == '-' {
-            chars.next();
-            match chars.peek() {
-                Some(c) if !c.is_whitespace() => token.not = true,
-                _ => token.text.push('-'),
+        // A `-` alone is text, which the token's own text then starts with.
+        if let Some(after) = rest.strip_prefix('-')
+            && after.starts_with(|c: char| !c.is_whitespace())
+        {
+            token.not = true;
+            rest = after;
+        }
+        if let Some(after) = rest.strip_prefix('"') {
+            let (inside, after) = quoted(after);
+            (token.quoted, token.text, rest) = (true, inside, after);
+        } else if let Some((name, value)) = rest.split_once(':')
+            && name_of(name).is_some()
+            && !name.contains(char::is_whitespace)
+        {
+            let at = name.len() + 1;
+            if let Some(after) = value.strip_prefix('"') {
+                let (inside, after) = quoted(after);
+                (token.text, rest) = (format!("{name}:{inside}"), after);
+            } else if value.starts_with("[[")
+                && let Some(end) = value.find("]]")
+            {
+                (token.text, rest) = (rest[..at + end + 2].to_string(), &value[end + 2..]);
             }
         }
-        token.quoted = chars.peek() == Some(&'"');
-        while let Some(c) = chars.next_if(|c| !c.is_whitespace()) {
-            token.closed = false;
-            if c == '[' && chars.peek() == Some(&'[') {
-                token.text.push(c);
-                for c in chars.by_ref() {
-                    token.text.push(c);
-                    if token.text.ends_with("]]") {
-                        break;
-                    }
-                }
-                continue;
-            }
-            if c != '"' {
-                token.text.push(c);
-                continue;
-            }
-            let mut inner = String::new();
-            for c in chars.by_ref() {
-                if c == '"' {
-                    token.closed = true;
-                    break;
-                }
-                inner.push(c);
-            }
-            // A phrase's words are matched across any run of whitespace, so one space stands for it.
-            token
-                .text
-                .push_str(&inner.split_whitespace().collect::<Vec<_>>().join(" "));
-        }
+        // What follows up to the next whitespace is the token's too, as typed.
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        token.text.push_str(&rest[..end]);
+        rest = &rest[end..];
         out.push(token);
     }
 }
 
+/// What a quote encloses, up to its closing quote or the end of `s`, its spaces made single, and
+/// what follows the closing quote.
+fn quoted(s: &str) -> (String, &str) {
+    let (inside, after) = s.split_once('"').unwrap_or((s, ""));
+    (
+        inside.split_whitespace().collect::<Vec<_>>().join(" "),
+        after,
+    )
+}
+
 /// What a token is before its value is read.
 enum Class {
-    Text(String),
+    Text,
     Tag(String),
     /// A known qualifier's name, lower-cased, and its value.
     Named(&'static str, String),
@@ -264,7 +263,7 @@ fn class(token: &Token) -> Class {
     let text = &token.text;
     if !token.quoted {
         if let Some((name, value)) = text.split_once(':')
-            && let Some(name) = NAMES.iter().find(|n| n.eq_ignore_ascii_case(name))
+            && let Some(name) = name_of(name)
         {
             return Class::Named(name, value.to_string());
         }
@@ -274,7 +273,12 @@ fn class(token: &Token) -> Class {
             return Class::Tag(tag.to_string());
         }
     }
-    Class::Text(text.clone())
+    Class::Text
+}
+
+/// The qualifier `name` is, in any case.
+fn name_of(name: &str) -> Option<&'static str> {
+    NAMES.iter().find(|n| n.eq_ignore_ascii_case(name)).copied()
 }
 
 /// Whether `tag` is a tag's name as a note writes one after its `#` (`markdown::frontmatter`).
@@ -436,10 +440,6 @@ mod tests {
         parse(q, &now()).unwrap()
     }
 
-    fn words(q: &Query) -> Vec<(&str, bool)> {
-        q.text.iter().map(|t| (t.text.as_str(), t.prefix)).collect()
-    }
-
     fn only(q: &str) -> (bool, On) {
         let q = read(q);
         assert!(q.text.is_empty(), "{q:?}");
@@ -462,17 +462,30 @@ mod tests {
         at.timestamp_nanos_opt().unwrap()
     }
 
+    /// Every token that is no qualifier is the text, as typed and in order, punctuation and all
+    /// (user decision 2026-11-29), with one space where any run of them stood.
     #[test]
-    fn free_words_are_any_order_and_the_last_one_is_a_prefix() {
-        assert_eq!(words(&read("foo bar")), [("foo", false), ("bar", true)]);
-        assert_eq!(words(&read("  foo  ")), [("foo", true)]);
-        // A closed quote is a whole phrase; one still open runs to the end and is still typed.
-        assert_eq!(words(&read("\"a  b\" c")), [("a b", false), ("c", true)]);
-        assert_eq!(words(&read("x \"a b\"")), [("x", false), ("a b", false)]);
-        assert_eq!(words(&read("x \"a b")), [("x", false), ("a b", true)]);
-        // A qualifier after the words means the last word is done.
-        let q = read("foo kind:pdf");
-        assert_eq!(words(&q), [("foo", false)]);
+    fn the_text_is_every_other_token_as_typed() {
+        assert_eq!(read("foo bar").text, "foo bar");
+        assert_eq!(read("  foo   bar ").text, "foo bar");
+        assert_eq!(read("\"a  b\" c").text, "a b c");
+        let q = read("quantum #reading circuit");
+        assert_eq!(q.text, "quantum circuit");
+        assert_eq!(q.filters[0].on, On::Tag(vec!["reading".into()]));
+        for q in [
+            "a - b",
+            "->",
+            "- [ ]",
+            "[[Experiment Noise",
+            "print(\"a b\")",
+            "C# 5\"",
+        ] {
+            assert_eq!(read(q).text, q, "{q}");
+            assert!(read(q).filters.is_empty(), "{q}");
+        }
+        // An unclosed wikilink holds nothing together, so a qualifier after it is still one.
+        let q = read("[[a #t");
+        assert_eq!((q.text.as_str(), q.filters.len()), ("[[a", 1));
         assert!(read("").text.is_empty() && read("").filters.is_empty());
     }
 
@@ -487,11 +500,11 @@ mod tests {
         assert_eq!(tag("TAG:x/y"), (false, On::Tag(vec!["x/y".into()])));
         assert_eq!(tag("-#a"), (true, On::Tag(vec!["a".into()])));
         let q = read("#a foo");
-        assert_eq!(words(&q), [("foo", true)]);
+        assert_eq!(q.text, "foo");
         assert_eq!(q.filters[0].on, On::Tag(vec!["a".into()]));
-        // Not a tag a note could write, so a word to look for.
-        assert_eq!(words(&read("#123")), [("#123", true)]);
-        assert_eq!(read("#"), Query::default());
+        // Not a tag a note could write, so text to look for.
+        assert_eq!(read("#123").text, "#123");
+        assert_eq!(read("#").text, "#");
         assert!(error("tag:c++").starts_with("tag:c++ is not a tag"));
     }
 
@@ -551,35 +564,37 @@ mod tests {
         assert!(error("modified:2026-13-01").contains("is not a date"));
     }
 
+    /// A `-` leaves out a qualifier or a quoted text, and is text before anything else.
     #[test]
     fn negation_and_what_stays_text() {
-        assert_eq!(only("-word"), (true, On::Term("word".into())));
         assert_eq!(only("-\"a b\""), (true, On::Term("a b".into())));
-        // A qualifier still being typed narrows nothing yet.
-        assert_eq!(read("tag:"), Query::default());
-        assert_eq!(read("kind:pdf,"), read("kind:pdf"));
-        for q in [
-            "\"tag:x\"",
-            "foo:bar",
-            "http://x",
-            "a-b",
-            "std::vec",
-            "TODO:",
-        ] {
+        assert_eq!(only("-path:x"), (true, On::Path("x".into())));
+        for q in ["-word", "--force", "a - b", "-"] {
             let read = read(q);
             assert!(read.filters.is_empty(), "{q}: {read:?}");
-            assert_eq!(read.text.len(), 1, "{q}: {read:?}");
+            assert_eq!(read.text, q, "{q}");
         }
-        assert_eq!(words(&read("\"tag:x\"")), [("tag:x", false)]);
-        // Punctuation alone is no word, wherever it stands, so the word before it is still typed.
-        assert_eq!(words(&read("a - b")), [("a", false), ("b", true)]);
-        assert_eq!(words(&read("a -")), [("a", true)]);
-        assert_eq!(read("-# \"\""), Query::default());
+        // A qualifier still being typed narrows nothing yet, and is no text either.
+        assert_eq!(read("tag:"), Query::default());
+        assert_eq!(read("-tag:"), Query::default());
+        assert_eq!(read("kind:pdf,"), read("kind:pdf"));
+        for q in ["foo:bar", "http://x", "a-b", "std::vec", "TODO:"] {
+            let read = read(q);
+            assert!(read.filters.is_empty(), "{q}: {read:?}");
+            assert_eq!(read.text, q, "{q}");
+        }
+        // Quotes make a qualifier's look text, and are taken off it.
+        assert_eq!(read("\"tag:x\"").text, "tag:x");
+        assert_eq!(read("\"#include\" <stdio.h>").text, "#include <stdio.h>");
+        assert_eq!(read("-\"\" \"\""), Query::default());
     }
 
     #[test]
-    fn free_text_is_the_words_whatever_the_qualifiers_say() {
-        assert_eq!(free_text("kind:pfd foo -bar \"a b\" #t"), ["foo", "a b"]);
+    fn free_text_is_the_text_whatever_the_qualifiers_say() {
+        assert_eq!(
+            free_text("kind:pfd foo -bar \"a b\" #t -\"c\""),
+            "foo -bar a b"
+        );
     }
 
     #[test]

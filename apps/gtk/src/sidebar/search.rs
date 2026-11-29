@@ -11,7 +11,7 @@ use super::{OnOpen, Target};
 use crate::dialogs::confirm;
 use crate::recall::{self, QUERIES, REPLACEMENTS};
 use crate::widgets::{Debounce, Pulse};
-use accent_core::index::{Index, MIN_INFIX, Match, SearchHit};
+use accent_core::index::{Index, Match, SearchHit};
 use accent_core::path::{basename, holds_diagram, is_notebook, may_be_diagram, parent_dir};
 use accent_core::search::{self, Options, Regex};
 use accent_core::{notebook, query};
@@ -41,25 +41,23 @@ const CONFIRM_ABOVE: usize = 1;
 /// Progress-display delay (DESIGN.md, Loading). Short queries and settled refreshes finish
 /// before it, avoiding flashes; longer cold-index scans show progress.
 const SHOW_AFTER: u32 = 2;
-/// Delay slower mid-word and unindexed passes until the ranked answer settles. Skip them if
-/// typing supersedes the query, avoiding expensive work on every keystroke.
+/// Delay All's walk past the index until the ranked answer settles. Skip it if typing supersedes
+/// the query, avoiding a walk on every keystroke.
 const WIDEN_AFTER: Duration = Duration::from_millis(350);
 /// The shortest row the list draws, in pixels: a heading's or a tail row's one line of text
 /// between the 6 px margins every row has.
 const SHORTEST_ROW: i32 = 24;
 /// The heading over the rows All's walk found past the index.
 const NOT_INDEXED: &str = "Not Indexed";
-/// The heading over the rows that hold a ranked query inside a word, which says where the prefix
-/// hits above them end.
-const INSIDE_WORDS: &str = "Inside Words";
 /// Maximum matches per tail-row expansion. Retain another tail row for the rest so large files
 /// expand in manageable batches instead of filling the list.
 const MORE_AT_ONCE: usize = 100;
 /// One query, already compiled. Built on the main thread from what the search box says, so an
 /// invalid pattern is reported without a worker thread being spent on it.
 pub enum Query {
-    /// Ranked full text: what a plain query with no toggle means, and the fast path. The flag is
-    /// the All toggle — search what git ignores and what the walk skipped, as well.
+    /// The query's text found as typed, its files ranked: what a plain query with no toggle means,
+    /// and the fast path. The flag is the All toggle — search what git ignores and what the walk
+    /// skipped, as well.
     Fts(String, bool),
     /// Exact matching over bodies, one result row per match. `all` means what it does above.
     ///
@@ -71,14 +69,6 @@ pub enum Query {
         text: String,
         options: Options,
         all: bool,
-    },
-    /// The files the index holds the ranked query in mid-word, leaving out the `skip` files the
-    /// ranked rows already list, at most `limit` rows. `all` means what it does above.
-    MidWord {
-        text: String,
-        limit: usize,
-        all: bool,
-        skip: Vec<String>,
     },
     /// The ranked query's text as a case-insensitive literal over the trees the index never
     /// entered, at most `limit` rows. `stop` turns true once a newer question has been asked, and
@@ -101,7 +91,6 @@ pub enum Answer {
         /// The matches All's walk found past the index. Listed, never rewritten.
         walked: Vec<Match>,
     },
-    MidWord(Vec<SearchHit>),
     Walked(Vec<Match>),
 }
 
@@ -386,9 +375,7 @@ impl Answer {
     /// The file of every row, in order.
     fn paths(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         match self {
-            Answer::Fts(hits) | Answer::MidWord(hits) => {
-                Box::new(hits.iter().map(|h| h.rel_path.as_str()))
-            }
+            Answer::Fts(hits) => Box::new(hits.iter().map(|h| h.rel_path.as_str())),
             Answer::Grep { hits, walked, .. } => {
                 Box::new(hits.iter().chain(walked).map(|m| m.rel_path.as_str()))
             }
@@ -401,7 +388,7 @@ impl Answer {
         let fts = |hits: &[SearchHit]| hits.iter().any(|h| h.more > 0 && h.rel_path == rel);
         let grep = |hits: &[Match]| hits.iter().any(|m| m.more > 0 && m.rel_path == rel);
         match self {
-            Answer::Fts(hits) | Answer::MidWord(hits) => fts(hits),
+            Answer::Fts(hits) => fts(hits),
             Answer::Grep { hits, walked, .. } => grep(hits) || grep(walked),
             Answer::Walked(walked) => grep(walked),
         }
@@ -519,13 +506,13 @@ impl Search {
             text: self.entry.text().to_string(),
             options,
             // Replacing is an exact operation, so opening the replace row switches modes too:
-            // a ranked full-text hit is not a place in a file that can be rewritten.
+            // the exact search counts every match it would rewrite, and reads a qualifier as the
+            // text it is.
             //
-            // All still does not switch modes, and that is a decision rather than an oversight:
-            // forcing exact would turn a two-word ranked query into a literal-substring one, so
-            // asking for more files would quietly find fewer, and it would pay `grep_unindexed`'s
-            // walk on every keystroke. What it costs is that the walked trees stay out of ranked
-            // results, which is what All's tooltip now says out loud.
+            // All still does not switch modes, and that is a decision: forcing exact would list
+            // the files in path order and drop the qualifiers, and it would pay
+            // `grep_unindexed`'s walk on every keystroke. What it costs is that the walked trees'
+            // rows come last and unranked, under the heading All's tooltip names.
             grep: options.any() || self.replace_row.reveals_child(),
             all: self.toggles[3].is_active(),
         }
@@ -635,14 +622,11 @@ impl Search {
             }
         };
         self.entry.remove_css_class("error");
-        // Mid-word rows need a word a trigram long. All's walk greps one literal, so it reaches
-        // past the index for one word or phrase and nothing else.
-        let infix = read
-            .as_ref()
-            .is_some_and(|q| (q.text.iter()).any(|t| t.text.chars().count() >= MIN_INFIX));
+        // All's walk greps the query's text, which is one literal, so it reaches past the index
+        // for any query but one whose qualifiers it has no row of the index to read.
         let walk = read
-            .filter(|q| q.filters.is_empty() && q.text.len() == 1)
-            .map(|q| q.text[0].text.clone());
+            .filter(|q| q.filters.is_empty() && !q.text.is_empty())
+            .map(|q| q.text);
         // A rewrite is the one thing worth waiting for: it is writing the files the query reads.
         if self.replacing.get() {
             return;
@@ -670,21 +654,9 @@ impl Search {
                 ms = t0.elapsed().as_secs_f64() * 1e3,
                 "sidebar query"
             );
-            // What the ranked rows list, which the mid-word rows below them must not repeat. A
-            // query shorter than a trigram has none, and one that filled the list has no room.
+            // What the ranked rows list, which the walk's rows below them get the room left by.
             let listed = match &answer {
                 Answer::Fts(hits) => Some(hits.len()),
-                _ => None,
-            };
-            let skip = match &answer {
-                Answer::Fts(hits)
-                    if !hits.is_empty() && hits.len() < crate::SEARCH_LIMIT && infix =>
-                {
-                    // A file's rows arrive together, so its repeats are neighbours.
-                    let mut files: Vec<String> = hits.iter().map(|h| h.rel_path.clone()).collect();
-                    files.dedup();
-                    Some(files)
-                }
                 _ => None,
             };
             // The box has moved on since this was asked, so its rows were already cleared and a
@@ -692,60 +664,30 @@ impl Search {
             if search.generation.load(Ordering::Relaxed) == mine {
                 search.pages.replace(pages);
                 search.show(&key, answer, &bodies);
-                let walk = walk.filter(|_| key.all);
-                if let Some(listed) = listed
-                    && (skip.is_some() || walk.is_some())
-                {
-                    search.widen_soon(key, mine, t0, listed, skip, walk);
+                if let (Some(listed), Some(walk)) = (listed, walk.filter(|_| key.all)) {
+                    search.widen_soon(mine, t0, listed, walk);
                 }
             }
             search.set_busy(search.busy());
         });
     }
 
-    /// After [`WIDEN_AFTER`], append mid-word results then All's unindexed results for `walk`,
-    /// the query's one word or phrase, in the remaining row budget. They lack comparable FTS
-    /// statistics, so prefix results stay first.
+    /// After [`WIDEN_AFTER`], append All's unindexed results for `walk`, the query's text, in the
+    /// remaining row budget. They have no index row to rank them by, so the ranked ones stay
+    /// first.
     ///
-    /// A newer query cancels pending passes and stops walks through the generation check;
-    /// discard replies that still arrive afterward.
-    fn widen_soon(
-        self: &Rc<Self>,
-        key: Key,
-        mine: u64,
-        asked: Instant,
-        mut listed: usize,
-        skip: Option<Vec<String>>,
-        walk: Option<String>,
-    ) {
+    /// A newer query cancels the pending walk and stops one under way through the generation
+    /// check; discard replies that still arrive afterward.
+    fn widen_soon(self: &Rc<Self>, mine: u64, asked: Instant, listed: usize, walk: String) {
         let search = self.clone();
-        let text = key.text.trim().to_string();
         glib::spawn_future_local(async move {
             glib::timeout_future(WIDEN_AFTER.saturating_sub(asked.elapsed())).await;
             let current = search.generation.clone();
             let stale = move || current.load(Ordering::Relaxed) != mine;
-            if let Some(skip) = skip
-                && !stale()
-            {
-                let room = crate::SEARCH_LIMIT - listed;
-                let query = Query::MidWord {
-                    text: text.clone(),
-                    limit: room,
-                    all: key.all,
-                    skip,
-                };
-                if let Some((Answer::MidWord(hits), bodies)) =
-                    search.ask("mid_word", &text, query).await
-                    && !stale()
-                {
-                    listed += hits.len();
-                    search.show_mid_word(hits, room, &text, &bodies);
-                }
-            }
             let room = crate::SEARCH_LIMIT.saturating_sub(listed);
-            let Some(walk) = walk.filter(|_| room > 0 && !stale()) else {
+            if room == 0 || stale() {
                 return;
-            };
+            }
             let query = Query::Walk {
                 text: walk.clone(),
                 limit: room,
@@ -790,32 +732,6 @@ impl Search {
             "sidebar pass"
         );
         answer
-    }
-
-    /// Append the mid-word rows below the ranked ones, and count them in. Rows that filled the
-    /// `room` they were given may have left matches out, so the count becomes a floor.
-    fn show_mid_word(
-        self: &Rc<Self>,
-        hits: Vec<SearchHit>,
-        room: usize,
-        query: &str,
-        bodies: &Bodies,
-    ) {
-        if hits.is_empty() {
-            return;
-        }
-        let (found, files, cut) = self.counted.get();
-        let found = found + hits.iter().map(|h| 1 + h.more).sum::<usize>();
-        let new_files = hits.iter().map(|h| h.rel_path.as_str());
-        let files = files + new_files.collect::<HashSet<_>>().len();
-        let cut = cut || hits.len() >= room;
-        self.counted.set((found, files, cut));
-        self.count.set_text(&count_label(found, files, cut, cut));
-        let rows = open_tails(mid_word_rows(hits, query), bodies, &accent_markup_colour());
-        let objects: Vec<glib::BoxedAnyObject> =
-            rows.into_iter().map(glib::BoxedAnyObject::new).collect();
-        self.results.splice(self.results.n_items(), 0, &objects);
-        self.reopen(&objects, bodies);
     }
 
     /// Append the walk's rows below the ranked ones, and count them in. A walk that filled the
@@ -890,8 +806,8 @@ impl Search {
                 rows.extend(walked_rows(walked, &re, &accent));
                 (rows, count)
             }
-            // Appended by `show_mid_word` and `show_walked`, never shown on their own.
-            Answer::MidWord(_) | Answer::Walked(_) => return,
+            // Appended by `show_walked`, never shown on its own.
+            Answer::Walked(_) => return,
         };
         // No Results says it already.
         self.count
@@ -1281,17 +1197,6 @@ fn grep_rows(
             rows.push(more_row(&m.rel_path, m.more, more));
         }
     }
-    rows
-}
-
-/// The rows that hold a ranked query mid-word, under a heading that says so: they are listed
-/// below the prefix hits and cannot be ranked against them.
-fn mid_word_rows(hits: Vec<SearchHit>, query: &str) -> Vec<Row> {
-    if hits.is_empty() {
-        return Vec::new();
-    }
-    let mut rows = vec![heading(INSIDE_WORDS)];
-    rows.extend(fts_rows(hits, query));
     rows
 }
 

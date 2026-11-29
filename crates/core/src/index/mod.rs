@@ -25,8 +25,7 @@ use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension};
 pub(crate) use schema::MAX_INDEXED_BODY;
 use schema::{BODIES, SCHEMA, SCHEMA_VERSION};
-pub use search::MIN_INFIX;
-use search::{first_of, fold, holds_all, snippet_window};
+use search::{fold, holds};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -379,50 +378,17 @@ impl Index {
         // timeout. That is why [`Index::set_excluded`] is now handed to the worker rather than
         // written against it.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        // [`search`] cuts its snippet inside the query, so the folding it shares with the marking
-        // has to be reachable from SQL. Deterministic and innocuous: it is a pure function of its
-        // arguments and touches nothing outside them.
+        // Whether a text holds another as search finds it, case and Latin diacritics folded: what a
+        // path piece, a text left out and a title holding the query are tested by in SQL
+        // (`index::filter`, `Index::candidates`). Deterministic and innocuous: it is a pure
+        // function of its arguments and touches nothing outside them.
         conn.create_scalar_function(
-            "snippet_window",
+            "holds",
             2,
             FunctionFlags::SQLITE_UTF8
                 | FunctionFlags::SQLITE_DETERMINISTIC
                 | FunctionFlags::SQLITE_INNOCUOUS,
-            |ctx| {
-                Ok(snippet_window(
-                    ctx.get_raw(0).as_str()?,
-                    ctx.get_raw(1).as_str()?,
-                ))
-            },
-        )?;
-        // Where that window's first match sits in the note, so a hit opens on the match rather
-        // than at the top; `NULL` when the body holds none. A second pass over the body,
-        // deliberate: it is the same linear fold-compare the window costs, and the alternative is
-        // handing whole note bodies back to Rust to search them there.
-        conn.create_scalar_function(
-            "phrase_start",
-            2,
-            FunctionFlags::SQLITE_UTF8
-                | FunctionFlags::SQLITE_DETERMINISTIC
-                | FunctionFlags::SQLITE_INNOCUOUS,
-            |ctx| {
-                let (body, needles) = (ctx.get_raw(0).as_str()?, ctx.get_raw(1).as_str()?);
-                Ok(first_of(body, needles).map(|(at, _)| at as i64))
-            },
-        )?;
-        // Whether a body or its title holds every word of a query, which the trigram index's
-        // candidates are checked by (`Index::infix`).
-        conn.create_scalar_function(
-            "holds_all",
-            3,
-            FunctionFlags::SQLITE_UTF8
-                | FunctionFlags::SQLITE_DETERMINISTIC
-                | FunctionFlags::SQLITE_INNOCUOUS,
-            |ctx| {
-                let body = ctx.get_raw(0).as_str()?;
-                let (title, needles) = (ctx.get_raw(1).as_str()?, ctx.get_raw(2).as_str()?);
-                Ok(holds_all(body, title, needles))
-            },
+            |ctx| Ok(holds(ctx.get_raw(0).as_str()?, ctx.get_raw(1).as_str()?)),
         )?;
         // A tag folded as search folds a word, so `tag:Paper` finds `#paper` (`index::filter`).
         conn.create_scalar_function(

@@ -83,18 +83,6 @@ impl Local {
         Ok(self.searcher().search(query, limit, false)?)
     }
 
-    /// The mid-word matches below a ranked search: [`Index::search_mid_word`], on the same
-    /// connection as [`search`](Self::search) and superseded as it is.
-    pub fn search_mid_word(
-        &self,
-        query: &str,
-        limit: usize,
-        include_ignored: bool,
-        skip: &[String],
-    ) -> Result<Vec<SearchHit>> {
-        Ok(self.supersede(|index| index.search_mid_word(query, limit, include_ignored, skip))?)
-    }
-
     /// Exact matches for `query` and `options`, capped at `limit`, plus total
     /// count for [`replace_all`](Self::replace_all). Use the same `include_ignored`
     /// and supersession as [`search`](Self::search). Compile beside the files: a
