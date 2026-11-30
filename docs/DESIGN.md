@@ -59,7 +59,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   An import nothing in the vault answers is never drawn, and a Go import names a package, so it is an edge to each file of that folder but its tests.
   The force layout (`graph::layout`, d3-force's model over a Barnes–Hut quadtree) lives in core as plain data that a worker thread steps, so Android can draw the same graph later.
   The Graph tab's find bar asks `search_files`, the files a query's text is in, best first and with no row made for them, kept on the host to the graph's own files, so only their bodies are read and a remote vault sends back no more than the graph holds.
-  Over the whole vault's 3,762 files of the generated vault that took `the` from 205 to 124 ms and `a` from 245 to 169 ms, while a remote vault sends the list, 211 KB, with each query (AMCOMP release, 2026-11-29).
+  Over the 3,762 files the whole vault's graph of the generated vault shows by default that took `the` from 205 to 124 ms and `a` from 245 to 169 ms, while a remote vault sends the list, 211 KB, with each query (AMCOMP release, 2026-11-29).
   With its orphans the whole vault's graph holds nearly every file, so it asks of all of them, which reads no more and sends no list.
   It runs on the graph's own connection, so it neither cancels the Search pane's query nor is cancelled by it.
 - **Mid-word search**: a second FTS5 table, `notes_tri` (trigram tokenizer, `detail='none'`), names the files a text sits inside a word in, since a term index answers "starts with" and never "contains".
