@@ -935,7 +935,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Export as PDF… writes that PDF (`Note.pdf`), and Print… hands the same PDF to the print dialog through `~/.cache/accent/print/`, as a PDF's tab hands its copy.
   It is laid out on Preferences' Paper Size, the locale's paper for Automatic, inside 20 mm margins, in the Preview Font at its point size, with no page number, header or title line, and its front matter is left out.
   Its outline holds the headings nested by level, and its title is the note's.
-  A link out of the vault and one to an anchor of the note, a heading, a footnote or a `^id`, are links on paper, while a link into the vault, a wikilink and a tag are text.
+  A link out of the vault and one to an anchor of the note, a heading, a footnote or a `^id`, are links on paper, while a link into the vault, a wikilink and a tag keep the preview's look in the accent but go nowhere (user decision 2026-11-29).
   A saved search is its query as code under its caption, a mermaid diagram its code under its caption, a picture on the web its alt text dimmed, and code takes Light's colours whatever the theme.
 - On paper a line is never cut and the room above a page's first line is dropped, and a heading or a caption never ends a page unless it and what follows it do not fit on one together.
   A code block, a table and a conflict block go to the next page whole where they fit on one, and one taller than a page is cut between its lines or rows, a table's head again on top of each page and a box square at the cut.

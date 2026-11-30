@@ -83,9 +83,8 @@ fn picture(w: &mut Writer, uri: &str, name: &str, source: String, kind: &str) {
     let figure = Figure::new(uri, page.ink.clone());
     figure.fit(page.zoom.get(), page.text_width());
     page.figures.0.show(&figure, page);
-    // A picture in a link is not underlined, as a browser underlines none; on a sheet a link
-    // into the vault is in the tag's look ([`Writer::open_link`]).
-    let link = (w.tags.iter()).position(|t| *t == page.tags.link || *t == page.tags.hashtag);
+    // A picture in a link is not underlined, as a browser underlines none.
+    let link = (w.tags.iter()).position(|t| *t == page.tags.link);
     let link = link.map(|i| (i, w.tags.remove(i)));
     w.push(&page.figures.solid(page));
     w.paintable(&figure, 0, Object::new(format!("{kind} {name}"), source));

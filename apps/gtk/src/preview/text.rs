@@ -1045,13 +1045,8 @@ impl Writer<'_> {
             cell.open_link(href.clone());
         }
         let page = self.page;
-        // On paper a link into the vault is text (DESIGN.md, Preview).
-        let tag = match page.sheet.is_some() && page.paper_target(&href).is_none() {
-            true => &page.tags.hashtag,
-            false => &page.tags.link,
-        };
         self.links.push((self.offset(), href));
-        self.push(tag);
+        self.push(&page.tags.link);
     }
 
     pub fn close_link(&mut self) {

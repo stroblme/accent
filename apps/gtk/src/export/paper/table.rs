@@ -37,8 +37,8 @@ pub(super) struct Cell {
     pub links: Links,
 }
 
-/// The markup that stands in for a link on paper: the prose's link look, the accent's colour
-/// filled in.
+/// The markup that stands in for a link on paper, whether or not it goes anywhere there: the
+/// prose's link look, the accent's colour filled in.
 fn link_span(accent: &str) -> String {
     format!("<span underline=\"single\" foreground=\"{accent}\">")
 }
@@ -78,10 +78,7 @@ fn markup(cell: &SheetCell, accent: &str) -> (String, Links) {
             .trim_end_matches("\">")
             .parse::<usize>();
         let target = n.ok().and_then(|n| cell.links.get(n).cloned().flatten());
-        out.push_str(&match &target {
-            Some(_) => link_span(accent),
-            None => "<span>".to_string(),
-        });
+        out.push_str(&link_span(accent));
         open = target.map(|t| (at, t));
         rest = &rest[end..];
     }

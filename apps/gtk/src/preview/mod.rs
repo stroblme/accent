@@ -688,10 +688,6 @@ impl Page {
         self.ink.page.set(page);
         self.ink.accent.set(accent);
         self.tags.restyle(&self.ink);
-        // On paper a tag is text, as a link into the vault is (DESIGN.md, Preview).
-        if self.sheet.is_some() {
-            self.tags.hashtag.set_foreground_rgba(None);
-        }
         self.view.set_decor(Decor {
             code: self.tags.codeblock.clone(),
             quote: self.tags.quote.clone(),
@@ -1109,7 +1105,7 @@ impl Page {
     }
 
     /// Where `href` goes on paper: out of the vault, or to an anchor on the page; `None` for the
-    /// rest, which paper shows as text (DESIGN.md, Preview).
+    /// rest, which paper shows as the preview does but links nowhere (DESIGN.md, Preview).
     fn paper_target(&self, href: &Href) -> Option<Target> {
         let (click, uri) = self.route(href);
         match click {

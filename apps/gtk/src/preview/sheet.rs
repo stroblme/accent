@@ -1,7 +1,7 @@
 //! A sheet: a note's page written for paper and never shown, which `export::paper` typesets
 //! into a PDF. It is the preview's own page, written by the same writer in the same tags, so the
 //! paper shows what the preview shows; only what paper cannot hold differs. Its ink is paper's,
-//! its links into the vault and its tags are text, a saved search is its query, a table is kept
+//! its links into the vault and its tags go nowhere, a saved search is its query, a table is kept
 //! for the typesetter rather than made a widget, a picture is read whole in paper's look and its
 //! code is coloured in Light's scheme.
 //!

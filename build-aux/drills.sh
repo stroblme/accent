@@ -745,9 +745,10 @@ drill_paper_sheet() {
 
 # Each fixture's PDF as Export as PDF… writes it, read back with pdfium: as many pages as were
 # placed, every glyph inside the text's box, every character typeset in order, its links, outline
-# and title, no rule of the paginator's broken and no tag the typesetter does not read; then Export
-# as PDF… through the window, its line counting the pages, and its toast. On A4, as the locale's
-# paper differs from host to host.
+# and title, no rule of the paginator's broken and no tag the typesetter does not read; a link into
+# the vault and a tag in the accent as an external link is, but with no PDF link over them; then
+# Export as PDF… through the window, its line counting the pages, and its toast. On A4, as the
+# locale's paper differs from host to host.
 drill_paper() {
 	test -e "$pdfium" || { echo "SKIPPED the paper drill: no libpdfium"; return 0; }
 	mkdir -p "$XDG_CONFIG_HOME/accent"
@@ -757,6 +758,7 @@ drill_paper() {
 	has "$dir/paper" \
 		'bench paper check rel="paper-drill.md" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
 		'bench paper check rel="paper-drill.org" pages=true contained=true conserved=true links=true outline=true breaks=[] tags=[] title=true' \
+		'bench paper colours "external link"=accent+link "Other note"=accent "#papertag"=accent "Cell note"=accent "#celltag"=accent "footnote"=ink' \
 		'bench paper export pages=true seen=["Exporting paper-drill.pdf…", "Exporting paper-drill.pdf… n/m pages", ""] said=Some("Exported paper-drill.pdf")'
 }
 

@@ -2,7 +2,7 @@
 //! back against what made it (`export::paper`).
 
 use super::*;
-use accent_core::pdf::{LinkTarget, PdfDoc};
+use accent_core::pdf::{LinkTarget, PdfDoc, Rect};
 
 /// `sheet:<rel>`: see [`sheet`]; `check:<rel,…>[:<dir>]`: see [`check`]; `fixtures:[<dir>]`:
 /// [`FIXTURES`] written and checked, each PDF kept in `<dir>` where one is given.
@@ -29,6 +29,7 @@ pub(super) fn bench_paper(app: &Rc<App>, arg: &str) {
                 for rel in FIXTURES {
                     check(&app, rel, dir).await;
                 }
+                colours(&pdf_path(FIXTURES[0], dir));
                 exported(&app, FIXTURES[0]).await;
             }
             _ => println!("bench paper unknown {arg:?}"),
@@ -63,9 +64,9 @@ async fn sheet_of(app: &Rc<App>, rel: &str) -> crate::preview::Preview {
 }
 
 /// `sheet:<rel>`: the note's sheet beside its preview on screen, block by block: the same text,
-/// objects and tags on each block's first character but where paper differs by design, a link into
-/// the vault being text (`tag`, not `link`) and a saved search its query; then its code in paper's
-/// colours whether the theme is light or dark, the screen's left as they were.
+/// objects and tags on each block's first character but where paper differs by design, a saved
+/// search being its query; then its code in paper's colours whether the theme is light or dark,
+/// the screen's left as they were.
 async fn sheet(app: &Rc<App>, rel: &str) {
     app.open_path(rel);
     super::preview::beside(app).await;
@@ -83,13 +84,11 @@ async fn sheet(app: &Rc<App>, rel: &str) {
     };
     let light = sheet_of(app, rel).await;
     let paper = light.blocks();
-    let tags =
-        |t: &[String]| -> Vec<String> { t.iter().map(|t| t.replace("link", "tag")).collect() };
     let (mut same, mut by_design, mut differ) = (0, 0, Vec::new());
     for (i, (a, b)) in shown.iter().zip(&paper).enumerate() {
         if a.1.starts_with("Saved search · ") {
             by_design += 1;
-        } else if a.1 == b.1 && tags(&a.2) == tags(&b.2) {
+        } else if a.1 == b.1 && a.2 == b.2 {
             same += 1;
         } else {
             differ.push(i);
@@ -155,6 +154,7 @@ fn fixtures(app: &Rc<App>) -> std::io::Result<()> {
         "---\ntitle: Paper drill\n---\n\n# Paper drill\n\n\
          An [external link](https://example.org/a?b=c'd) and one to [the code](#code), a \
          footnote[^one], a [[Other note]] and #papertag.\n\n\
+         | Linked | Tagged |\n|---|---|\n| [[Cell note]] | #celltag |\n\n\
          ## Wide table\n\n{wide}{rule}{cells}{cells}\n\
          ## Long table\n\n| Row | Square |\n|---|---|\n{long_rows}\n\
          ## Code\n\n```python\n{code}```\n\n\
@@ -210,6 +210,79 @@ fn conserved(want: &str, have: &str) -> (bool, usize) {
     (i == want.len(), have.len() - i)
 }
 
+/// Where [`check`] writes `rel`'s PDF: into `dir`, or else `$TMPDIR`.
+fn pdf_path(rel: &str, dir: &str) -> PathBuf {
+    let dir = match dir {
+        "" => std::env::temp_dir(),
+        dir => PathBuf::from(dir),
+    };
+    dir.join(format!("{}.pdf", rel.replace('/', "_")))
+}
+
+/// What [`colours`] looks for in the drill's PDF: a link out of the vault, a link into it and a
+/// tag in the prose and in a table's cell, and prose.
+const COLOURED: [&str; 6] = [
+    "external link",
+    "Other note",
+    "#papertag",
+    "Cell note",
+    "#celltag",
+    "footnote",
+];
+
+/// Each of [`COLOURED`]'s first match in the PDF at `path`: `accent` where its strongest ink is
+/// nearer the accent than the paper's ink, else `ink`, `+link` where a PDF link lies over it,
+/// `missing` where it is not found. Paper keeps the preview's accent on a link into the vault
+/// and on a tag, which go nowhere on paper.
+fn colours(path: &Path) {
+    const SCALE: f32 = 3.0;
+    let doc = PdfDoc::open(path).ok();
+    let rgb = |c: gdk::RGBA| [c.red(), c.green(), c.blue()].map(|v| v * 255.0);
+    let accent = rgb(adw::StyleManager::default().accent_color_rgba());
+    let (paper, ink) = crate::theme::paper();
+    let (paper, ink) = (
+        rgb(gdk::RGBA::parse(paper).unwrap_or(gdk::RGBA::WHITE)),
+        rgb(ink),
+    );
+    let far = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>();
+    let overlap = |a: &Rect, b: &Rect| {
+        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    };
+    let colour = |word: &str| -> Option<String> {
+        let doc = doc.as_ref()?;
+        let options = accent_core::search::Options {
+            case: true,
+            word: false,
+            regex: false,
+        };
+        let (page, r) = (0..doc.page_count()).find_map(|page| {
+            let hit = doc.search(page, word, options).ok()?.into_iter().next()?;
+            Some((page, *hit.first()?))
+        })?;
+        let image = doc
+            .render_page(page, SCALE, accent_core::pdf::Theme::Plain)
+            .ok()?;
+        let px = |v: f32, most: u32| ((v * SCALE) as u32).min(most);
+        let (x0, x1) = (px(r.left, image.width), px(r.right, image.width));
+        let (y0, y1) = (px(r.top, image.height), px(r.bottom, image.height));
+        // The pixel farthest from the paper, which a glyph's stem covers whole.
+        let strongest = (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| ((y * image.width + x) * 4) as usize))
+            .map(|i| [0, 1, 2].map(|c| f32::from(image.data[i + c])))
+            .max_by(|a, b| far(*a, paper).total_cmp(&far(*b, paper)))?;
+        let linked = (doc.links(page).unwrap_or_default().iter()).any(|l| overlap(&l.rect, &r));
+        let look = match far(strongest, accent) < far(strongest, ink) {
+            true => "accent",
+            false => "ink",
+        };
+        Some(format!("{look}{}", if linked { "+link" } else { "" }))
+    };
+    let seen: Vec<String> = (COLOURED.iter())
+        .map(|&w| format!("{w:?}={}", colour(w).as_deref().unwrap_or("missing")))
+        .collect();
+    println!("bench paper colours {}", seen.join(" "));
+}
+
 /// `check:<rel,…>`: each note's PDF as Export as PDF… writes it, into `dir` or else `$TMPDIR`,
 /// read back with pdfium and held to what made it (`export::paper::record`).
 async fn check(app: &Rc<App>, rel: &str, dir: &str) {
@@ -234,11 +307,7 @@ async fn check(app: &Rc<App>, rel: &str, dir: &str) {
         Ok(made) => made,
         Err(e) => return println!("bench paper check rel={rel:?} failed {e}"),
     };
-    let dir = match dir {
-        "" => std::env::temp_dir(),
-        dir => PathBuf::from(dir),
-    };
-    let path = dir.join(format!("{}.pdf", rel.replace('/', "_")));
+    let path = pdf_path(rel, dir);
     let doc = std::fs::write(&path, &bytes)
         .ok()
         .and_then(|_| PdfDoc::open(&path).ok());
