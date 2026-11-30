@@ -561,6 +561,59 @@ mod tests {
         };
         assert_eq!(wire(serde_json::Value::Null).len(), 2);
         assert_eq!(wire(serde_json::json!(["plain.md"])), ["plain.md"]);
+        assert!(wire(serde_json::json!([])).is_empty());
+    }
+
+    /// A query kept to the whole vault's graph's own files finds, in the same order, the files it
+    /// finds unkept among them, so the Graph tab shows the same whichever it asks: with orphans,
+    /// tags, images, ghosts and imports shown or not, a qualifier alone too.
+    #[test]
+    fn the_whole_graph_kept_to_its_files_finds_what_it_found_unkept() {
+        use accent_core::graph::{NodeKind, Shown};
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(".gitignore"), "build/\n").unwrap();
+        std::fs::create_dir(root.path().join("build")).unwrap();
+        std::fs::write(root.path().join("build/out.md"), "ferris built\n").unwrap();
+        let notes = [
+            ("a.md", "# Ferris\n[[b]] [[out]] #rust ![[pic.png]]\n"),
+            ("b.md", "Ferris the crab\n"),
+            ("c.md", "ferris alone, an orphan\n"),
+            ("d.md", "[[gone]] crustacean ferris crab\n"),
+            ("e.md", "[[out]] ferris\n"),
+            ("main.py", "import util\n# ferris\n"),
+            ("util.py", "FERRIS = 1\n"),
+        ];
+        for (rel, text) in notes {
+            std::fs::write(root.path().join(rel), text).unwrap();
+        }
+        std::fs::write(root.path().join("pic.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let f = Fixture::open_dir(root, VaultConfig::default());
+        let orphans = Shown {
+            orphans: true,
+            ..Shown::default()
+        };
+        let every = Shown {
+            tags: true,
+            images: true,
+            ..orphans
+        };
+        let queries = ["ferris", "erri", "ferris crab", "#rust", "kind:note"];
+        for shown in [Shown::default(), orphans, every] {
+            let part = f.vault.graph_all(shown).unwrap();
+            let files: Vec<String> = (part.nodes.into_iter())
+                .filter(|n| matches!(n.kind, NodeKind::File(_)))
+                .map(|n| n.key)
+                .collect();
+            for query in queries {
+                let mut unkept = f.vault.search_files(query, None).unwrap();
+                unkept.retain(|rel| files.contains(rel));
+                let kept = f.vault.search_files(query, Some(files.clone())).unwrap();
+                assert_eq!(kept, unkept, "{query:?} {shown:?}");
+            }
+            let found = f.vault.search_files("ferris", Some(files)).unwrap();
+            assert_eq!(found.contains(&"c.md".to_string()), shown.orphans);
+            assert!(found.contains(&"a.md".to_string()) && found.contains(&"util.py".to_string()));
+        }
     }
 
     /// Of three queries asked while the first still holds the search connection, the newest runs

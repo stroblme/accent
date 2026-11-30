@@ -1728,7 +1728,10 @@ mod tests {
 
     /// `ACCENT_GRAPH_VAULT=/tmp/<scratch> cargo test --release -p accent-core -- --ignored
     /// search_files_cost --nocapture`: what the Graph tab's find bar asks of a generated vault
-    /// over the whole graph, timed, and the size of the JSON a remote vault sends back for it.
+    /// over the whole graph, its orphans left out and shown, kept to the graph's files and unkept,
+    /// the two asked in turn five times and the median taken, and the size of the JSON a remote
+    /// vault sends for it and back. Kept, it finds what it found unkept among the graph's files,
+    /// in the same order.
     #[test]
     #[ignore = "needs ACCENT_GRAPH_VAULT, a generated vault (never the real one)"]
     fn search_files_cost() {
@@ -1736,15 +1739,51 @@ mod tests {
         let db = tempfile::tempdir().unwrap();
         let mut ix = open(&db);
         ix.reconcile(std::path::Path::new(&vault), |_| {}).unwrap();
-        for query in ["a", "the", "quantum circuit noise", "uantu", "kind:note"] {
+        let json = |files: &[String]| serde_json::to_vec(files).unwrap().len();
+        for orphans in [false, true] {
+            let shown = crate::graph::Shown {
+                orphans,
+                ..Default::default()
+            };
+            let nodes = ix.graph_all(shown).unwrap().nodes;
             let started = std::time::Instant::now();
-            let files = ix.search_files(query, None).unwrap();
-            let took = started.elapsed();
-            let json = serde_json::to_vec(&files).unwrap().len();
+            let files: Vec<String> = (nodes.iter())
+                .filter(|n| matches!(n.kind, crate::graph::NodeKind::File(_)))
+                .map(|n| n.key.clone())
+                .collect();
             println!(
-                "search_files {query:?}: {} files in {took:?}, {json} bytes of JSON",
-                files.len()
+                "orphans={orphans}: {} files, collected in {:?}, {} bytes of JSON sent",
+                files.len(),
+                started.elapsed(),
+                json(&files)
             );
+            let graph: HashSet<&str> = files.iter().map(String::as_str).collect();
+            for query in ["the", "a", "lattice", "quantum circuit", "kind:note"] {
+                let timed = |within: Option<&[String]>| {
+                    let started = std::time::Instant::now();
+                    let found = ix.search_files(query, within).unwrap();
+                    (started.elapsed(), found)
+                };
+                // The first needle of a process folds every character once.
+                timed(None);
+                let mut runs: Vec<_> = (0..5).map(|_| (timed(None), timed(Some(&files)))).collect();
+                let median = |mut took: Vec<std::time::Duration>| {
+                    took.sort();
+                    took[2]
+                };
+                let unkept = median(runs.iter().map(|run| run.0.0).collect());
+                let kept = median(runs.iter().map(|run| run.1.0).collect());
+                let ((_, mut all), (_, found)) = runs.pop().unwrap();
+                let back = json(&all);
+                all.retain(|rel| graph.contains(rel.as_str()));
+                assert_eq!(found, all, "{query:?} orphans={orphans}");
+                println!(
+                    "search_files {query:?}: kept {} files in {kept:?}, {} bytes of JSON back; \
+                     unkept in {unkept:?}, {back} bytes",
+                    found.len(),
+                    json(&found),
+                );
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 //! The Graph tab's find bar (DESIGN.md, Graph; user decisions 2026-11-23): the Search pane's
-//! query, asked of the vault once a query (`Vault::search_files`) off the main loop, the local
-//! graph's files kept to the graph's own and the whole vault's not. Every node it does not answer
+//! query, asked of the vault once a query (`Vault::search_files`) off the main loop and kept to
+//! the graph's own files unless it holds nearly all of them. Every node it does not answer
 //! is hidden ([`GraphView::set_filter`]) and the view fits what is left; a query of plain text
 //! also finds a node whose name holds it, a tag and a ghost among them, after the files the vault
 //! ranks.
@@ -126,9 +126,14 @@ impl App {
         self.ask_graph_find(graph, true);
     }
 
-    /// Ask the vault for the files the query answers, off the main loop, the local graph only
-    /// its own; once the newest answer lands, show what it found, the view fitted to it with
-    /// `fit`. A graph grown or changed asks again without moving the view.
+    /// Ask the vault for the files the query answers among the graph's own, off the main loop, so
+    /// only their bodies are read; once the newest answer lands, show what it found, the view
+    /// fitted to it with `fit`. A graph grown or changed asks again without moving the view.
+    ///
+    /// The whole vault's graph with its orphans holds nearly every file a query finds, so keeping
+    /// the query to them saves no reading: kept to the generated vault's 34,338 it took 5–7 %
+    /// longer, and a remote vault would send 1.8 MB with each query (AMCOMP release, 2026-11-29).
+    /// It asks of every file then, and [`hits`] keeps what the graph holds.
     fn ask_graph_find(self: &Rc<Self>, graph: &Rc<GraphTab>, fit: bool) {
         let query = graph.finding.borrow().asked.clone();
         let (Some(vault), Some(query)) = (self.vault().cloned(), query) else {
@@ -136,7 +141,8 @@ impl App {
         };
         let asked = graph.found.get() + 1;
         graph.found.set(asked);
-        let within = (!graph.all.get()).then(|| {
+        let every = graph.all.get() && graph.shown.get().orphans;
+        let within = (!every).then(|| {
             let shown = graph.view.graph();
             let files = shown.nodes.iter();
             let files = files.filter(|n| matches!(n.kind, NodeKind::File(_)));
@@ -144,8 +150,8 @@ impl App {
         });
         let (app, weak) = (Rc::downgrade(self), Rc::downgrade(graph));
         glib::spawn_future_local(async move {
-            let answer =
-                work::off_thread("graph find", move || vault.search_files(&query, within)).await;
+            let find = move || vault.search_files(&query, within);
+            let answer = work::off_thread("graph find", find).await;
             let (Some(app), Some(graph)) = (app.upgrade(), weak.upgrade()) else {
                 return;
             };

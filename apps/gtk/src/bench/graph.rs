@@ -717,7 +717,8 @@ fn digest(part: &accent_core::graph::Part) -> String {
 ///
 /// First it prints what the vault's three answers cost on their worker and a digest of each, to
 /// tell two builds' answers apart, and what the find bar's query of the best note's name costs
-/// over the whole vault and how many files it found (`vault`), and [`concurrent`]. Each case prints its nodes before
+/// over the whole vault's graph, kept to its files as the tab keeps it, and how many files it
+/// found (`vault`), and [`concurrent`]. Each case prints its nodes before
 /// (`was`) and after, links, the first paint from the command (the first window frame presented
 /// after a picture of what it shows went into a snapshot, `first_paint_ms`, and that snapshot,
 /// `first_snapshot_ms`) and the part of it until the answer landed (`query_ms`), the settle, the
@@ -791,9 +792,13 @@ async fn time(app: &Rc<App>) {
     let roots = vec![best.clone()];
     let grown_roots: Vec<String> = roots.iter().cloned().chain(grow_by.clone()).collect();
     let shown = accent_core::graph::Shown::default();
-    // The find bar's query over the whole vault's graph: the best note's name.
+    // The find bar's query over the whole vault's graph: the best note's name, kept to the
+    // graph's files as the tab keeps it.
     let word = accent_core::path::basename(&best);
     let word = word.split('.').next().unwrap_or(word).to_string();
+    let files = part.nodes.iter();
+    let files = files.filter(|n| matches!(n.kind, accent_core::graph::NodeKind::File(_)));
+    let within: Vec<String> = files.map(|n| n.key.clone()).collect();
     let timed = work::off_thread("graph", move || {
         let timed = |f: &dyn Fn() -> String| {
             let mut ms = Vec::new();
@@ -817,7 +822,7 @@ async fn time(app: &Rc<App>) {
             Ok(part) => digest(&part),
             Err(e) => format!("error:{e}"),
         });
-        let find = timed(&|| match vault.search_files(&word, None) {
+        let find = timed(&|| match vault.search_files(&word, Some(within.clone())) {
             Ok(files) => files.len().to_string(),
             Err(e) => format!("error:{e}"),
         });

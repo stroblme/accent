@@ -58,7 +58,9 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   What stays unresolved is the 900 to crates.io's crates, among them 8 to a module a glob brings into scope (`use super::*`, then `use attach::InsertAt`) and a macro re-exported by `use`, which read as crates.
   An import nothing in the vault answers is never drawn, and a Go import names a package, so it is an edge to each file of that folder but its tests.
   The force layout (`graph::layout`, d3-force's model over a Barnes–Hut quadtree) lives in core as plain data that a worker thread steps, so Android can draw the same graph later.
-  The Graph tab's find bar asks `search_files`, the files a query's text is in, best first and with no row made for them, kept on the host to the local graph's nodes, so a remote vault reads and sends back no more than the graph holds.
+  The Graph tab's find bar asks `search_files`, the files a query's text is in, best first and with no row made for them, kept on the host to the graph's own files, so only their bodies are read and a remote vault sends back no more than the graph holds.
+  Over the whole vault's 3,762 files of the generated vault that took `the` from 205 to 124 ms and `a` from 245 to 169 ms, while a remote vault sends the list, 211 KB, with each query (AMCOMP release, 2026-11-29).
+  With its orphans the whole vault's graph holds nearly every file, so it asks of all of them, which reads no more and sends no list.
   It runs on the graph's own connection, so it neither cancels the Search pane's query nor is cancelled by it.
 - **Mid-word search**: a second FTS5 table, `notes_tri` (trigram tokenizer, `detail='none'`), names the files a text sits inside a word in, since a term index answers "starts with" and never "contains".
   It folds case and Latin diacritics as the prefix index does (`remove_diacritics 1`, so `cafe` finds `Unicafé`), and every three characters of each word of the text name its candidates, which are then read for the text itself and never matched with a `LIKE`, whose `%` and `_` are wildcards.
@@ -1884,7 +1886,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - It follows the vault 300 ms after the last change, a note saved here or by another program and a file added, renamed or deleted, each node keeping its place, a renamed one too.
   Behind another tab it waits, and catches up once it is shown again.
 - **The find bar filters the graph** by the Search pane's query, its text in the files and its qualifiers alike, and a query of text alone also finds a node whose name holds it, a tag's and a ghost's too (user decisions 2026-11-23, 2026-11-29).
-  The vault answers it once a query, on its host for a remote vault, the local graph searching its own files and the whole vault's graph all of them.
+  The vault answers it once a query, on its host for a remote vault, searching the graph's own files (Architecture, Graph).
   Every node the query does not answer is hidden with its links, the file in front too, and the layout settles the rest round one another while the view fits them, so a query nothing answers leaves the canvas empty.
   A hidden node keeps its place, so once the query is cleared or the bar closed the graph comes back round it, and the view from before the query is put back.
   A node the graph gains while the bar holds a query, by a click or a change in the vault, stays hidden until the query has answered for it.
