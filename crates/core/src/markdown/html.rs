@@ -137,8 +137,9 @@ pub fn to_html(text: &str) -> String {
 }
 
 /// The note at `note`, a vault path, as an exported file holds it, read outside the app: no line
-/// markers, a link into the vault as its text, a relative picture as an `accent://file/` address
-/// the app inlines, and no `<script>`. A mermaid fence stays its code block.
+/// markers, a link into the vault and a tag as anchors with no address, which keep their look but
+/// go nowhere, a relative picture as an `accent://file/` address the app inlines, and no
+/// `<script>`. A mermaid fence stays its code block.
 pub fn to_html_file(text: &str, note: &str) -> String {
     to_html_file_after(text, note, "")
 }
@@ -192,7 +193,7 @@ pub(crate) enum Mode<'a> {
 /// pulldown-cmark in one go, so footnote numbers and table state run on across blocks.
 pub(crate) fn write(blocks: &[Block], mode: Mode) -> String {
     let mut events = Vec::new();
-    // Whether an exported file keeps each open markdown link, or only its text.
+    // Whether an exported file keeps each open markdown link, or only its look.
     let mut kept = Vec::new();
     // The line of the element last started, a task's box being on its item's.
     let mut line = 0;
@@ -224,6 +225,12 @@ fn node_events<'a>(
 ) {
     let html = |s: String| Event::Html(s.into());
     let preview = matches!(mode, Mode::Preview);
+    // A link the app follows: in an exported file an anchor with no address, which keeps the
+    // link's look but goes nowhere, as on paper.
+    let ours = |class: &str, href: String| match preview {
+        true => html(format!("<a href=\"{href}\" class=\"{class}\">")),
+        false => html(format!("<a class=\"{class}\">")),
+    };
     // A task's box in the preview is a link to itself, which a tap flips (`Click::Task`).
     let task = |out: &mut Vec<Event<'a>>, ev: Event<'a>| {
         if preview {
@@ -236,7 +243,8 @@ fn node_events<'a>(
     match node {
         Node::Event(ev @ Event::TaskListMarker(_)) => task(out, ev.clone()),
         Node::Event(ev) => match (ev, mode) {
-            // A link into the vault goes nowhere from an exported file: its text is left.
+            // A link into the vault goes nowhere from an exported file, so its look is left. Its
+            // end is HTML too, as an image's alt text counts the link events it holds.
             (
                 Event::Start(Cm::Link {
                     dest_url,
@@ -248,15 +256,15 @@ fn node_events<'a>(
                 let keep =
                     dest_url.starts_with('#') || is_url(dest_url) || *link_type == LinkType::Email;
                 kept.push(keep);
-                if keep {
-                    out.push(ev.clone());
-                }
+                out.push(match keep {
+                    true => ev.clone(),
+                    false => html("<a>".into()),
+                });
             }
-            (Event::End(TagEnd::Link), Mode::File { .. }) => {
-                if kept.pop() != Some(false) {
-                    out.push(ev.clone());
-                }
-            }
+            (Event::End(TagEnd::Link), Mode::File { .. }) => out.push(match kept.pop() {
+                Some(false) => html("</a>".into()),
+                _ => ev.clone(),
+            }),
             // An exported file is read away from the note's folder, so a picture beside it is
             // fetched by its vault path.
             (
@@ -297,27 +305,20 @@ fn node_events<'a>(
                 out.push(html(format!("<span{id}></span>")));
             }
         }
-        // An exported file keeps a wikilink's and an embed's text alone.
-        Node::WikiLink { target, anchor } if preview => out.push(html(format!(
-            "<a href=\"{}\" class=\"wikilink\">",
-            open_href(target, anchor.as_deref())
-        ))),
-        Node::Embed { target, anchor } if preview => out.push(html(format!(
-            "<a href=\"{}\" class=\"embed\">",
-            open_href(target, anchor.as_deref())
-        ))),
-        Node::LinkEnd if preview => out.push(html("</a>".into())),
-        Node::WikiLink { .. } | Node::Embed { .. } | Node::LinkEnd => {}
-        // An exported file has no tag to go to.
+        Node::WikiLink { target, anchor } => {
+            out.push(ours("wikilink", open_href(target, anchor.as_deref())))
+        }
+        Node::Embed { target, anchor } => {
+            out.push(ours("embed", open_href(target, anchor.as_deref())))
+        }
+        Node::LinkEnd => out.push(html("</a>".into())),
         Node::Tag { name, text } => {
-            if preview {
-                let href = format!("accent://tag/{}", percent_encode(name));
-                out.push(html(format!("<a href=\"{href}\" class=\"tag\">")));
-            }
-            out.push(Event::Text(text.clone()));
-            if preview {
-                out.push(html("</a>".into()));
-            }
+            let href = format!("accent://tag/{}", percent_encode(name));
+            out.extend([
+                ours("tag", href),
+                Event::Text(text.clone()),
+                html("</a>".into()),
+            ]);
         }
         Node::Image(target) => out.push(html(format!(
             "<img src=\"accent://file/{}\">",
@@ -767,7 +768,8 @@ mod tests {
         assert!(!h.contains('['), "{h}");
     }
 
-    /// An exported file stands outside the vault: no line markers, a vault link as its text, a
+    /// An exported file stands outside the vault: no line markers, a vault link and a tag in their
+    /// look with no address, which the stylesheet's `a` draws in the accent as on paper, a
     /// relative picture rooted at the vault, and none of the note's scripts.
     #[test]
     fn html_file_leaves_the_vault_behind() {
@@ -782,11 +784,15 @@ mod tests {
         assert!(!h.contains("data-line"), "{h}");
         assert!(
             h.contains(
-                "<p><span id=\"^p\"></span>See N, #tag, x, paper.pdf, \
+                "<p><span id=\"^p\"></span>See <a class=\"wikilink\">N</a>, \
+                 <a class=\"tag\">#tag</a>, <a>x</a>, <a class=\"embed\">paper.pdf</a>, \
                  <a href=\"#head\">h</a> and <a href=\"https://example.org\">w</a>.</p>"
             ),
             "{h}"
         );
+        // A picture's alt text holds such a link's text whole.
+        let alt = to_html_file("![a [x](y.md) b](c.png)", "n.md");
+        assert!(alt.contains("alt=\"a x b\""), "{alt}");
         assert!(
             h.contains(
                 "<p><img src=\"accent://file/img%201.png\" alt=\"a\" /> \

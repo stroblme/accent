@@ -875,7 +875,7 @@ mod tests {
         assert_eq!(shown("[[Note]] and [[N#P]]"), "Note and N > P");
         // The exported page reads the same page.
         let file = crate::markdown::to_html_file("[[N#P]]", "a.md");
-        assert_eq!(file.trim(), "<p>N &gt; P</p>");
+        assert_eq!(file.trim(), "<p><a class=\"wikilink\">N &gt; P</a></p>");
     }
 
     /// A block an edit above only moved shows the same, so the native preview keeps it.

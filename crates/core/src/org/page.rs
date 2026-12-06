@@ -1357,10 +1357,10 @@ Left out.
         ] {
             assert!(!h.contains(hidden), "{hidden} in\n{h}");
         }
-        // A link leaves the vault behind in an exported file, its text staying.
+        // A link leaves the vault behind in an exported file, its look staying.
         let file = to_html_file(ORG, "Notes/x.org");
         assert!(
-            file.contains("the intro") && !file.contains("sub/a.org"),
+            file.contains("<a>the intro</a>") && !file.contains("sub/a.org"),
             "{file}"
         );
         assert!(

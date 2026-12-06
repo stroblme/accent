@@ -944,7 +944,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The status bar counts the pages as they are drawn ("Exporting Note.pdf… 3/40 pages", "Printing Note.md… 3/40 pages") beside a Stop, Print… then waits on the dialog, and a toast says an export is done ("Exported Note.pdf").
 - Core writes the HTML page's body (`note::Syntax::to_html_file`), the writer the preview and Android use; the window adds the stylesheet, the vault's images as `data:` URIs, a draw.io diagram as the SVG of its page and a callout's icon as the theme's SVG, and leaves the formulas as MathML for the browser to lay out and a mermaid diagram as its code block.
   It carries no script: the note's own `<script>` is taken out, and a policy over whatever is left runs none.
-  A link into the vault or to a tag means nothing outside the app, so it is left as its text; a link out of it and one to a heading of the same note are kept.
+  A link out of the vault and one to a heading of the same note are kept, while a link into the vault, a wikilink and a tag mean nothing outside the app, so they keep the preview's look in the accent but go nowhere, as on paper (user decision 2026-11-29).
 - Open in Browser opens the page in the system browser.
   The page waits in `~/.cache/accent/browser/`, named after the note, and loads nothing from outside itself, so a web image stays blocked, as on screen.
 - Printed from a browser, the page takes the paper's width inside the browser's margins; a code line wraps rather than running off the page; a heading never ends a page, and a code block, a table, an image, a display formula or a conflict block is not cut where it fits on one.
