@@ -100,6 +100,8 @@ const FORMULAS: &[&str] = &[
     r"\operatorname*{arg\,max}_x f \operatorname{a<b}",
     r"\DeclareMathOperator{\rank}{rank} \rank A",
     r"\sin\limits_x",
+    r"\newcommand{\R}{\mathbb{R}} \R^n",
+    r"\def\abs#1{\left|#1\right|} \abs{x}",
 ];
 
 #[test]
@@ -359,6 +361,33 @@ fn an_operator_name_is_upright() {
         assert_eq!(
             laid(
                 r"\DeclareMathOperator*{\argmax}{arg\,max} \argmax_x f",
+                display
+            ),
+            laid(r"\operatorname*{arg\,max}_x f", display)
+        );
+    }
+}
+
+/// A macro is laid out as what it stands for, a class command in it spaced where it is used,
+/// and its definition takes no room, not even a space before a class command after it.
+#[test]
+fn a_macro_is_laid_out_as_its_body() {
+    assert_eq!(
+        laid(r"\newcommand{\R}{\mathbb{R}}\R", false),
+        laid(r"\mathbb{R}", false)
+    );
+    assert_eq!(
+        laid(r"\newcommand{\R}{R}\mathbin{\times} x", false),
+        laid(r"\mathbin{\times} x", false)
+    );
+    assert_eq!(
+        laid(r"\newcommand{\defeq}{\mathrel{:=}} a \defeq b", false),
+        laid(r"a \mathrel{:=} b", false)
+    );
+    for display in [false, true] {
+        assert_eq!(
+            laid(
+                r"\newcommand{\argmax}{\operatorname*{arg\,max}} \argmax_x f",
                 display
             ),
             laid(r"\operatorname*{arg\,max}_x f", display)

@@ -106,20 +106,23 @@ pub fn math_errors(text: &str) -> Vec<(Range<usize>, String)> {
             _ => None,
         })
         .collect();
-    // Read as the page reads them, after the operators any of them declares.
+    // Read as the page reads them, after the definitions any of them makes.
     let declared = declarations(formulas.iter().map(|(_, src)| &**src));
     formulas
         .into_iter()
-        .filter_map(|(r, src)| {
-            let err = latex(&atoms(&format!("{declared}{src}")), &Storage::new()).err()?;
-            // Its `Display` draws the offending text with carets under it; the source is the
-            // reason alone, which is what fits on the end of an editor line.
-            let why = err
-                .source()
-                .map_or_else(|| err.to_string(), ToString::to_string);
-            Some((r, why))
-        })
+        .filter_map(|(r, src)| Some((r, math_error(&format!("{declared}{src}"))?)))
         .collect()
+}
+
+/// Why the formula `tex` does not render, or `None` where it does.
+pub(crate) fn math_error(tex: &str) -> Option<String> {
+    let err = latex(&atoms(tex), &Storage::new()).err()?;
+    // Its `Display` draws the offending text with carets under it; the source is the reason
+    // alone, which is what fits on the end of an editor line.
+    Some(
+        err.source()
+            .map_or_else(|| err.to_string(), ToString::to_string),
+    )
 }
 
 /// Render preview HTML with `accent://` wikilinks and percent-encoded `accent://tag/<tag>`
@@ -145,7 +148,7 @@ pub fn to_html_file(text: &str, note: &str) -> String {
 }
 
 /// [`to_html_file`] of a part of a larger page, whose formulas are read after `declared`, the
-/// operators the page declares ([`declarations`]): a notebook's cell.
+/// definitions the page makes ([`declarations`]): a notebook's cell.
 pub(crate) fn to_html_file_after(text: &str, note: &str, declared: &str) -> String {
     let mut blocks = page(text);
     declare(&mut blocks, declared);
@@ -552,6 +555,143 @@ mod tests {
         assert!(!h.contains("argmax"), "{h}");
         assert!(math_errors(src).is_empty());
         assert!(bare("$\\argmax_x f$").contains("class=\"math math-inline\""));
+    }
+
+    /// The MathML of each formula on `page`, and none of them shown as its source.
+    fn formulas_of(page: &str) -> Vec<String> {
+        let h = bare(page);
+        assert!(!h.contains("class=\"math"), "{page}: {h}");
+        let mut out = Vec::new();
+        let mut rest = &h[..];
+        while let Some(i) = rest.find("<math") {
+            let end = rest[i..].find("</math>").unwrap() + i + "</math>".len();
+            out.push(rest[i..end].to_string());
+            rest = &rest[end..];
+        }
+        out
+    }
+
+    /// A macro any formula defines holds for every formula of the note, one above it too, in
+    /// each spelling LaTeX takes, and the editor reports none of them.
+    #[test]
+    fn a_defined_macro_holds_for_the_note() {
+        let r = mathml(r"\mathbb{R}^n", false).unwrap();
+        for def in [
+            r"\newcommand{\R}{\mathbb{R}}",
+            r"\newcommand\R{\mathbb{R}}",
+            r"\newcommand*{\R}{\mathbb{R}}",
+            r"\newcommand{\R}[0]{\mathbb{R}}",
+            r"\renewcommand{\R}{\mathbb{R}}",
+            r"\providecommand{\R}{\mathbb{R}}",
+            r"\def\R{\mathbb{R}}",
+        ] {
+            let src = format!("$\\R^n$\n\n$${def}$$\n\n$\\R^n$\n");
+            let math = formulas_of(&src);
+            assert_eq!(math.len(), 3, "{def}: {math:?}");
+            assert_eq!([&math[0], &math[2]], [&r, &r], "{def}");
+            // A formula of definitions alone is an empty one, as MathJax shows it.
+            assert!(!math[1].contains("<mi"), "{def}: {}", math[1]);
+            assert!(
+                math_errors(&src).is_empty(),
+                "{def}: {:?}",
+                math_errors(&src)
+            );
+        }
+    }
+
+    /// A macro takes its arguments, the first one optional where it has a default, as `\def`
+    /// takes its parameters, and `\let` names a command again. pulldown-latex puts an argument
+    /// in with its braces (ISSUES.md).
+    #[test]
+    fn a_macro_takes_its_arguments() {
+        for (page, plain) in [
+            (
+                r"$\newcommand{\pair}[2]{(#1, #2)}\pair{a}{b}$",
+                "({a}, {b})",
+            ),
+            (
+                r"$\newcommand{\pair}[2][x]{(#1, #2)}\pair{b} \pair[a]{b}$",
+                "({x}, {b}) ({a}, {b})",
+            ),
+            (r"$\def\abs#1{\left|#1\right|}\abs{x}$", r"\left|{x}\right|"),
+            (r"$\let\eps\varepsilon \eps$", r"\varepsilon"),
+            (r"$\def\x{y}\alpha\x$", r"\alpha y"),
+        ] {
+            assert_eq!(formulas_of(page), [mathml(plain, false).unwrap()], "{page}");
+            assert!(math_errors(page).is_empty(), "{page}");
+        }
+    }
+
+    /// The same macro defined in two formulas, or a command pulldown-latex has built in defined
+    /// again, is no error: a formula reads its own definition, any other the page's last.
+    #[test]
+    fn a_macro_may_be_defined_again() {
+        let src = "$\\newcommand{\\R}{A}\\R$ $\\newcommand{\\R}{B}\\R$ $\\R$\n\n\
+                   $\\renewcommand{\\vec}[1]{\\mathbf{#1}}\\vec{v}$\n";
+        assert!(math_errors(src).is_empty(), "{:?}", math_errors(src));
+        let math = formulas_of(src);
+        let ab: Vec<bool> = math[..3].iter().map(|m| m.contains("A")).collect();
+        assert_eq!(ab, [true, false, false], "{math:?}");
+        assert_eq!(math[3], mathml(r"\mathbf{{v}}", false).unwrap());
+    }
+
+    /// A macro that names itself stops at pulldown-latex's depth limit, which the editor reports;
+    /// a definition that does not hold breaks its own formula alone.
+    #[test]
+    fn a_broken_definition_breaks_only_its_formula() {
+        let errors = math_errors("$\\newcommand{\\x}{\\x}\\x$");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].1.contains("depth limit"), "{errors:?}");
+        let src =
+            "$\\newcommand{\\R}[x]{\\mathbb{R}}\\R$ and $\\newcommand{\\N}{\\mathbb{N}}\\N$\n";
+        let errors = math_errors(src);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0], (0..34, "expected a number".to_string()));
+        let h = bare(src);
+        assert!(h.contains(&mathml(r"\mathbb{N}", false).unwrap()), "{h}");
+    }
+
+    /// A formula opening on a script sets it as on a page that defines nothing.
+    #[test]
+    fn a_definition_leaves_a_leading_script_alone() {
+        let math = formulas_of("$\\newcommand{\\R}{\\mathbb{R}}$ $^{14}C$ $\\def\\x{y}_a b$\n");
+        assert_eq!(math[1], mathml("^{14}C", false).unwrap());
+        assert_eq!(math[2], mathml("_a b", false).unwrap());
+    }
+
+    /// A macro whose body uses an operator the page declares in a later formula finds it.
+    #[test]
+    fn a_macro_finds_an_operator_declared_after_it() {
+        let src = "$\\newcommand{\\am}[1]{\\argmax_{#1}}\\am{x} f$\n\n\
+                   $$\\DeclareMathOperator*{\\argmax}{arg\\,max}$$\n";
+        assert!(math_errors(src).is_empty(), "{:?}", math_errors(src));
+        let math = formulas_of(src);
+        assert!(
+            math[0].contains("<msub>") && !math[0].contains("argmax"),
+            "{math:?}"
+        );
+    }
+
+    /// braket's simple forms and `\bm`, which MathJax loads by itself, are known without a
+    /// definition; commands their names begin are not theirs, and a page may define them again.
+    #[test]
+    fn braket_and_bm_are_known() {
+        for (tex, plain) in [
+            (r"\bra{\psi}", r"{\langle{\psi}|}"),
+            (r"\ket{0}", r"{|{0}\rangle}"),
+            (r"\braket{a|b}", r"{\langle{a|b}\rangle}"),
+            (r"\set{x}", r"{\{\,{x}\,\}}"),
+            (r"\bm{x}", r"\boldsymbol{{x}}"),
+        ] {
+            assert_eq!(mathml(tex, false), mathml(plain, false), "{tex}");
+        }
+        let m = mathml(r"a \bmod b \setminus c", false).unwrap();
+        assert!(m.contains("mod") && m.contains('∖'), "{m}");
+        for def in [r"\newcommand{\ket}[1]{K#1}", r"\renewcommand{\ket}[1]{K#1}"] {
+            let src = format!("${def}\\ket{{0}}$ $\\ket{{0}}$\n");
+            let k = mathml("K{0}", false).unwrap();
+            assert_eq!(formulas_of(&src), [k.clone(), k], "{def}");
+        }
     }
 
     /// The renderer's MathML is only good enough for an HTML parser; an XML parser has to read it.

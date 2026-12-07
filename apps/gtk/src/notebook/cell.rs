@@ -184,7 +184,7 @@ impl Editor {
 impl CellView {
     /// `cell`'s widgets, its source shown by a placeholder until [`build_editor`](Self::build_editor),
     /// its `[n]` column `gutter` wide and a code cell's marks column `marks`, its outputs at the
-    /// notebook's `zoom` and read after the operators it `declared`.
+    /// notebook's `zoom` and read after the definitions it `declared`.
     pub fn new(
         cell: &Cell,
         (gutter, marks): (i32, i32),
@@ -490,7 +490,7 @@ impl CellView {
 
     /// Render `source` on `page` in this markdown cell, out of sight until the render has settled
     /// and [`reveal_rendered`](Self::reveal_rendered) shows it in place of the source; `rel` is
-    /// the notebook, which the page's links are read from, and `declared` the operators its
+    /// the notebook, which the page's links are read from, and `declared` the definitions its
     /// formulas are read after.
     pub fn set_rendered(&self, page: Preview, rel: &str, source: &str, declared: &str) {
         let start = text_start(self.kind, self.gutter.get(), self.marks.get());

@@ -13,7 +13,7 @@ use super::cell::{CellView, Editor};
 
 impl NotebookTab {
     /// Bring the views in line with the model: one per cell in its order, of its kind, holding
-    /// its source and rendered after the operators the cells declare. A view the model still has
+    /// its source and rendered after the definitions the cells make. A view the model still has
     /// is kept, its caret and its outputs with it.
     pub(super) fn reconcile(self: &Rc<Self>) {
         self.redeclare();
@@ -76,7 +76,7 @@ impl NotebookTab {
         self.place_soon();
     }
 
-    /// Read again the operators the markdown cells declare (`Notebook::declarations`), which every
+    /// Read again the definitions the markdown cells make (`Notebook::declarations`), which every
     /// formula in the notebook is read after; where they changed, each output's formulas are read
     /// again. A rendered cell's page takes them at its next render ([`reconcile`]), the one way
     /// the cells of a notebook being read change.

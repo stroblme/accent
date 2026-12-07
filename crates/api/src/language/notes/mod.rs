@@ -171,10 +171,9 @@ impl Notes {
                     }),
             );
         }
-        // Org's formulas are not read yet: only a note's reach the preview.
         let formulas = match syntax {
             Syntax::Markdown => markdown::math_errors(text),
-            Syntax::Org => Vec::new(),
+            Syntax::Org => org::math_errors(text),
         };
         items.extend(formulas.into_iter().map(|(range, why)| Diagnostic {
             range: range_of(text, &range),

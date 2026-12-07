@@ -415,7 +415,7 @@ pub(crate) fn formulas<'b>(blocks: &'b [Block<'_>]) -> Vec<&'b str> {
         .collect()
 }
 
-/// Each formula on `blocks` read again after `declarations`, the operators its page declares,
+/// Each formula on `blocks` read again after `declarations`, the definitions its page makes,
 /// as MathJax keeps them for its page.
 pub fn declare(blocks: &mut [Block<'_>], declarations: &str) {
     if declarations.is_empty() {

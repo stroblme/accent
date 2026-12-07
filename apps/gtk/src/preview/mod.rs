@@ -450,7 +450,7 @@ impl Preview {
     }
 
     /// [`render`](Self::render) a part of a larger page, its formulas read after `declared`, the
-    /// operators that page declares ([`markdown::declarations`]): a notebook's cell.
+    /// definitions that page makes ([`markdown::declarations`]): a notebook's cell.
     pub fn render_after(&self, rel: &str, text: &str, declared: &str) {
         self.page.render(rel, text, declared);
     }

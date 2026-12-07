@@ -15,11 +15,12 @@
 use super::links::OrgLink;
 use super::table::{aligns, cookie};
 use super::{
-    Search, blank_at, blank_before, closed, emphasis, heading, is_heading, keywords, lines, target,
+    Search, blank_at, blank_before, closed, emphasis, heading, is_heading, keyword, keywords,
+    lines, target,
 };
 use crate::markdown::{
-    Align, Block, Cell, LinkKind, Mode, Node, Part, Style, cut, declarations, declare, formulas,
-    is_image, math, parts, percent_encode, split, write,
+    Align, Block, Cell, LinkKind, Mode, Node, Part, Style, cut, declarations, declare, definitions,
+    formulas, is_image, math, math_error, parts, percent_encode, split, write,
 };
 use crate::path::parent_dir;
 use pulldown_cmark::{
@@ -29,7 +30,57 @@ use std::ops::Range;
 
 /// The page of an org file ([`crate::markdown::page`]'s for a note): a heading's `id` its title's
 /// slug, a link to a heading or a `<<target>>` of the file pointed at its `id`.
+///
+/// Its formulas are read after the definitions any of them makes and those of its
+/// `#+LATEX_HEADER:` lines, which org's LaTeX export and preview read too.
 pub fn page(text: &str) -> Vec<Block<'_>> {
+    let page = read(text);
+    let header: Vec<&str> = page.header.iter().map(|v| &text[v.clone()]).collect();
+    let mut blocks = page.finish();
+    let declared = declarations(header.into_iter().chain(formulas(&blocks)));
+    declare(&mut blocks, &declared);
+    blocks
+}
+
+/// Every formula [`page`] shows as its source, and every definition of a `#+LATEX_HEADER:` line
+/// that does not hold, which leaves the page's formulas without it: where it is written and why
+/// ([`crate::markdown::math_errors`]'s).
+pub fn math_errors(text: &str) -> Vec<(Range<usize>, String)> {
+    if !text.contains(['$', '\\']) {
+        return Vec::new();
+    }
+    let mut page = read(text);
+    page.define_notes();
+    let formulas: Vec<(Range<usize>, &str)> = (page.nodes.iter())
+        .filter_map(|(node, bytes)| match node {
+            Node::Math { tex, .. }
+            | Node::Event(Event::InlineMath(tex) | Event::DisplayMath(tex)) => {
+                Some((bytes.clone(), &**tex))
+            }
+            _ => None,
+        })
+        .collect();
+    let header = page.header.iter().map(|v| &text[v.clone()]);
+    let declared = declarations(header.chain(formulas.iter().map(|(_, tex)| *tex)));
+    let mut out: Vec<_> = (page.header.iter())
+        .flat_map(|v| {
+            definitions(&text[v.clone()])
+                .into_iter()
+                .map(|(r, _)| v.start + r.start..v.start + r.end)
+        })
+        .filter_map(|r| Some((r.clone(), math_error(&text[r])?)))
+        .collect();
+    out.extend(
+        formulas
+            .into_iter()
+            .filter_map(|(r, tex)| Some((r, math_error(&format!("{declared}{tex}"))?))),
+    );
+    out.sort_by_key(|(r, _)| r.start);
+    out
+}
+
+/// The elements of `text`, read: what [`page`] cuts into blocks.
+fn read(text: &str) -> Page<'_> {
     let all = lines(text);
     let mut page = Page {
         text,
@@ -39,6 +90,7 @@ pub fn page(text: &str) -> Vec<Block<'_>> {
         named: Vec::new(),
         targets: Vec::new(),
         notes: Vec::new(),
+        header: Vec::new(),
         verse: false,
     };
     for part in parts(text) {
@@ -54,10 +106,7 @@ pub fn page(text: &str) -> Vec<Block<'_>> {
             Part::Node(node, bytes) => page.nodes.push((node, bytes)),
         }
     }
-    let mut blocks = page.finish();
-    let declared = declarations(formulas(&blocks));
-    declare(&mut blocks, &declared);
-    blocks
+    page
 }
 
 /// The preview's HTML of an org file ([`crate::markdown::to_html`]'s rules).
@@ -89,6 +138,8 @@ struct Page<'a> {
     targets: Vec<String>,
     /// Each inline footnote's label and its text, defined after the page.
     notes: Vec<(CowStr<'a>, Range<usize>)>,
+    /// Where the value of each `#+LATEX_HEADER:` line is.
+    header: Vec<Range<usize>>,
     /// Whether the text being read is a verse block's, every line break of it a hard one.
     verse: bool,
 }
@@ -138,9 +189,9 @@ impl<'a> Page<'a> {
         self.push(Node::Event(Event::End(tag)), bytes);
     }
 
-    fn finish(mut self) -> Vec<Block<'a>> {
-        // An inline footnote is defined after the page, where org's export puts every footnote;
-        // its text may hold one more. The definition is written nowhere, so stands at the end.
+    /// Each inline footnote defined after the page, where org's export puts every footnote; its
+    /// text may hold one more. The definition is written nowhere, so stands at the end.
+    fn define_notes(&mut self) {
         let end = self.text.len()..self.text.len();
         let mut i = 0;
         while let Some((label, body)) = self.notes.get(i).cloned() {
@@ -154,6 +205,10 @@ impl<'a> Page<'a> {
             self.close(TagEnd::FootnoteDefinition, end.clone());
             i += 1;
         }
+    }
+
+    fn finish(mut self) -> Vec<Block<'a>> {
+        self.define_notes();
         let mut anchors = Vec::new();
         for (at, name) in &self.named {
             let target = self.targets.iter().find(|t| t.eq_ignore_ascii_case(name));
@@ -222,7 +277,14 @@ impl<'a> Page<'a> {
         let text = self.text;
         let span = |a: usize, b: usize| lines[a].start..lines[b].end;
         match self.kind(lines, i) {
-            Kind::Blank | Kind::Hidden => i + 1,
+            Kind::Blank => i + 1,
+            // A header's definitions hold for the page's formulas, as for org's LaTeX preview.
+            Kind::Hidden => {
+                let header = keyword(text, lines[i].clone())
+                    .filter(|(key, _)| key.eq_ignore_ascii_case("latex_header"));
+                self.header.extend(header.map(|(_, value)| value));
+                i + 1
+            }
             Kind::Heading => self.heading(lines, i),
             Kind::Closed(last, Style::CodeBlock) => {
                 let words: Vec<&str> = text[lines[i].clone()].trim()[8..]
@@ -1187,6 +1249,7 @@ fn script(text: &str, i: usize, eol: usize) -> Option<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::mathml;
 
     /// An org `search` src block is a saved search as a note's fence is, its header's `limit=`
     /// read; any other src block keeps its language first.
@@ -1468,6 +1531,47 @@ Left out.
             "{h}"
         );
         assert!(h.ends_with("</math></p>\n<p>\\begin{x}\nopen</p>\n"), "{h}");
+    }
+
+    /// A `#+LATEX_HEADER:` line's definitions hold for the page's formulas, its key in any case
+    /// and a package it loads ignored; an `EXTRA` header and one in a block of code are not read.
+    #[test]
+    fn a_latex_header_defines_macros() {
+        let src = "#+LATEX_HEADER: \\newcommand{\\R}{\\mathbb{R}}\n\
+                   #+latex_header: \\usepackage{amsmath}\n\nText \\(\\R\\)\n";
+        let h = bare(src);
+        assert!(h.contains(&mathml(r"\mathbb{R}", false).unwrap()), "{h}");
+        assert!(math_errors(src).is_empty(), "{:?}", math_errors(src));
+        for src in [
+            "#+LATEX_HEADER_EXTRA: \\newcommand{\\R}{X}\n\n\\(\\R\\)\n",
+            "#+begin_src latex\n#+LATEX_HEADER: \\newcommand{\\R}{X}\n#+end_src\n\\(\\R\\)\n",
+        ] {
+            assert!(bare(src).contains("class=\"math math-inline\""), "{src}");
+        }
+    }
+
+    /// The editor is warned of each formula the page shows as its source, where it is written,
+    /// and of a header's definition that does not hold, on its line; a package is no warning.
+    #[test]
+    fn math_errors_are_the_formulas_the_page_cannot_render() {
+        let src = "#+LATEX_HEADER: \\usepackage{x} \\newcommand{\\R}[x]{R}\n\n\
+                   ok \\(x^2\\) not $\\left( x$ \\(\\nosuch\\)\n\
+                   \\begin{align}\n\\nosuch\n\\end{align}\nSee[fn::$\\left( y$].\n";
+        let errors = math_errors(src);
+        let written: Vec<&str> = errors.iter().map(|(r, _)| &src[r.clone()]).collect();
+        assert_eq!(
+            written,
+            [
+                "\\newcommand{\\R}[x]{R}",
+                "$\\left( x$",
+                "\\(\\nosuch\\)",
+                "\\begin{align}\n\\nosuch\n\\end{align}",
+                "$\\left( y$",
+            ],
+            "{errors:?}"
+        );
+        assert!(errors[0].1.starts_with("expected a number"), "{errors:?}");
+        assert!(math_errors("no formulas \\(x\\)").is_empty());
     }
 
     /// Every row above a table's first hline is a head row, an hline under the head the end of

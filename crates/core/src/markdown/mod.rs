@@ -20,6 +20,8 @@ mod task;
 mod uri;
 
 pub use atoms::declarations;
+/// What an org page's header and a notebook's cells are read for definitions with.
+pub(crate) use atoms::{definitions, may_define};
 pub use blocks::{BlockId, block_ids};
 #[cfg(test)]
 pub(crate) use from_html::shown;
@@ -28,7 +30,7 @@ pub(crate) use from_html::{Syntax, convert};
 pub use from_html::{formatted, from_html, link_destination};
 pub use frontmatter::is_tag_char;
 /// What an org page is built and written with (`crate::org`).
-pub(crate) use html::{Mode, to_html_file_after, write};
+pub(crate) use html::{Mode, math_error, to_html_file_after, write};
 pub use html::{math_errors, mathml, to_html, to_html_file};
 /// What org's file links share with a markdown link's path (`crate::org`).
 pub(crate) use links::{Moved, path_key};

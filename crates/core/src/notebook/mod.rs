@@ -557,14 +557,15 @@ impl Notebook {
         sources.join("\n")
     }
 
-    /// The `\DeclareMathOperator`s of the markdown cells' formulas, in the cells' order: what
-    /// every formula of the notebook is read after, a cell's or an output's, as JupyterLab's
-    /// MathJax keeps an operator one cell declares for the whole notebook.
+    /// The definitions of the markdown cells' formulas ([`markdown::declarations`]): what every
+    /// formula of the notebook is read after, a cell's or an output's, as JupyterLab's MathJax
+    /// keeps an operator or a macro one cell defines for the whole notebook.
     pub fn declarations(&self) -> String {
-        (self.cells.iter())
-            .filter(|c| c.kind == Kind::Markdown && c.source.contains("\\DeclareMathOperator"))
-            .map(|c| markdown::declarations(markdown::formulas(&markdown::page(&c.source))))
-            .collect()
+        let pages: Vec<_> = (self.cells.iter())
+            .filter(|c| c.kind == Kind::Markdown && markdown::may_define(&c.source))
+            .map(|c| markdown::page(&c.source))
+            .collect();
+        markdown::declarations(pages.iter().flat_map(|p| markdown::formulas(p)))
     }
 
     /// Where each cell's source starts in [`sources`](Self::sources).
@@ -708,14 +709,15 @@ mod tests {
         );
     }
 
-    /// Every markdown cell's operators, in the cells' order, the cell using one above it too; a
-    /// code cell's and one in a code span are no formula's.
+    /// Every markdown cell's operators, in the cells' order, the cell using one above it too,
+    /// then its macros; a code cell's and one in a code span are no formula's.
     #[test]
     fn the_declarations_are_every_markdown_cells() {
         let cell = |kind: &str, source: &str| {
             format!(r#"{{"cell_type": "{kind}", "metadata": {{}}, "source": [{source:?}]}}"#)
         };
         let cells = [
+            cell("markdown", "$\\newcommand{\\R}{\\mathbb{R}}$"),
             cell("markdown", "$\\rank A = \\nul B$"),
             cell("markdown", "Let $\\DeclareMathOperator{\\rank}{rank}$ be"),
             cell("code", "s = '$\\DeclareMathOperator{\\code}{code}$'"),
@@ -728,7 +730,8 @@ mod tests {
         );
         assert_eq!(
             read("n.ipynb", &json).unwrap().declarations(),
-            "\\DeclareMathOperator{\\rank}{rank}\\DeclareMathOperator*{\\nul}{null}"
+            "\\DeclareMathOperator{\\rank}{rank}\\DeclareMathOperator*{\\nul}{null}\
+             \\newcommand{\\R}{\\mathbb{R}}"
         );
     }
 

@@ -1378,6 +1378,31 @@ mod tests {
             }
         );
 
+        // An org file's formulas are read as its page reads them, after its header's macros.
+        let org = "#+LATEX_HEADER: \\newcommand{\\R}{\\mathbb{R}}\n\\(\\R\\) and \\(\\nosuch\\)\n";
+        f.write("c.org", org);
+        rt.block_on(f.vault.open_document("c.org", "org", org.to_string()))
+            .unwrap();
+        let Some(Event::Diagnostics { items, .. }) =
+            f.wait(|e| matches!(e, Event::Diagnostics { rel, .. } if rel == "c.org"))
+        else {
+            panic!("opening an org file has to say what is wrong with it");
+        };
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert!(
+            items[0]
+                .message
+                .starts_with("Cannot render this formula: unknown primitive"),
+            "{items:?}"
+        );
+        assert_eq!(
+            items[0].range,
+            Range {
+                start: at(11),
+                end: at(22)
+            }
+        );
+
         rt.block_on(async {
             // The provider answers about the text the editor has, not about the file on disk.
             f.vault

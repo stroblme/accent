@@ -148,7 +148,7 @@ pub struct NotebookTab {
     font: RefCell<Option<gtk::CssProvider>>,
     /// Its zoom, which its outputs' pictures and formulas are drawn at as the rule sets its text.
     zoom: Rc<Cell<f64>>,
-    /// The operators its markdown cells declare, which every formula in it is read after, the
+    /// The definitions its markdown cells make, which every formula in it is read after, the
     /// outputs' too ([`redeclare`](Self::redeclare)).
     declared: Rc<RefCell<String>>,
     /// A font change recuts code-cell messages after the new text layout has landed.

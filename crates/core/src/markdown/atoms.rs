@@ -8,12 +8,22 @@
 //! changes a symbol's class sets it as an ordinary atom with the space of the class around it.
 //! It knows neither `\operatorname*` nor `\DeclareMathOperator`, and takes `\limits` only
 //! after some functions.
+//!
+//! Its `\newcommand` wants the name in braces and a count of arguments, even `[0]`, takes no
+//! name it has defined already, and `\renewcommand` none it has not, a command it has built in
+//! too. So each definition is taken out to the front of the formula, where it sets nothing,
+//! written in that form, `\newcommand` the first time its name is defined and `\renewcommand`
+//! after; a macro without arguments also stands for its body where it is used, as a declared
+//! operator does, so a class command in it is spaced where it lands. braket's simple forms and
+//! `\bm`, which MathJax loads by itself, are defined for a formula that uses them.
 
+use super::html::math_error;
 use pulldown_latex::event::{Content, DelimiterType, Event, ScriptType, Visual};
 use pulldown_latex::{Parser, Storage};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 /// The class commands pulldown-latex reads right when their argument is one character.
 const CLASSES: [&str; 7] = [
@@ -26,56 +36,226 @@ const CLASSES: [&str; 7] = [
     "mathinner",
 ];
 
-/// The `\DeclareMathOperator` commands in `formulas`, which each formula of their page is read
-/// after: MathJax keeps an operator declared in one formula for the whole page.
+/// The commands that define an operator or a macro, which holds for the whole page whichever
+/// formula defines it.
+const DEFINE: [&str; 6] = [
+    "DeclareMathOperator",
+    "newcommand",
+    "renewcommand",
+    "providecommand",
+    "def",
+    "let",
+];
+
+/// braket's simple forms, as braket.sty defines them but in a group for its `\mathinner`, which
+/// pulldown-latex misreads, and with `\set`'s bar a plain one; and bm's `\bm`. An argument
+/// keeps its braces in pulldown-latex (ISSUES.md), so `#1` is braced where it is used.
+const SHIM: &str = concat!(
+    r"\newcommand{\bra}[1]{{\langle#1|}}",
+    r"\newcommand{\ket}[1]{{|#1\rangle}}",
+    r"\newcommand{\braket}[1]{{\langle#1\rangle}}",
+    r"\newcommand{\set}[1]{{\{\,#1\,\}}}",
+    r"\newcommand{\bm}[1]{\boldsymbol{#1}}",
+);
+
+/// The definitions in `formulas` that hold, read alone, which each formula of their page is
+/// read after: MathJax keeps an operator or a macro one formula defines for the whole page. The
+/// operators go first, so a macro's body finds one declared after it.
 pub fn declarations<'a>(formulas: impl IntoIterator<Item = &'a str>) -> String {
-    let mut out = String::new();
+    let (mut operators, mut macros) = (String::new(), String::new());
     for tex in formulas {
-        let mut rest = tex;
-        while let Some(i) = rest.find('\\') {
-            let at = &rest[i..];
-            let (cs, after) = control_sequence(at);
-            let args = || argument(star(after).1).and_then(|(_, after)| argument(after));
-            rest = match (cs == "\\DeclareMathOperator").then(args).flatten() {
-                Some((_, end)) => {
-                    out.push_str(&at[..at.len() - end.len()]);
-                    end
+        for (r, whole) in definitions(tex) {
+            let def = &tex[r];
+            if whole && math_error(def).is_none() {
+                match def.starts_with("\\DeclareMathOperator") {
+                    true => operators.push_str(def),
+                    false => macros.push_str(def),
                 }
-                None => after,
-            };
+            }
         }
+    }
+    operators + &macros
+}
+
+/// Where each definition in `tex` is written, and whether it is whole: one whose end accent
+/// cannot tell runs to the end of `tex`, for pulldown-latex to say what is wrong with it.
+pub(crate) fn definitions(tex: &str) -> Vec<(Range<usize>, bool)> {
+    let mut out = Vec::new();
+    let mut rest = tex;
+    while let Some(i) = rest.find('\\') {
+        let at = &rest[i..];
+        let start = tex.len() - at.len();
+        let (cs, after) = control_sequence(at);
+        rest = match DEFINE
+            .contains(&&cs[1..])
+            .then(|| definition(&cs[1..], after))
+        {
+            Some(Some((_, end))) => {
+                out.push((start..tex.len() - end.len(), true));
+                end
+            }
+            Some(None) => {
+                out.push((start..tex.len(), false));
+                after
+            }
+            None => after,
+        };
     }
     out
 }
 
-/// `tex` with every class command pulldown-latex would misread rewritten.
+/// Whether `text` may hold a definition: a quick test before its formulas are read for
+/// [`declarations`].
+pub(crate) fn may_define(text: &str) -> bool {
+    let commands = ["\\DeclareMathOperator", "command", "\\def", "\\let"];
+    commands.iter().any(|c| text.contains(c))
+}
+
+/// `tex` with every class command pulldown-latex would misread rewritten, and every definition
+/// in the form it reads, before the rest.
 pub(super) fn atoms(tex: &str) -> Cow<'_, str> {
-    let commands = [
-        "\\math",
-        "\\operatorname",
-        "\\DeclareMathOperator",
-        "limits",
-    ];
-    if commands.iter().any(|c| tex.contains(c)) {
-        Cow::Owned(Pass::default().rewrite(tex))
-    } else {
-        Cow::Borrowed(tex)
+    let commands = ["\\math", "\\operatorname", "limits"];
+    let shim = ["\\bra", "\\ket", "\\set", "\\bm"];
+    let shimmed = shim.iter().any(|c| tex.contains(c));
+    if !shimmed && !may_define(tex) && !commands.iter().any(|c| tex.contains(c)) {
+        return Cow::Borrowed(tex);
+    }
+    let pass = Pass::default();
+    let rest = match shimmed {
+        true => pass.rewrite(&format!("{SHIM}{tex}")),
+        false => pass.rewrite(tex),
+    };
+    let mut out = pass.definitions.into_inner();
+    // pulldown-latex gives a script right after `\newcommand` to nothing it shows; after an
+    // empty group it sets it as it sets one opening a formula.
+    if !out.is_empty() && rest.trim_start().starts_with(['^', '_']) {
+        out.push_str("{}");
+    }
+    Cow::Owned(out + &rest)
+}
+
+/// A definition as accent reads it.
+enum Definition<'a> {
+    /// `\DeclareMathOperator`, starred or not: the name and the operator's name as it is set.
+    Operator {
+        name: &'a str,
+        star: bool,
+        text: &'a str,
+    },
+    /// `\newcommand` and its kin, `\providecommand` defining a name only once: the name, its
+    /// count of arguments and the first one's default, and the body.
+    Command {
+        provide: bool,
+        name: &'a str,
+        count: &'a str,
+        default: Option<&'a str>,
+        body: &'a str,
+    },
+    /// `\def`: the name, its parameter text and the body.
+    Def {
+        name: &'a str,
+        params: &'a str,
+        body: &'a str,
+    },
+    /// `\let`: the name and the token it stands for.
+    Let { name: &'a str, token: &'a str },
+}
+
+/// The definition `\command` makes of what follows it, `after`, and what follows the definition;
+/// `None` where it is not one accent can read.
+fn definition<'a>(command: &str, after: &'a str) -> Option<(Definition<'a>, &'a str)> {
+    match command {
+        "DeclareMathOperator" => {
+            let (star, after) = star(after);
+            let (cs, after) = argument(after)?;
+            let (text, rest) = argument(after)?;
+            let name = cs.trim().strip_prefix('\\')?;
+            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphabetic()) {
+                return None;
+            }
+            Some((Definition::Operator { name, star, text }, rest))
+        }
+        "newcommand" | "renewcommand" | "providecommand" => {
+            let (cs, after) = token_or_group(star(after).1)?;
+            let (name, _) = name(cs.trim()).filter(|(_, tail)| tail.is_empty())?;
+            let (count, default, after) = match optional(after) {
+                Some((count, after)) => match optional(after) {
+                    Some((default, after)) => (count, Some(default), after),
+                    None => (count, None, after),
+                },
+                None => ("0", None, after),
+            };
+            let (body, rest) = token_or_group(after)?;
+            let provide = command == "providecommand";
+            let def = Definition::Command {
+                provide,
+                name,
+                count,
+                default,
+                body,
+            };
+            Some((def, rest))
+        }
+        "def" => {
+            let (name, after) = name(after.trim_start())?;
+            let (params, _) = after.split_once('{')?;
+            if params.contains(['}', '%']) {
+                return None;
+            }
+            let (body, rest) = token_or_group(&after[params.len()..])?;
+            let params = params.trim_start();
+            Some((Definition::Def { name, params, body }, rest))
+        }
+        "let" => {
+            let (name, after) = name(after.trim_start())?;
+            let after = after.trim_start();
+            let after = after.strip_prefix('=').unwrap_or(after).trim_start();
+            if after.starts_with(['{', '}']) {
+                return None;
+            }
+            let (token, rest) = token_or_group(after)?;
+            Some((Definition::Let { name, token }, rest))
+        }
+        _ => None,
     }
 }
 
-/// One formula's pass: the operators `\DeclareMathOperator` has named so far, by the name a use
-/// stands for, as `\operatorname` and its argument; and how many uses it has put in, which
-/// stops a name declared as itself.
+/// The name of the control sequence `s` starts with, backslash and all, and what follows it.
+fn name(s: &str) -> Option<(&str, &str)> {
+    s.starts_with('\\')
+        .then(|| control_sequence(s))
+        .filter(|(cs, _)| cs.len() > 1)
+}
+
+/// An optional argument in brackets after any spaces, and what follows it.
+fn optional(s: &str) -> Option<(&str, &str)> {
+    let s = s.trim_start().strip_prefix('[')?;
+    let end = s.find(']')?;
+    Some((&s[..end], &s[end + 1..]))
+}
+
+/// One formula's pass: the operators `\DeclareMathOperator` has named so far, and the macros
+/// without arguments, by the name a use stands for, as `\operatorname` and its argument or as
+/// the macro's body; how many uses it has put in, which stops a name declared as itself; and the
+/// definitions for pulldown-latex, in the form it reads, with the names they define.
 #[derive(Default)]
 struct Pass {
     declared: RefCell<HashMap<String, String>>,
     expanded: Cell<u32>,
+    definitions: RefCell<String>,
+    defined: RefCell<HashSet<String>>,
 }
 
 impl Pass {
     /// `tex`, or an argument in it, with each command rewritten.
     fn rewrite(&self, tex: &str) -> String {
         let mut out = String::with_capacity(tex.len());
+        self.rewrite_onto(&mut out, tex);
+        out
+    }
+
+    /// [`Self::rewrite`] onto the end of `out`, what stands before `tex` in its group.
+    fn rewrite_onto(&self, out: &mut String, tex: &str) {
         let mut rest = tex;
         while let Some(i) = rest.find('\\') {
             out.push_str(&rest[..i]);
@@ -85,12 +265,16 @@ impl Pass {
                 None | Some('{' | '&' | '(' | '[' | '\\')
             );
             let (cs, after) = control_sequence(&rest[i..]);
-            // A declared operator's name stands for it, read with what follows it.
+            // A declared operator's or a macro's name stands for it, read with what follows it
+            // after what precedes it, a letter kept from running on from a command's name.
             let declared = self.declared.borrow().get(&cs[1..]).cloned();
             if let Some(op) = declared.filter(|_| self.expanded.get() < 100) {
                 self.expanded.set(self.expanded.get() + 1);
-                out.push_str(&self.rewrite(&format!("{op}{after}")));
-                return out;
+                let letter = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphabetic());
+                if letter(out.chars().last()) && letter(op.chars().next()) {
+                    out.push(' ');
+                }
+                return self.rewrite_onto(out, &format!("{op}{after}"));
             }
             rest = match self.command(&cs[1..], after, first) {
                 Some((rewritten, after)) => {
@@ -104,7 +288,6 @@ impl Pass {
             };
         }
         out.push_str(rest);
-        out
     }
 
     /// The command `\name` and what follows it rewritten, or `None` where pulldown-latex reads it
@@ -120,18 +303,10 @@ impl Pass {
                 let (arg, rest) = argument(after)?;
                 Some(self.operatorname(arg, star, rest))
             }
-            // Named for what follows, which sets nothing itself.
-            "DeclareMathOperator" => {
-                let (star, after) = star(after);
-                let (cs, after) = argument(after)?;
-                let (arg, rest) = argument(after)?;
-                let name = cs.trim().strip_prefix('\\')?;
-                if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphabetic()) {
-                    return None;
-                }
-                let star = if star { "*" } else { "" };
-                let op = format!("\\operatorname{star}{{{arg}}}");
-                self.declared.borrow_mut().insert(name.to_string(), op);
+            // Named for what follows, which sets nothing where it stands.
+            _ if DEFINE.contains(&name) => {
+                let (def, rest) = definition(name, after)?;
+                self.define(def);
                 Some((String::new(), rest))
             }
             _ if CLASSES.contains(&name) => {
@@ -152,6 +327,55 @@ impl Pass {
                 Some((format!("\\mathop{{{function}}}"), after))
             }
         }
+    }
+
+    /// Takes `def` in: an operator for its uses to stand for, and a macro for pulldown-latex, its
+    /// body rewritten, defined anew the first time and redefined after; one without arguments
+    /// also stands for its body as written, rewritten where it is used.
+    fn define(&self, def: Definition) {
+        let (name, body) = match def {
+            Definition::Operator { name, star, text } => {
+                let star = if star { "*" } else { "" };
+                let op = format!("\\operatorname{star}{{{text}}}");
+                self.declared.borrow_mut().insert(name.to_string(), op);
+                return;
+            }
+            Definition::Command {
+                provide,
+                name,
+                count,
+                default,
+                body,
+            } => {
+                let again = self.defined.borrow().contains(name);
+                if provide && again {
+                    return;
+                }
+                let new = if again { "renew" } else { "new" };
+                let rewritten = self.rewrite(body);
+                let default = default.map(|d| format!("[{d}]")).unwrap_or_default();
+                let def = format!("\\{new}command{{{name}}}[{count}]{default}{{{rewritten}}}");
+                self.definitions.borrow_mut().push_str(&def);
+                let plain = count.trim() == "0" && default.is_empty();
+                (name, plain.then_some(body))
+            }
+            Definition::Def { name, params, body } => {
+                let def = format!("\\def{name}{params}{{{}}}", self.rewrite(body));
+                self.definitions.borrow_mut().push_str(&def);
+                (name, params.is_empty().then_some(body))
+            }
+            Definition::Let { name, token } => {
+                let def = format!("\\let{name}={token}");
+                self.definitions.borrow_mut().push_str(&def);
+                (name, None)
+            }
+        };
+        self.defined.borrow_mut().insert(name.to_string());
+        let mut declared = self.declared.borrow_mut();
+        match body {
+            Some(body) => declared.insert(name[1..].to_string(), body.to_string()),
+            None => declared.remove(&name[1..]),
+        };
     }
 
     /// `\operatorname`'s argument set upright, as MathJax sets it, with its limits beside it, or
@@ -238,7 +462,8 @@ impl Pass {
             let Some(mark) = next.chars().next().filter(|c| matches!(c, '_' | '^')) else {
                 break;
             };
-            let Some((arg, after)) = argument(&next[1..]) else {
+            // A macro's parameter may stand here, which its use fills in.
+            let Some((arg, after)) = token_or_group(&next[1..]) else {
                 break;
             };
             out.push_str(&format!("{mark}{{{}}}", self.rewrite(arg)));

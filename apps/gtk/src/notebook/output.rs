@@ -75,7 +75,7 @@ pub struct Outputs {
     cleared: Cell<bool>,
     /// What renders a markdown output's text on a page of its own while the notebook is read.
     render: RefCell<Option<Render>>,
-    /// The operators the notebook declares, which the formulas are read after.
+    /// The definitions the notebook makes, which the formulas are read after.
     declared: Rc<RefCell<String>>,
     /// How many outputs have faded in.
     #[cfg(feature = "bench")]
@@ -110,7 +110,7 @@ struct Stream {
 impl Outputs {
     /// The place of `cell`'s outputs, a code cell's, or of the pictures a markdown cell carries,
     /// held until they are [built](Self::build), at the notebook's `zoom`, their formulas read
-    /// after the operators it has `declared`.
+    /// after the definitions it has `declared`.
     pub fn new(cell: &NotebookCell, zoom: Rc<Cell<f64>>, declared: Rc<RefCell<String>>) -> Outputs {
         let shapes: Vec<Shape> = match cell.kind() {
             Kind::Code => cell.outputs().iter().map(shape).collect(),
@@ -181,7 +181,7 @@ impl Outputs {
         Some(page)
     }
 
-    /// The operators the notebook declares changed: each markdown output's page rendered again
+    /// The definitions the notebook makes changed: each markdown output's page rendered again
     /// after them, `rel` the notebook, and each LaTeX output whose MathML they change typeset
     /// again in its place.
     pub fn redeclare(&self, rel: &str) {
@@ -596,7 +596,7 @@ impl Outputs {
         self.keep(Part::Latex(latex.to_string(), mathml));
     }
 
-    /// `latex`'s MathML, read after the operators the notebook declares; `None` where it does not
+    /// `latex`'s MathML, read after the definitions the notebook makes; `None` where it does not
     /// parse.
     fn mathml(&self, latex: &str) -> Option<String> {
         let (tex, display) = core::tex(latex);

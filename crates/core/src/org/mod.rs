@@ -18,7 +18,7 @@ mod task;
 
 pub use from_html::from_html;
 pub use links::{link, path_link_keys, rewrite_moved};
-pub use page::{page, to_html, to_html_file};
+pub use page::{math_errors, page, to_html, to_html_file};
 pub use search::{Search, file_line};
 pub use table::table_key;
 pub use task::{click_box, toggle_task};

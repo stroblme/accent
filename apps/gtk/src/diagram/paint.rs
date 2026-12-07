@@ -61,7 +61,7 @@ pub struct Cache {
     svg: Cell<bool>,
     /// Whether a raster picture goes in at its own pixels, for a PDF or an SVG to scale.
     own_pixels: Cell<bool>,
-    /// The operators the display list's formulas declare, which each of them is read after
+    /// The definitions the display list's formulas make, which each of them is read after
     /// (`accent_core::markdown::declarations`): the page is MathJax's page.
     declared: RefCell<Option<Rc<str>>>,
 }
@@ -108,7 +108,7 @@ impl Cache {
         self.waiting.get()
     }
 
-    /// Read the operators the formulas of `prims`, the display list on screen, declare, unless
+    /// Read the definitions the formulas of `prims`, the display list on screen, make, unless
     /// they are known; called before its prims are painted.
     pub fn declare(&self, prims: &[Prim]) {
         if self.declared.borrow().is_some() {
