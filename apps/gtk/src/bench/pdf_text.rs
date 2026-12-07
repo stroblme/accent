@@ -86,8 +86,8 @@ pub(super) fn bench_pdf_text(app: &Rc<App>, rel: &str) {
         glib::timeout_future(Duration::from_secs(1)).await;
         println!("bench text tool {}", pdf.ring().state());
         // Placed by the mouse with a pen on the seat, which leaves the mouse only the tools that
-        // draw nothing: its box and caret show before anything is typed, the pointer at its
-        // bottom left. `foot` is that corner less the pointer, in pixels.
+        // draw nothing: its box and caret show before anything is typed, its left edge and its
+        // first line's middle on the pointer. `middle` is that point less the pointer, in pixels.
         reader.bench_stylus(true);
         let pointer = (w * 0.3, h * 0.3);
         super::git::xtest(&format!(
@@ -95,7 +95,7 @@ pub(super) fn bench_pdf_text(app: &Rc<App>, rel: &str) {
             click(on_screen(pointer.0, pointer.1))
         ))
         .await;
-        let foot = || {
+        let middle = || {
             let overlay = view.parent()?.parent()?;
             let p = graphene::Point::new(pointer.0 as f32, pointer.1 as f32);
             let p = view.compute_point(&overlay, &p)?;
@@ -103,25 +103,25 @@ pub(super) fn bench_pdf_text(app: &Rc<App>, rel: &str) {
             Some(format!(
                 "{:.0},{:.0}",
                 at.x - f64::from(p.x()),
-                at.y + at.h - f64::from(p.y())
+                at.y + at.h / 2.0 - f64::from(p.y())
             ))
         };
         println!(
-            "bench text placed {} foot={:?} cursor={}",
+            "bench text placed {} middle={:?} cursor={}",
             editing(&pdf),
-            foot(),
+            middle(),
             pdf.typing_cursor()
         );
         picture(&view, "text-placed.png");
         reader.bench_stylus(false);
         // A size picked on the ring sets the box open, which keeps the keyboard and its first
-        // line on the pointer.
+        // line's middle on the pointer.
         let large = super::pdf_draw::press(&app, pdf.ring().widget(), "Large Text").await;
         glib::timeout_future(Duration::from_millis(300)).await;
         println!(
-            "bench text sized pressed={large} {} foot={:?}",
+            "bench text sized pressed={large} {} middle={:?}",
             editing(&pdf),
-            foot()
+            middle()
         );
         // Typed with Return for a second line and finished with Ctrl+Return; what Helvetica
         // cannot set refused as it is typed.

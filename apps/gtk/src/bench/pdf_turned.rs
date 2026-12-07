@@ -118,7 +118,7 @@ pub(super) fn bench_pdf_turned(app: &Rc<App>) {
         println!("bench turned stroke under={under} drawn={drawn}");
         println!("bench turned stroke_ends {ends:?}");
 
-        // A click opens a box whose bottom left is the click.
+        // A click opens a box with its left edge and its first line's middle on the click.
         let click = (150.0, 60.0);
         app.pdf_mode(pdfview::Mode::Text);
         glib::timeout_future(Duration::from_millis(500)).await;
@@ -131,8 +131,8 @@ pub(super) fn bench_pdf_turned(app: &Rc<App>) {
         written(&app).await;
         let typed = PdfDoc::open(&path).and_then(|d| d.texts(0)).ok();
         let bounds = typed.and_then(|t| Some(t.first()?.bounds));
-        let under = bounds.is_some_and(|b| near((b.left, b.bottom), click));
         let middle = |b: Rect| ((b.left + b.right) / 2.0, (b.top + b.bottom) / 2.0);
+        let under = bounds.is_some_and(|b| near((b.left, middle(b).1), click));
         let drawn = bounds.is_some_and(|b| inked(&path, middle(b)));
         println!("bench turned typed under={under} drawn={drawn}");
         println!("bench turned typed_bounds {bounds:?}");

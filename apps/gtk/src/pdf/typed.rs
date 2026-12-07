@@ -25,10 +25,17 @@ pub struct Typing {
     was: TextStyle,
 }
 
-/// How tall a box of one line is at `size`: a new text's box stands that tall over the pointer,
-/// which is its bottom left, so its first line sits on the pointer.
+/// How tall a box of one line is at `size`.
 fn one_line(size: f32) -> f32 {
     (pdf::LEADING + 2.0 * pdf::PADDING) * size
+}
+
+/// Where a new text's box stands for a click at `at`: a line tall, its left edge on the click and
+/// its first line's middle too, where the Text tool's I-beam has its middle, so the text comes up
+/// round the pointer rather than above it.
+fn new_box(at: (f32, f32), size: f32) -> pdf::Rect {
+    let half = one_line(size) / 2.0;
+    pdf::Rect::from_corners((at.0, at.1 - half), (at.0, at.1 + half))
 }
 
 impl PdfTab {
@@ -45,9 +52,7 @@ impl PdfTab {
             // an empty text view asks for no height.
             None => {
                 let style = self.view.text_style();
-                let top = (at.0, at.1 - one_line(style.size));
-                let place = pdf::Rect::from_corners(top, at);
-                (None, String::new(), place, style)
+                (None, String::new(), new_box(at, style.size), style)
             }
         };
         let theme = self.view.theme();
@@ -102,8 +107,8 @@ impl PdfTab {
     }
 
     /// A size or a colour picked on the ring for the Text tool: set into the text open, if one is.
-    /// A new one keeps its first line on the pointer, and one of ours its corner, where the page
-    /// shows it until it is written.
+    /// A new one keeps its first line's middle on the pointer, and one of ours its corner, where
+    /// the page shows it until it is written.
     pub(super) fn restyle_text(&self, choice: Choice) {
         let Some(editor) = self.typing.borrow().clone() else {
             return;
@@ -119,9 +124,10 @@ impl PdfTab {
         };
         editor.target.style.set(style);
         let mut place = editor.place.get();
+        // A new box is a line tall until it is written, so its middle is its first line's.
         if editor.target.id.is_none() {
             let h = f64::from(one_line(style.size));
-            (place.y, place.h) = (place.y + place.h - h, h);
+            (place.y, place.h) = (place.y + (place.h - h) / 2.0, h);
         }
         let ink = super::view::shown(style.rgb, self.view.theme());
         editor.restyle(place, f64::from(style.size), ink);
@@ -317,5 +323,21 @@ impl PdfTab {
         if let Some(editor) = self.typing.borrow().as_ref() {
             editor.type_text(text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_text_has_its_first_lines_middle_on_the_click() {
+        let size = 12.0;
+        let place = new_box((100.0, 200.0), size);
+        assert_eq!(place.left, 100.0);
+        assert!((place.height() - one_line(size)).abs() < 1e-4);
+        // Below the box's padding, half the line's leading down.
+        let middle = place.top + (pdf::PADDING + pdf::LEADING / 2.0) * size;
+        assert!((middle - 200.0).abs() < 1e-4, "{middle}");
     }
 }
