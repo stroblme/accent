@@ -175,7 +175,8 @@ impl Svg {
     /// Paint the picture at `dest` (content coordinates), the part of it inside `cell`, as a PNG
     /// takes it: drawn at the PNG's `device` pixels per content unit on whole ones, as the canvas
     /// draws it, since cairo puts a recording of its vectors too low at such a scale (ISSUES.md).
-    /// `base`, the picture as decoded, where that would pass [`MOST`].
+    /// A part that would take more than [`MOST`] is drawn at as many pixels as that holds and
+    /// enlarged, and `base`, the picture as decoded, stands in where librsvg draws nothing.
     pub fn at_pixels(
         &self,
         snapshot: &gtk::Snapshot,
@@ -184,18 +185,19 @@ impl Svg {
         cell: &Rect,
         device: f64,
     ) {
-        let pixels = |r: &Rect| Rect::new(r.x * device, r.y * device, r.w * device, r.h * device);
-        let whole = pixels(dest);
-        let Some(part) = clip(&whole, &pixels(cell)) else {
+        let Some(shown) = clip(dest, cell) else {
             return;
         };
+        let fewer = (MOST / (shown.w * shown.h * device * device)).sqrt();
+        let device = device * fewer.min(1.0);
+        let pixels = |r: &Rect| Rect::new(r.x * device, r.y * device, r.w * device, r.h * device);
+        let whole = pixels(dest);
         let want = Want {
             size: (whole.w, whole.h),
             origin: (whole.x, whole.y),
-            part: outward(&part),
+            part: outward(&pixels(&shown)),
         };
-        let drawn = (want.pixels() <= MOST).then(|| render(&self.text, self.own, want));
-        match drawn.flatten() {
+        match render(&self.text, self.own, want) {
             Some(texture) => {
                 let p = want.part;
                 let at = Rect::new(p.x / device, p.y / device, p.w / device, p.h / device);
