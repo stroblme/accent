@@ -837,6 +837,20 @@ drill_paper() {
 		'bench paper export pages=true seen=["Exporting paper-drill.pdf…", "Exporting paper-drill.pdf… n/m pages", ""] said=Some("Exported paper-drill.pdf")'
 }
 
+# A notebook's PDF through its tab's Export as PDF…, read back with pdfium: core's analysis fixture's
+# markdown, code and every kind of output it holds on paper, its pictures as pictures, and its
+# execution counts and raw cell left out (DESIGN.md, Notebook).
+drill_notebook_paper() {
+	test -e "$pdfium" || { echo "SKIPPED the notebook paper drill: no libpdfium"; return 0; }
+	mkdir -p "$vault/Notebooks" "$XDG_CONFIG_HOME/accent"
+	cp "$repo/crates/core/tests/fixtures/notebook/analysis.ipynb" "$vault/Notebooks/"
+	echo 'paper_size = "a4"' >"$XDG_CONFIG_HOME/accent/config.toml"
+	launch 120 ACCENT_BENCH_NOTEBOOK_PAPER=Notebooks/analysis.ipynb >"$dir/notebook-paper"
+	grep '^bench notebook_paper time' "$dir/notebook-paper"
+	has "$dir/notebook-paper" \
+		'bench notebook_paper rel="Notebooks/analysis.ipynb" pages=true title=true outline=["Readout analysis"] rasters=2 missing=[] stray=[] said=Some("Exported Notebooks_analysis.ipynb.pdf")'
+}
+
 # A picture in a diagram's PDF as pdfium draws it at 72, 99, 150 and 300 dpi, with no seam around
 # its box darker than the paper.
 drill_diagram_edges() {

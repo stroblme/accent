@@ -44,6 +44,7 @@ mod native;
 mod notebook;
 mod notebook_debug;
 mod notebook_lsp;
+mod notebook_paper;
 mod opens;
 mod outline;
 mod panes;
@@ -533,6 +534,8 @@ use user_commands::bench_commands;
 ///   off: a notebook's cell buttons, add strips, new cell and outputs, a Files-tree folder's arrow
 ///   and children and no turn while it scrolls, a progress bar and a Git spinner
 ///   (`motion::bench_motion`). Inserts a cell: a scratch vault under `/tmp`.
+/// - `ACCENT_BENCH_NOTEBOOK_PAPER=<rel>,…`: each notebook's PDF through its tab's Export as PDF…,
+///   read back (`notebook_paper::bench_notebook_paper`).
 /// - `ACCENT_BENCH_NOTEBOOK_LSP=<ipynb>,<marimo .py>`: notebooks it writes, their code cells
 ///   answered by `build-aux/fake-lsp.py --notebook` (`notebook_lsp::bench_notebook_lsp`). Saves:
 ///   a scratch vault under `/tmp`.
@@ -577,6 +580,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
     }
     if let Ok(arg) = std::env::var("ACCENT_BENCH_PAPER") {
         return paper::bench_paper(app, &arg);
+    }
+    if let Ok(rels) = std::env::var("ACCENT_BENCH_NOTEBOOK_PAPER") {
+        return notebook_paper::bench_notebook_paper(app, &rels);
     }
     if std::env::var_os("ACCENT_BENCH_ANIMATION").is_some() {
         return animation::bench_animation(app);
