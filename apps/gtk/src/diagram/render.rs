@@ -23,7 +23,7 @@ const PNG_SCALE: f64 = 2.0;
 
 /// Render detail in content units per page unit: GSK's cairo path rasterizes a scaled picture at
 /// this resolution, whatever the output's scale, so a PDF and an SVG take a raster picture at its
-/// own pixels instead (`paint::Cache::set_own_pixels`).
+/// own pixels instead, and a PNG an SVG picture at the PNG's (`paint::Cache::set_out`).
 const DETAIL: f64 = 3.0;
 
 /// What of a page goes out, as draw.io's export takes it by default.
@@ -37,7 +37,7 @@ pub enum Area {
 }
 
 /// What a page goes out as, which says the pixels its lines are put on whole ones of
-/// (`Frame::pixels`), and whether as draw.io's SVG export puts them (`Cache::set_svg`).
+/// (`Frame::pixels`), and whether as draw.io's SVG export puts them (`Cache::set_out`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Out {
     /// A PDF or a printout, a pixel a unit, as draw.io's browser draws the page it prints.
@@ -135,13 +135,11 @@ pub async fn draw(
     cache.declare(&scene.prims);
     cache.set_web(pictures.web);
     cache.set_files(pictures.files.cloned());
-    cache.set_vectors(true);
+    cache.set_out(out);
     let pixels = match out {
         Out::Pdf | Out::Svg => 1.0,
         Out::Png(pixels) => pixels,
     };
-    cache.set_svg(out == Out::Svg);
-    cache.set_own_pixels(matches!(out, Out::Pdf | Out::Svg));
     let frame = Frame {
         scale: DETAIL,
         pixels,

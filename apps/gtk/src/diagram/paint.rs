@@ -19,6 +19,7 @@ use gtk::{cairo, gdk, glib, graphene, gsk, pango};
 
 use super::files::{Files, is_file};
 use super::geometry::Frame;
+use super::render::Out;
 use super::sharp::{self, Canvas, Svg, Want};
 use crate::theme::gsk_matrix;
 use crate::{math, theme};
@@ -55,12 +56,10 @@ pub struct Cache {
     canvas: Cell<Option<Canvas>>,
     /// The copies of SVG pictures the frame asked for.
     wants: RefCell<Vec<(Rc<Svg>, Want)>>,
-    /// Whether SVG pictures are drawn as vectors, as an export draws them.
-    vectors: Cell<bool>,
-    /// Whether shapes are put on whole pixels as draw.io's SVG export puts them (`Snap::offset`).
-    svg: Cell<bool>,
-    /// Whether a raster picture goes in at its own pixels, for a PDF or an SVG to scale.
-    own_pixels: Cell<bool>,
+    /// What the page goes out as, `None` on screen: a PDF and an SVG take SVG pictures as vectors
+    /// and a raster one at its own pixels, an SVG puts shapes on whole pixels as draw.io's SVG
+    /// export does (`Snap::offset`), and a PNG takes SVG pictures at its pixels.
+    out: Cell<Option<Out>>,
     /// The definitions the display list's formulas make, which each of them is read after
     /// (`accent_core::markdown::declarations`): the page is MathJax's page.
     declared: RefCell<Option<Rc<str>>>,
@@ -143,9 +142,7 @@ impl Cache {
             files: self.files.clone(),
             canvas: Cell::default(),
             wants: RefCell::default(),
-            vectors: self.vectors.clone(),
-            svg: self.svg.clone(),
-            own_pixels: self.own_pixels.clone(),
+            out: self.out.clone(),
             declared: self.declared.clone(),
         }
     }
@@ -195,24 +192,15 @@ impl Cache {
         keys.values().flatten().filter(drawn).count()
     }
 
-    /// Draw SVG pictures as vectors, as an export does.
-    pub fn set_vectors(&self, on: bool) {
-        self.vectors.set(on);
-    }
-
-    /// Put shapes on whole pixels as draw.io's SVG export does, only those with a line.
-    pub fn set_svg(&self, on: bool) {
-        self.svg.set(on);
-    }
-
-    /// Put a raster picture in at its own pixels ([`own_pixels`]), as a PDF and an SVG take it.
-    pub fn set_own_pixels(&self, on: bool) {
-        self.own_pixels.set(on);
+    /// Paint the page as it goes `out` rather than for the screen.
+    pub fn set_out(&self, out: Out) {
+        self.out.set(Some(out));
     }
 
     /// How far right and down `snap` puts its shape on `frame`'s whole pixels, in content units.
     fn over(&self, snap: Option<Snap>, frame: &Frame) -> f64 {
-        let over = snap.map_or(0.0, |s| s.offset(frame.pixels, self.svg.get()));
+        let svg = self.out.get() == Some(Out::Svg);
+        let over = snap.map_or(0.0, |s| s.offset(frame.pixels, svg));
         over * frame.scale / frame.pixels
     }
 
@@ -746,11 +734,14 @@ pub fn prim(
                             ));
                         }
                         tint.picture(|| p.document()).under(snapshot, || {
-                            match (&p.svg, cache.canvas.get()) {
-                                (Some(svg), _) if cache.vectors.get() => {
+                            match (&p.svg, cache.out.get(), cache.canvas.get()) {
+                                (Some(svg), Some(Out::Pdf | Out::Svg), _) => {
                                     svg.vectors(&snapshot.append_cairo(&grect(&dest)), &dest)
                                 }
-                                (Some(svg), Some(canvas)) => {
+                                (Some(svg), Some(Out::Png(pixels)), _) => {
+                                    svg.at_pixels(snapshot, t, &dest, &r, pixels / frame.scale)
+                                }
+                                (Some(svg), _, Some(canvas)) => {
                                     let flips = (*flip_h, *flip_v);
                                     let need = sharp::want(&dest, *rotation, flips, &canvas);
                                     if svg.paint(snapshot, t, &dest, need, canvas.frame)
@@ -759,7 +750,7 @@ pub fn prim(
                                         cache.wants.borrow_mut().push((svg.clone(), want));
                                     }
                                 }
-                                (None, _) if cache.own_pixels.get() => {
+                                (None, Some(Out::Pdf | Out::Svg), _) => {
                                     own_pixels(&snapshot.append_cairo(&grect(&dest)), t, &dest)
                                 }
                                 _ => snapshot.append_scaled_texture(

@@ -1,7 +1,8 @@
 //! An SVG picture drawn by librsvg at the size it is shown. The canvas draws a texture of the
 //! part on screen at the display's pixels, rendered on a worker once the view has settled
 //! (`zoom::ZOOM_SETTLE`), the copy before scaled or the picture as decoded (`paint::Picture`)
-//! showing meanwhile, so a frame only ever draws textures. An export draws it as vectors.
+//! showing meanwhile, so a frame only ever draws textures. A PDF and an SVG draw it as vectors,
+//! a PNG as a texture at its own pixels.
 //! A picture of any kind is decoded on a worker too, the first time the canvas or the Outline's
 //! thumbnails paint it ([`Queue`]).
 
@@ -170,6 +171,40 @@ impl Svg {
         cr.translate(dest.x, dest.y);
         stretched(cr, &handle, self.own, (dest.w, dest.h));
     }
+
+    /// Paint the picture at `dest` (content coordinates), the part of it inside `cell`, as a PNG
+    /// takes it: drawn at the PNG's `device` pixels per content unit on whole ones, as the canvas
+    /// draws it, since cairo puts a recording of its vectors too low at such a scale (ISSUES.md).
+    /// `base`, the picture as decoded, where that would pass [`MOST`].
+    pub fn at_pixels(
+        &self,
+        snapshot: &gtk::Snapshot,
+        base: &gdk::Texture,
+        dest: &Rect,
+        cell: &Rect,
+        device: f64,
+    ) {
+        let pixels = |r: &Rect| Rect::new(r.x * device, r.y * device, r.w * device, r.h * device);
+        let whole = pixels(dest);
+        let Some(part) = clip(&whole, &pixels(cell)) else {
+            return;
+        };
+        let want = Want {
+            size: (whole.w, whole.h),
+            origin: (whole.x, whole.y),
+            part: outward(&part),
+        };
+        let drawn = (want.pixels() <= MOST).then(|| render(&self.text, self.own, want));
+        match drawn.flatten() {
+            Some(texture) => {
+                let p = want.part;
+                let at = Rect::new(p.x / device, p.y / device, p.w / device, p.h / device);
+                // Not scaled: a scaled texture is drawn at the page's detail first.
+                snapshot.append_texture(&texture, &grect(&at));
+            }
+            None => snapshot.append_scaled_texture(base, gsk::ScalingFilter::Linear, &grect(dest)),
+        }
+    }
 }
 
 /// The canvas's frames and the copies they asked for, drawn on a worker once they have asked
@@ -327,7 +362,7 @@ pub fn want(
     (want.pixels() <= MOST).then_some((want, seen))
 }
 
-/// `text` drawn as `want` asks, on a worker: its part of the box at device pixels.
+/// `text` drawn as `want` asks, on any thread: its part of the box at device pixels.
 pub fn render(text: &glib::Bytes, own: (f64, f64), want: Want) -> Option<gdk::Texture> {
     let handle = librsvg_rebind::Handle::from_data(text).ok()?;
     let (w, h) = (want.part.w as i32, want.part.h as i32);

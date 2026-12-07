@@ -1633,6 +1633,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - The canvas and the Outline's thumbnails decode a picture on a worker the first time either shows it, once for both, one picture after another, with its dashed box showing until it lands, so a page of many pictures, or one scrolled into view, shows without waiting for them.
   An export, a printout, a note's embed and a link's preview of a page decode theirs at once.
 - An SVG picture is drawn by librsvg, the system's, at the size it is shown on the display, on a worker once the zoom and the scroll have been left alone for 300 ms, while the drawing before is scaled to fit, so a frame only draws textures and a drag keeps its frame rate.
+  A PNG export draws it the same way at the PNG's own pixels, since cairo replays its vectors there too low by a share of their distance from the page's top.
   A picture larger than the view is drawn where it is on screen and half a view round it, so it is sharp at any zoom, while a turned one is drawn whole up to 16 megapixels, past which a deeper zoom enlarges the drawing it has.
   The pictures on screen hold at most 64 megapixels of drawings together, and a picture leaving the screen lets its drawing go.
 - A picture a diagram links from the web (`image=https://…`) is its dashed box until the reader says so: a banner on the tab, "This diagram links images from the web", offers Load, and the answer is kept for that file in the vault's session (`web_images`), never in the diagram.
