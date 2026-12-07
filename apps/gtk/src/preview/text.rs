@@ -79,7 +79,7 @@ pub(super) struct Tags {
 }
 
 /// The share of the font size a code block's text is set at, as the stylesheet's `pre`.
-const MONO: f64 = 0.92;
+pub(super) const MONO: f64 = 0.92;
 /// The room inside a code block's box around its text, in pixels, as the stylesheet's `pre`.
 pub(super) const PAD: i32 = 12;
 
@@ -1278,6 +1278,7 @@ impl Writer<'_> {
             }
             Node::Anchor(name) => self.facts.ids.push((name.clone(), self.offset())),
             Node::Conflict | Node::ConflictEnd => self.newline(),
+            Node::Output(output) => super::notebook::output(self, output),
             Node::Side { side, label, at } => {
                 let (body, caption) = &tags.sides[match side {
                     Side::Current => 0,

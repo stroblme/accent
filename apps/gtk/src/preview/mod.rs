@@ -11,6 +11,7 @@ mod code;
 mod figure;
 mod find;
 mod formula;
+mod notebook;
 mod saved;
 mod sheet;
 mod table;
@@ -30,12 +31,13 @@ use crate::editor::{self, Flavour};
 use accent_core::config::Config;
 use accent_core::markdown::{self, Block, Click, Node};
 use accent_core::note::Syntax;
+use accent_core::notebook::Notebook;
 use accent_core::search::Options;
 use find::Find;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use pulldown_cmark::{Event, Tag as Cm};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -115,9 +117,14 @@ fn lay(rel: &str, text: &str, declared: &str) -> Vec<Laid> {
     if PANIC.load(std::sync::atomic::Ordering::Relaxed) {
         panic!("a panic the drill asked for");
     }
-    let mut numbers: HashMap<String, usize> = HashMap::new();
     let mut blocks = Syntax::of(rel).page(text);
     markdown::declare(&mut blocks, declared);
+    numbered(blocks)
+}
+
+/// `blocks` with the footnote numbers each shows.
+fn numbered(blocks: Vec<Block<'_>>) -> Vec<Laid> {
+    let mut numbers: HashMap<String, usize> = HashMap::new();
     blocks
         .into_iter()
         .map(|block| {
@@ -203,6 +210,8 @@ struct Page {
     waiting: RefCell<VecDeque<(gtk::TextChildAnchor, gtk::Widget)>>,
     /// What a sheet ([`Preview::sheet`]) keeps; `None` for a page on screen.
     sheet: Option<sheet::Sheet>,
+    /// The tags of a notebook's outputs, on a sheet the notebook is written on.
+    outputs: OnceCell<notebook::Tags>,
     #[cfg(feature = "bench")]
     patched: Cell<(usize, usize)>,
 }
@@ -366,6 +375,7 @@ impl Page {
             defer: Cell::new(false),
             waiting: RefCell::default(),
             sheet,
+            outputs: OnceCell::new(),
             #[cfg(feature = "bench")]
             patched: Cell::default(),
         });
@@ -453,6 +463,11 @@ impl Preview {
     /// definitions that page makes ([`markdown::declarations`]): a notebook's cell.
     pub fn render_after(&self, rel: &str, text: &str, declared: &str) {
         self.page.render(rel, text, declared);
+    }
+
+    /// Put the notebook at `rel` up whole on a sheet, as its paper shows it (`export::paper`).
+    pub(crate) fn render_notebook(&self, rel: &str, notebook: Notebook) {
+        self.page.render_notebook(rel, notebook);
     }
 
     /// Bring source line `line` (1-based) to the top: the start of the element it is in; the
@@ -720,14 +735,30 @@ impl Page {
         let source: Rc<str> = text.into();
         *self.note.borrow_mut() = (rel.to_string(), source.clone());
         self.declared.replace(declared.into());
+        let (rel, text, declared) = (rel.to_string(), text.to_string(), declared.to_string());
+        self.lay_out(another, source, move || lay(&rel, &text, &declared));
+    }
+
+    /// A notebook's page on a sheet: its cells' blocks (`Notebook::page`), as another note.
+    fn render_notebook(self: &Rc<Self>, rel: &str, notebook: Notebook) {
+        *self.note.borrow_mut() = (rel.to_string(), "".into());
+        self.lay_out(true, "".into(), move || numbered(notebook.page()));
+    }
+
+    /// The blocks `lay` makes on a worker put up as `source`'s: written afresh for `another`
+    /// note, else patched over what is shown.
+    fn lay_out(
+        self: &Rc<Self>,
+        another: bool,
+        source: Rc<str>,
+        lay: impl FnOnce() -> Vec<Laid> + Send + 'static,
+    ) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         self.settled.set(false);
-        let (rel, text, declared) = (rel.to_string(), text.to_string(), declared.to_string());
         let page = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let laid =
-                crate::work::caught("preview page", move || lay(&rel, &text, &declared)).await;
+            let laid = crate::work::caught("preview page", lay).await;
             let Some(page) = page.upgrade() else {
                 return;
             };

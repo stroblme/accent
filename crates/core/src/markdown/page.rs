@@ -128,6 +128,9 @@ pub enum Node<'a> {
         query: String,
         limit: usize,
     },
+    /// A notebook's output, or a picture a markdown cell carries, as the notebook stores it: what
+    /// a notebook's page on paper holds ([`crate::notebook::Notebook::page`]), never a note's.
+    Output(Box<crate::notebook::output::Output>),
 }
 
 /// The rows a saved search lists unless its block says (`limit=N`), and the most it may ask for.
@@ -197,6 +200,7 @@ impl Node<'_> {
             Node::SideEnd => Node::SideEnd,
             Node::ConflictEnd => Node::ConflictEnd,
             Node::SavedSearch { query, limit } => Node::SavedSearch { query, limit },
+            Node::Output(output) => Node::Output(output),
         }
     }
 

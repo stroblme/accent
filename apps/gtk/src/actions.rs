@@ -1379,8 +1379,7 @@ pub const PRINTS: [&str; 5] = [
 /// offers for the tab in front.
 pub fn print_actions(kind: Option<Kind>) -> &'static [&'static str] {
     match kind {
-        Some(Kind::Note) => &["win.print", "win.export-pdf", "win.export-html"],
-        Some(Kind::Notebook) => &["win.print", "win.export-html"],
+        Some(Kind::Note | Kind::Notebook) => &["win.print", "win.export-pdf", "win.export-html"],
         Some(Kind::Pdf) => &["win.print", "win.export-pdf"],
         Some(Kind::Diagram) => &[
             "win.print",

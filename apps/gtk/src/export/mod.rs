@@ -1,9 +1,9 @@
 //! Print… and Export as… for whichever tab the menu acts on, and what their kinds share.
 //!
-//! A note goes out as its own paper ([`paper`]): Export as PDF… writes it, and Print… hands the
-//! same PDF to the print dialog. A note or a notebook goes out as its HTML page ([`html`]) too:
-//! Export as HTML… writes it, and a notebook's Print… opens it in the system browser, whose print
-//! dialog prints it. PDF and diagram tabs use their own export modules.
+//! A note or a notebook goes out as its own paper ([`paper`]): Export as PDF… writes it, and
+//! Print… hands the same PDF to the print dialog. Either goes out as its HTML page ([`html`]) too:
+//! Export as HTML… writes it, and Open in Browser opens it in the system browser. PDF and diagram
+//! tabs use their own export modules.
 
 use super::*;
 use crate::work::Slices;
@@ -60,20 +60,17 @@ impl App {
         }
     }
 
-    /// Print `doc`: a note's paper goes to the print dialog, a notebook opens in the system
-    /// browser, which prints it, a PDF and a diagram go through their tabs' print dialogs; any
-    /// other tab does nothing, as Save As does.
+    /// Print `doc`: a note's or a notebook's paper goes to the print dialog, a PDF and a diagram
+    /// go through their tabs' print dialogs; any other tab does nothing, as Save As does.
     fn print_doc(self: &Rc<Self>, doc: &Doc) {
         match doc {
             Doc::Pdf(pdf) => pdf::export::print(self, pdf),
             Doc::Diagram(tab) => diagram::export::print(self, tab),
-            doc => match Paper::of(doc) {
-                Some(paper) if paper.note().is_some() => self.print_paper(paper),
-                Some(paper) => {
-                    self.open_in_browser(paper, Some("Opened in your browser. Print from there"))
+            doc => {
+                if let Some(paper) = Paper::of(doc) {
+                    self.print_paper(paper)
                 }
-                None => {}
-            },
+            }
         }
     }
 
@@ -91,11 +88,10 @@ impl App {
         self.open_path(key);
     }
 
-    /// Open in Browser: the note or notebook the menu acts on, as a notebook's Print… opens it;
-    /// any other tab does nothing.
+    /// Open in Browser: the note or notebook the menu acts on; any other tab does nothing.
     pub(crate) fn browse(self: &Rc<Self>) {
         if let Some(paper) = self.menu_doc().as_ref().and_then(Paper::of) {
-            self.open_in_browser(paper, None);
+            self.open_in_browser(paper);
         }
     }
 
@@ -107,7 +103,7 @@ impl App {
     }
 
     /// Choose a local destination and export `doc` in the supported format.
-    /// Notes support PDF and HTML, notebooks HTML, PDFs PDF, and diagrams PDF/PNG/SVG; other kinds
+    /// Notes and notebooks support PDF and HTML, PDFs PDF, and diagrams PDF/PNG/SVG; other kinds
     /// cannot export.
     fn export_doc(self: &Rc<Self>, doc: Doc, to: Export) {
         if printable(&doc).is_none() {
@@ -125,7 +121,7 @@ impl App {
         };
         let name = match (to, &doc) {
             (Export::Html, Doc::Text(_) | Doc::Notebook(_)) => format!("{stem}.html"),
-            (Export::Pdf, Doc::Text(_)) => format!("{stem}.pdf"),
+            (Export::Pdf, Doc::Text(_) | Doc::Notebook(_)) => format!("{stem}.pdf"),
             (Export::Pdf, Doc::Pdf(_)) => format!("{stem} (exported).pdf"),
             (_, Doc::Diagram(tab)) => match diagram::export::offered_name(tab, to) {
                 Some(name) => name,
@@ -159,7 +155,7 @@ impl App {
                         app.html_to(paper, dest)
                     }
                 }
-                (doc @ Doc::Text(_), Export::Pdf) => {
+                (doc @ (Doc::Text(_) | Doc::Notebook(_)), Export::Pdf) => {
                     if let Some(paper) = Paper::of(&doc) {
                         app.pdf_to(paper, dest)
                     }

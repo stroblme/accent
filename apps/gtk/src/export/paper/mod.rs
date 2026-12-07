@@ -1,5 +1,5 @@
-//! A note's own paper (DESIGN.md, Preview): its sheet, the preview's page written for
-//! paper and never shown (`preview::Preview::sheet`), typeset into Pango layouts as GtkTextView
+//! A note's own paper (DESIGN.md, Preview), and a notebook's (Notebook): its sheet, the preview's
+//! page written for paper and never shown (`preview::Preview::sheet`), typeset into Pango layouts as GtkTextView
 //! would lay it out ([`typeset`], [`table`]), cut into pages by the printout's rules
 //! ([`paginate`]) and drawn with cairo into a PDF ([`draw`]), its text kept as text, its links,
 //! anchors and headings the PDF's links, destinations and outline. Export as PDF… writes it,
@@ -17,6 +17,7 @@ use crate::App;
 use crate::preview::{Kind, Preview, Room, Wiring};
 use crate::work::Slices;
 use accent_core::note::Syntax;
+use accent_core::notebook::Notebook;
 use gtk::{cairo, gdk, gio, glib};
 use paginate::{Group, Keep, Unit};
 use std::collections::HashMap;
@@ -99,7 +100,8 @@ pub(crate) struct Note<'a> {
 }
 
 impl App {
-    /// Export as PDF…, once the chooser has answered: the note's paper written to `dest`.
+    /// Export as PDF…, once the chooser has answered: the note's or the notebook's paper written
+    /// to `dest`.
     pub(crate) fn pdf_to(self: &Rc<Self>, paper: Paper, dest: PathBuf) {
         let name = dest_name(&dest);
         let app = self.clone();
@@ -114,17 +116,15 @@ impl App {
         );
     }
 
-    /// Print… over a note: its paper made as Export as PDF… makes it, in the cache under its
-    /// name, and handed to the print dialog as a PDF's tab hands its copy (`pdf::export::print`).
-    /// The copy goes once the dialog is done with it.
+    /// Print… over a note or a notebook: its paper made as Export as PDF… makes it, in the cache
+    /// under its name, and handed to the print dialog as a PDF's tab hands its copy
+    /// (`pdf::export::print`). The copy goes once the dialog is done with it.
     pub(crate) fn print_paper(self: &Rc<Self>, paper: Paper) {
-        let rel = paper.note().map_or_else(String::new, |n| n.rel.to_string());
-        let name = crate::doc::file_name(&rel).to_string();
-        let stem = std::path::Path::new(&name).file_stem().unwrap_or_default();
+        let name = crate::doc::file_name(paper.rel()).to_string();
         let file = glib::user_cache_dir()
             .join("accent")
             .join("print")
-            .join(format!("{}.pdf", stem.to_string_lossy()));
+            .join(format!("{}.pdf", stem(paper.rel())));
         let app = self.clone();
         self.busy_with(
             format!("Printing {name}…"),
@@ -157,22 +157,45 @@ impl App {
         paper: &Paper,
         job: &Job,
     ) -> Result<Vec<u8>, String> {
-        let note = paper.note().ok_or("a notebook exports as HTML")?;
         let (font, setup) = {
             let config = self.config.borrow();
             (config.preview_font.clone(), page_setup(&config))
         };
         let slices = job.slices();
         let told = |done, total| job.pages(done, total);
-        pdf(
-            note,
-            &self.preview_wiring(),
+        let wiring = self.preview_wiring();
+        pdf_of(
+            paper.source(),
+            &wiring,
             font.as_deref(),
             &setup,
             &slices,
             told,
         )
         .await
+    }
+}
+
+/// What a sheet is written from: a note, or the notebook at a path.
+pub(crate) enum Source<'a> {
+    Note(Note<'a>),
+    Notebook(&'a str, &'a Notebook),
+}
+
+/// `source`'s PDF: a note's ([`pdf`]) or a notebook's ([`notebook_pdf`]).
+pub(crate) async fn pdf_of(
+    source: Source<'_>,
+    wiring: &Wiring,
+    font: Option<&str>,
+    setup: &gtk::PageSetup,
+    slices: &Slices,
+    told: impl Fn(usize, usize),
+) -> Result<Vec<u8>, String> {
+    match source {
+        Source::Note(note) => pdf(note, wiring, font, setup, slices, told).await,
+        Source::Notebook(rel, nb) => {
+            notebook_pdf(rel, nb.clone(), wiring, font, setup, slices, told).await
+        }
     }
 }
 
@@ -192,6 +215,24 @@ pub(crate) async fn pdf(
     let pages = paginate::paginate(&set.groups, sheet.height);
     let title = title(&note).await;
     write(&set, &pages, &sheet, &title, slices, told).await
+}
+
+/// `notebook`, the one at `rel`, as a PDF, as [`pdf`] makes a note's: its cells one after another
+/// as `Notebook::page` has them, its title its file's stem.
+async fn notebook_pdf(
+    rel: &str,
+    notebook: Notebook,
+    wiring: &Wiring,
+    font: Option<&str>,
+    setup: &gtk::PageSetup,
+    slices: &Slices,
+    told: impl Fn(usize, usize),
+) -> Result<Vec<u8>, String> {
+    let sheet = Sheet::of(setup);
+    let put = |preview: &Preview| preview.render_notebook(rel, notebook);
+    let set = typeset_sheet(put, wiring, font, &sheet, slices).await?;
+    let pages = paginate::paginate(&set.groups, sheet.height);
+    write(&set, &pages, &sheet, &stem(rel), slices, told).await
 }
 
 /// The PDF of `set` cut into `pages` on `sheet`, called `title`.
@@ -242,10 +283,23 @@ async fn typeset(
     sheet: &Sheet,
     slices: &Slices,
 ) -> Result<Typeset, String> {
+    let put = |preview: &Preview| preview.render(note.rel, note.text);
+    typeset_sheet(put, wiring, font, sheet, slices).await
+}
+
+/// A sheet written by `put`, then each of its lines laid out in `slices`, and the groups the
+/// paginator takes made of them.
+async fn typeset_sheet(
+    put: impl FnOnce(&Preview),
+    wiring: &Wiring,
+    font: Option<&str>,
+    sheet: &Sheet,
+    slices: &Slices,
+) -> Result<Typeset, String> {
     #[cfg(feature = "bench")]
     let started = std::time::Instant::now();
     let preview = Preview::sheet(wiring, font, sheet.width as i32);
-    preview.render(note.rel, note.text);
+    put(&preview);
     preview.whole().await?;
     #[cfg(feature = "bench")]
     let written = started.elapsed().as_secs_f64() * 1e3;
@@ -317,7 +371,8 @@ async fn typeset(
 
 /// The groups the paginator places, and what each of their units is: a heading's or a
 /// caption's lines kept with what follows, a code block's and a conflict block's lines and a
-/// table's rows kept whole, a paragraph's lines kept two at either side of a cut.
+/// table's rows kept whole, a paragraph's lines and a notebook output's kept two at either side
+/// of a cut.
 fn groups(paras: &[typeset::Laid], tables: &[table::Laid]) -> (Vec<Group>, Vec<Vec<Refer>>) {
     let (mut groups, mut units) = (Vec::new(), Vec::new());
     let mut table = 0;
@@ -343,7 +398,7 @@ fn groups(paras: &[typeset::Laid], tables: &[table::Laid]) -> (Vec<Group>, Vec<V
                 table += 1;
                 p += 1;
             }
-            kind @ (Kind::Code | Kind::Conflict) => {
+            kind @ (Kind::Code | Kind::Conflict | Kind::Output) => {
                 let block = laid.para.block;
                 while let Some(next) = paras.get(p)
                     && next.para.kind == kind
@@ -356,7 +411,12 @@ fn groups(paras: &[typeset::Laid], tables: &[table::Laid]) -> (Vec<Group>, Vec<V
                         break;
                     }
                 }
-                group.keep = Keep::Whole;
+                // An output's lines are cut anywhere, two kept on either side (user decision
+                // 2026-12-07).
+                group.keep = match kind {
+                    Kind::Output => Keep::Lines,
+                    _ => Keep::Whole,
+                };
             }
             kind => {
                 lines(laid, p, &mut group, &mut refers);
@@ -431,12 +491,17 @@ fn outline_parents(levels: &[usize]) -> Vec<Option<usize>> {
 /// The PDF's title: the note's, as accent names a note, else its file's stem.
 async fn title(note: &Note<'_>) -> String {
     let (rel, text) = (note.rel.to_string(), note.text.to_string());
-    let stem = std::path::Path::new(crate::doc::file_name(&rel))
-        .file_stem()
-        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let stem = stem(&rel);
     let found =
         crate::work::off_thread("paper title", move || Syntax::of(&rel).analyze(&text).title);
     found.await.flatten().unwrap_or(stem)
+}
+
+/// The stem of the name of the file at `rel`.
+fn stem(rel: &str) -> String {
+    std::path::Path::new(crate::doc::file_name(rel))
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
 }
 
 /// `rgba` as `#rrggbb`, which Pango's markup reads.

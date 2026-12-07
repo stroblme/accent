@@ -12,6 +12,7 @@ mod html;
 mod ipynb;
 mod marimo;
 pub mod output;
+mod page;
 mod program;
 
 use std::borrow::Cow;

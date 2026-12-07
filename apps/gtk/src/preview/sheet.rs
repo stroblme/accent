@@ -50,6 +50,8 @@ pub(crate) enum Kind {
     Code,
     /// A conflict block's, as a code block's.
     Conflict,
+    /// A notebook's output text's, whose lines a page cut leaves two of on either side.
+    Output,
     /// The table [`Preview::tables`] holds at this index, alone on its line.
     Table(usize),
     Prose,
@@ -322,6 +324,7 @@ impl Iterator for Walk<'_> {
                 Kind::Heading(1 + tags.headings.iter().position(has).unwrap_or(0))
             }
             _ if has(&tags.codeblock) => Kind::Code,
+            _ if self.page.outputs.get().is_some_and(|o| has(&o.text)) => Kind::Output,
             _ if tags
                 .sides
                 .iter()

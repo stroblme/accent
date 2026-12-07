@@ -400,11 +400,7 @@ fn embedded(cr: &cairo::Context, draw: &Draw, (x, y, w, h): (f64, f64, f64, f64)
         Draw::Figure(Drawing::Raster(texture)) => {
             crate::diagram::paint::own_pixels(cr, texture, &Rect::new(x, y, w, h));
         }
-        Draw::Figure(Drawing::Svg(path)) => {
-            if let Ok(bytes) = std::fs::read(path) {
-                vectors(cr, &glib::Bytes::from_owned(bytes), (x, y, w, h));
-            }
-        }
+        Draw::Figure(Drawing::Svg(text)) => vectors(cr, text, (x, y, w, h)),
         Draw::Figure(Drawing::Diagram(drawn)) => diagram(cr, drawn, (x, y, w, h)),
         Draw::Figure(Drawing::Missing) => {}
         Draw::Icon(name) => icon(cr, name, (x, y, w, h), &ink.accent),

@@ -41,6 +41,6 @@ Debugging needs `debugpy` beside `ipykernel`, which installs it.
 ## Copy and export
 
 Right-click an output and choose **Copy Output** to copy a picture as an image, or other output as plain text.
-The notebook's file menu offers **Print…** and **Export as HTML…** with cell sources and saved outputs.
-Printing opens the page in your browser, where the print dialog can save a PDF.
+The notebook's file menu offers **Print…**, **Export as PDF…** and **Export as HTML…** with cell sources and saved outputs.
+The PDF lays the cells out on paper as a note's is laid out, without execution counts or raw cells, and printing sends that same PDF to the print dialog.
 Interactive widgets appear as a description of the output.

@@ -917,10 +917,10 @@ that host, and its NOTE a path in it. DIR may be an ssh:// address, for a shell
 on that host. A session NAME not seen before is made.
 
 --export writes FILE out as its Export as… does, beside it under the name that
-offers, or as OUT with -o OUT (- for stdout). A note goes out as HTML, or as a
-PDF of its own pages where --format pdf or OUT's name says so, a notebook as
-HTML, and a diagram as a PDF of every page unless --format pdf|png|svg or OUT's
-name says otherwise. --page N takes page N alone, counted from 1, and a PNG or
+offers, or as OUT with -o OUT (- for stdout). A note or a notebook goes out as
+HTML, or as a PDF of its own pages where --format pdf or OUT's name says so, and
+a diagram as a PDF of every page unless --format pdf|png|svg or OUT's name says
+otherwise. --page N takes page N alone, counted from 1, and a PNG or
 an SVG is page 1 unless it says. --max-size PX keeps a PNG's longer side within
 PX pixels. --vault DIR finds FILE's pictures in the vault DIR, as its window
 does, and without it they are found beside FILE. FILE - reads a diagram from

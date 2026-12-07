@@ -70,6 +70,25 @@ fn resolved(page: &Page, dest: &str) -> String {
         .map_or_else(|_| dest.to_string(), |uri| uri.to_string())
 }
 
+/// A picture with no file behind it, a notebook's output or one a markdown cell carries: `data`
+/// as the notebook stores it, a PNG's or a JPEG's base64 or an SVG's text.
+pub(super) fn data(w: &mut Writer, mime: &str, data: &str) {
+    let uri = match mime {
+        "image/svg+xml" => format!(
+            "data:{mime};base64,{}",
+            glib::base64_encode(data.as_bytes())
+        ),
+        _ => format!("data:{mime};base64,{data}"),
+    };
+    shown(w, &uri, Object::new(format!("image {mime}"), String::new()));
+}
+
+/// The bytes of a picture [`data`] names, and whether they are an SVG's.
+fn carried(uri: &str) -> Option<(bool, Vec<u8>)> {
+    let (mime, data) = uri.strip_prefix("data:")?.split_once(";base64,")?;
+    Some((mime == "image/svg+xml", glib::base64_decode(data)))
+}
+
 /// The picture at `uri`, or, for one the vault does not hold (the web's), `name` dimmed. A table
 /// cell, which holds text, gets the name.
 fn picture(w: &mut Writer, uri: &str, name: &str, source: String, kind: &str) {
@@ -80,6 +99,12 @@ fn picture(w: &mut Writer, uri: &str, name: &str, source: String, kind: &str) {
         w.pop();
         return;
     }
+    shown(w, uri, Object::new(format!("{kind} {name}"), source));
+}
+
+/// The picture at `uri` in the text, read or shown as loaded.
+fn shown(w: &mut Writer, uri: &str, object: Object) {
+    let page = w.page;
     let figure = Figure::new(uri, page.ink.clone());
     figure.fit(page.zoom.get(), page.text_width());
     page.figures.0.show(&figure, page);
@@ -87,7 +112,7 @@ fn picture(w: &mut Writer, uri: &str, name: &str, source: String, kind: &str) {
     let link = (w.tags.iter()).position(|t| *t == page.tags.link);
     let link = link.map(|i| (i, w.tags.remove(i)));
     w.push(&page.figures.solid(page));
-    w.paintable(&figure, 0, Object::new(format!("{kind} {name}"), source));
+    w.paintable(&figure, 0, object);
     w.pop();
     if let Some((i, tag)) = link {
         w.tags.insert(i, tag);
@@ -551,6 +576,19 @@ impl Read {
             zoom,
             fit,
         } = self;
+        if let Some((svg, bytes)) = carried(&uri) {
+            let shown = crate::work::off_thread("picture", move || {
+                look::show_bytes(&bytes, svg, look, scale, zoom).ok()
+            });
+            return Loaded {
+                shown: shown.await.flatten().map(|(s, _)| {
+                    let paintable = s.paintable();
+                    (s, paintable)
+                }),
+                zoom,
+                ..Loaded::default()
+            };
+        }
         let page = assets::diagram_page(&uri);
         let resolver = resolve.clone();
         let file = crate::work::off_thread("picture", move || {
@@ -662,10 +700,15 @@ impl Figure {
         if let Some(drawn) = &loaded.drawn {
             return Drawing::Diagram(drawn.clone());
         }
-        match (&loaded.shown, &loaded.path) {
-            (Some(_), Some(path)) if look::svg(path) => Drawing::Svg(path.clone()),
-            (Some((shown, _)), _) => Drawing::Raster(shown.texture.clone()),
-            _ => Drawing::Missing,
+        let svg = match (&loaded.shown, &loaded.path) {
+            (None, _) => return Drawing::Missing,
+            (_, Some(path)) => look::svg(path).then(|| std::fs::read(path).ok()).flatten(),
+            (_, None) => carried(self.uri()).and_then(|(svg, bytes)| svg.then_some(bytes)),
+        };
+        match (svg, &loaded.shown) {
+            (Some(bytes), _) => Drawing::Svg(glib::Bytes::from_owned(bytes)),
+            (None, Some((shown, _))) => Drawing::Raster(shown.texture.clone()),
+            (None, None) => Drawing::Missing,
         }
     }
 }
@@ -674,8 +717,8 @@ impl Figure {
 pub(crate) enum Drawing {
     /// A raster at its own pixels: a still, or an animation's first frame.
     Raster(gdk::Texture),
-    /// An SVG file, drawn as vectors.
-    Svg(PathBuf),
+    /// An SVG's text, a file's or a notebook's picture's, drawn as vectors.
+    Svg(glib::Bytes),
     /// A diagram's page, painted as vectors.
     Diagram(Rc<render::Drawn>),
     /// No such file, or one that does not read: the missing-image sign, as the screen draws it.

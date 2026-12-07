@@ -272,8 +272,8 @@ fn diagram(
 }
 
 /// A note or a notebook, `what`, as the page Export as HTML… writes, in the paper stylesheet
-/// the config says, or a note as the PDF Export as PDF… writes, in its Preview Font and on its
-/// Paper Size; its pictures found through `resolve`, and the name that offers.
+/// the config says, or as the PDF Export as PDF… writes, in its Preview Font and on its Paper
+/// Size; its pictures found through `resolve`, and the name that offers.
 fn note(
     paper: Paper,
     key: &str,
@@ -283,11 +283,8 @@ fn note(
     asked: &Asked,
 ) -> Result<(Vec<u8>, String), String> {
     let format = format.unwrap_or(Export::Html);
-    match format {
-        Export::Html => {}
-        Export::Pdf if paper.note().is_some() => {}
-        _ if paper.note().is_some() => return Err(format!("{what} exports as HTML or PDF")),
-        _ => return Err(format!("{what} exports as HTML")),
+    if let Export::Png | Export::Svg = format {
+        return Err(format!("{what} exports as HTML or PDF"));
     }
     if asked.page.is_some() || asked.max_size.is_some() {
         return Err("--page and --max-size are for a diagram".into());
@@ -301,11 +298,10 @@ fn note(
     // Read alone: a config that does not parse is the app's to set aside, not an export's.
     let config = Config::read(&config_path()).unwrap_or_default();
     if let Export::Pdf = format {
-        let note = paper.note().ok_or("a notebook exports as HTML")?;
         let wiring = wiring(resolve);
         let (font, setup) = (config.preview_font.as_deref(), super::page_setup(&config));
         let slices = Slices::new();
-        let pdf = super::paper::pdf(note, &wiring, font, &setup, &slices, |_, _| {});
+        let pdf = super::paper::pdf_of(paper.source(), &wiring, font, &setup, &slices, |_, _| {});
         let bytes = glib::MainContext::default().block_on(pdf)?;
         return Ok((bytes, format!("{stem}.pdf")));
     }
@@ -317,8 +313,9 @@ fn note(
     Ok((html.into_bytes(), offered))
 }
 
-/// What a note's sheet reaches from the command line: its pictures through `resolve`, the rest
-/// nothing, with no window to follow a link in nor a vault to ask a saved search.
+/// What a note's or a notebook's sheet reaches from the command line: its pictures through
+/// `resolve`, the rest nothing, with no window to follow a link in nor a vault to ask a saved
+/// search.
 fn wiring(resolve: Arc<Resolve>) -> Wiring {
     let nowhere = || -> std::rc::Rc<dyn Fn(&str)> { std::rc::Rc::new(|_: &str| {}) };
     Wiring {

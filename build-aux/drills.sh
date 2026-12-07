@@ -749,7 +749,7 @@ drill_diagram_render() {
 # `accent --export` of a diagram of two pages: a PDF of both beside it, an SVG of its first page
 # named after the page, its second as a PNG at most 64 px wide, the same from stdin to stdout, and
 # a page it does not have refused. Then a note as HTML with its picture, found beside it and from
-# the root of the vault `--vault` names, and as a PDF, a notebook's PDF refused.
+# the root of the vault `--vault` names, and as a PDF, and a notebook as a PDF, its PNG refused.
 drill_export() {
 	cat >"$vault/two.drawio" <<'EOF'
 <mxfile><diagram name="First" id="1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
@@ -792,12 +792,21 @@ EOF
 	else
 		head -c 5 "$vault/note.pdf" | grep -qx '%PDF-'
 	fi
-	printf '{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}\n' >"$vault/book.ipynb"
-	if timeout 60 "$accent" --export "$vault/book.ipynb" --format pdf 2>"$dir/pdf"; then
-		echo "a notebook exported as a PDF"
+	printf '%s\n' '{"cells": [{"cell_type": "markdown", "metadata": {}, "source": ["# Book"]},
+		{"cell_type": "code", "execution_count": 1, "metadata": {}, "source": ["print(42)"],
+		"outputs": [{"name": "stdout", "output_type": "stream", "text": ["42\n"]}]}],
+		"metadata": {}, "nbformat": 4, "nbformat_minor": 5}' >"$vault/book.ipynb"
+	timeout 60 "$accent" --export "$vault/book.ipynb" --format pdf
+	if command -v pdfinfo >/dev/null; then
+		pdfinfo "$vault/book.pdf" | grep -qx 'Title: *book'
+	else
+		head -c 5 "$vault/book.pdf" | grep -qx '%PDF-'
+	fi
+	if timeout 60 "$accent" --export "$vault/book.ipynb" --format png 2>"$dir/png"; then
+		echo "a notebook exported as a PNG"
 		return 1
 	fi
-	has "$dir/pdf" "accent: cannot export $vault/book.ipynb: a notebook exports as HTML"
+	has "$dir/png" "accent: cannot export $vault/book.ipynb: a notebook exports as HTML or PDF"
 }
 
 # A note's sheet, the page its PDF is typeset from, written as its preview is: block by block the

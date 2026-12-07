@@ -1,8 +1,8 @@
 //! A note or a notebook as one self-contained HTML page (DESIGN.md, Preview and Notebook): core
 //! writes the body, this puts in its pictures and the paper stylesheet. Export as HTML… writes it
-//! where the chooser says; Open in Browser and a notebook's Print… hand it to the system browser,
-//! whose print dialog prints it.
+//! where the chooser says; Open in Browser hands it to the system browser.
 
+use super::paper::{Note, Source};
 use super::*;
 use crate::assets;
 use crate::diagram::files::Files;
@@ -55,14 +55,19 @@ impl Paper {
         Some(Ok(Paper { rel, body }))
     }
 
-    /// A note's path and text, as its paper takes them; `None` for a notebook.
-    pub(crate) fn note(&self) -> Option<super::paper::Note<'_>> {
+    /// Where it is in the vault.
+    pub(crate) fn rel(&self) -> &str {
+        &self.rel
+    }
+
+    /// What its paper is typeset from: a note's path and text, or a notebook and its path.
+    pub(crate) fn source(&self) -> Source<'_> {
         match &self.body {
-            Body::Note(_, text) => Some(super::paper::Note {
+            Body::Note(_, text) => Source::Note(Note {
                 rel: &self.rel,
                 text,
             }),
-            Body::Notebook(_) => None,
+            Body::Notebook(nb) => Source::Notebook(&self.rel, nb),
         }
     }
 
@@ -110,9 +115,8 @@ impl App {
         );
     }
 
-    /// Open in Browser and a notebook's Print…: the page of `paper` written to the cache and opened
-    /// in the system browser, then `said` in a toast.
-    pub(crate) fn open_in_browser(self: &Rc<Self>, paper: Paper, said: Option<&'static str>) {
+    /// Open in Browser: the page of `paper` written to the cache and opened in the system browser.
+    pub(crate) fn open_in_browser(self: &Rc<Self>, paper: Paper) {
         let rel = paper.rel.clone();
         let name = doc::file_name(&rel).to_string();
         let app = self.clone();
@@ -124,7 +128,7 @@ impl App {
                 let file = browser_file(&rel);
                 written(file.clone(), html.into_bytes()).await?;
                 launch(&app.window, &file).await?;
-                Ok(said.map(str::to_string))
+                Ok(None)
             },
         );
     }

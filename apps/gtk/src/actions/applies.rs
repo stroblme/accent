@@ -349,9 +349,9 @@ mod tests {
             );
         }
         assert!(!org.contains(&"win.insert-sketch"));
-        // A notebook opens a preview tab as a note does, and exports as HTML alone.
+        // A notebook opens a preview tab as a note does, and exports as a note does.
         let notebook = listed(&vault_file(Front::Notebook));
-        assert!(notebook.contains(&"win.view-mode") && !notebook.contains(&"win.export-pdf"));
+        assert!(notebook.contains(&"win.view-mode") && notebook.contains(&"win.export-pdf"));
     }
 
     /// Laser Pointer is presentation's, over whatever is presented.

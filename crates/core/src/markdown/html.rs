@@ -405,6 +405,8 @@ fn node_events<'a>(
             )));
         }
         Node::SideEnd | Node::ConflictEnd => out.push(html("</div>\n".into())),
+        // Only a notebook's paper holds one; its HTML page is `Notebook::to_html_file`.
+        Node::Output(_) => {}
     }
 }
 
