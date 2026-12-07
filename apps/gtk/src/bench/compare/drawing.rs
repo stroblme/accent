@@ -18,6 +18,9 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
     if let Some(rels) = rel.strip_prefix("back:") {
         return kept(app, rels, false);
     }
+    if let Some(rel) = rel.strip_prefix("retry:") {
+        return retry(app, rel);
+    }
     let (worktree, rel) = match rel.strip_prefix("worktree:") {
         Some(rel) => (true, rel.to_string()),
         None => (false, rel.to_string()),
@@ -226,6 +229,75 @@ fn kept(app: &Rc<App>, rels: &str, save: bool) {
         if save {
             app.save_session();
         }
+        bench_quit(&app);
+    });
+}
+
+/// `retry:<rel>`, under `ACCENT_BENCH_FAIL_GIT_READ`, compares `rel`'s working tree, whose first
+/// read fails, keeps the tab that says so, as a double click on its title would, presses its
+/// Retry, and prints what is open once the comparison is in: its tab of its own, drawn, and the
+/// file's tab, no longer saying it failed.
+fn retry(app: &Rc<App>, rel: &str) {
+    let (app, rel) = (app.clone(), rel.to_string());
+    glib::spawn_future_local(async move {
+        let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
+        let Some(git) = repos(&app).await else {
+            println!("bench compare_drawing no_repo");
+            return bench_quit(&app);
+        };
+        let key = format!("diff:worktree:{rel}");
+        let kind = |key: &str| match app.doc_for(key)? {
+            Doc::Loading(_) => Some("loading"),
+            Doc::Diff(_) => Some("diff"),
+            Doc::Diagram(_) => Some("diagram"),
+            _ => Some("other"),
+        };
+        // Whether the tab's stack shows its failure page.
+        let failed = |key: &str| {
+            let stack = app.doc_for(key).map(|doc| doc.page().child());
+            let stack = stack.and_then(|child| child.downcast::<gtk::Stack>().ok());
+            let page = stack.and_then(|stack| stack.visible_child_name());
+            page.is_some_and(|page| page == "failed")
+        };
+        let said = app.toasted.get();
+        git.compare_worktree(&rel);
+        for _ in 0..100 {
+            if failed(&rel) || failed(&key) {
+                break;
+            }
+            wait(50).await;
+        }
+        let page = [&rel, &key].into_iter().find(|key| failed(key));
+        let button = page.and_then(|key| app.doc_for(key)).and_then(|doc| {
+            find_widget(&doc.page().child(), &|w| {
+                w.downcast_ref::<gtk::Button>()
+                    .is_some_and(|b| b.label().as_deref() == Some("Retry"))
+            })
+        });
+        println!("bench compare_drawing failed in={page:?}");
+        if let Some(doc) = page.and_then(|key| app.doc_for(key)) {
+            app.pane().keep(doc.page());
+        }
+        if let Some(button) = button.and_downcast::<gtk::Button>() {
+            button.emit_clicked();
+        }
+        for _ in 0..100 {
+            wait(50).await;
+            if matches!(app.doc_for(&key), Some(Doc::Diff(d)) if d.filled()) {
+                break;
+            }
+        }
+        wait(500).await;
+        let drawn = match app.doc_for(&key) {
+            Some(Doc::Diff(diff)) => Some(diff.drawing().is_some()),
+            _ => None,
+        };
+        println!(
+            "bench compare_drawing retried drawn={drawn:?} file={:?} failed={} toasts={}",
+            kind(&rel),
+            failed(&rel),
+            app.toasted.get() - said
+        );
         bench_quit(&app);
     });
 }

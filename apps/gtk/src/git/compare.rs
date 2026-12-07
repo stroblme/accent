@@ -30,9 +30,11 @@ impl Panel {
         let asked = self.asked.get() + 1;
         self.asked.set(asked);
         // Only its text says whether an `.xml` is a diagram, and so which tab it is compared in:
-        // its tab is put up once its sides are read.
+        // its tab is put up once its sides are read, but for the one it was last put up in, which
+        // its Retry puts back on the loading page at once.
         let undecided = self.undecided(&what);
-        if !undecided {
+        let again = self.put.borrow().as_deref() == Some(self.tab_key(&what).as_str());
+        if !undecided || again {
             self.put_up(&what);
         }
         let generation = self.source_generation.get();
@@ -145,12 +147,15 @@ impl Panel {
     }
 
     /// Note whether `read`, `what`'s sides, draws as a diagram's comparison does, which sends it
-    /// to a tab of its own: a deleted file's index side says so as well as its working tree.
+    /// to a tab of its own: a deleted file's index side says so as well as its working tree. A
+    /// read that failed says nothing, and leaves the tab the comparison was last put up in, whose
+    /// Retry asks again.
     fn choose(&self, what: &Comparison, read: &Option<Result<(Blob, Blob), String>>) {
-        let drawn = match read {
-            Some(Ok((Blob::Text(old), Blob::Text(new)))) => {
-                crate::difftab::draws(&what.rel, old, new)
-            }
+        let Some(Ok(sides)) = read else {
+            return;
+        };
+        let drawn = match sides {
+            (Blob::Text(old), Blob::Text(new)) => crate::difftab::draws(&what.rel, old, new),
             _ => false,
         };
         let mut drawings = self.drawings.borrow_mut();

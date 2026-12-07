@@ -449,12 +449,17 @@ diagram_repo() {
 # holds each, on to the next page with any and round. Show Changes let go leaves the commit's
 # drawing alone and unmarked, Show Drawing let go the XML comparison, and the working tree's row of
 # a diagram opens a comparison too, an `.xml`'s once its text has said it is one, its deleted file
-# drawn as the old version alone (DESIGN.md, Comparison). Kept, a working tree's comparison comes
-# back drawn after a restart, an `.xml`'s too.
+# drawn as the old version alone (DESIGN.md, Comparison). An `.xml`'s whose first read fails says
+# so in the file's own tab, which, kept, shows the diagram once Retry has drawn the comparison in a
+# tab of its own, and kept, a working tree's comparison comes back drawn after a restart, an
+# `.xml`'s too.
 drill_compare_drawing() {
 	diagram_repo
 	launch 60 ACCENT_BENCH_COMPARE=drawing:d.drawio >"$dir/drawing"
 	launch 60 ACCENT_BENCH_COMPARE=drawing:worktree:d.drawio >>"$dir/drawing"
+	launch 60 ACCENT_BENCH_FAIL_GIT_READ=1 ACCENT_BENCH_COMPARE=drawing:retry:d.xml >"$dir/drawing-retry"
+	has "$dir/drawing-retry" 'bench compare_drawing failed in=Some("d.xml")' \
+		'bench compare_drawing retried drawn=Some(true) file=Some("diagram") failed=false toasts=0'
 	launch 60 ACCENT_BENCH_COMPARE=drawing:worktree:d.xml >"$dir/drawing-xml"
 	worktree='bench compare_drawing worktree doc=diff toasts=0 counts=+0-0~1'
 	deleted='bench compare_drawing deleted page=0 counts=+0-4~0 side=old marks=4 current=- flip=true note=""'

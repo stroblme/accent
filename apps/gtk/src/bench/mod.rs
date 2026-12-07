@@ -256,7 +256,8 @@ use user_commands::bench_commands;
 ///   using one scratch home), `large:<rel>` (main-loop timing), `drawing:<repo_rel>` and
 ///   `drawing:worktree:<repo_rel>` (a diagram's drawing, its changes stepped through and
 ///   flipped, Show Changes and Show Drawing), `drawing:kept:<rel>,…` then `drawing:back:<rel>,…`
-///   (working-tree comparisons kept, then restored by the next launch).
+///   (working-tree comparisons kept, then restored by the next launch), `drawing:retry:<rel>`
+///   (its first read failing, under `ACCENT_BENCH_FAIL_GIT_READ`).
 /// - `ACCENT_BENCH_MEMORY=<note>,<code>,<pdf>[,<rounds>]`: object/process and
 ///   resident-memory retention across closes. Requires `/tmp` scratch vault.
 /// - `ACCENT_BENCH_IMAGE=<rel_png>,<rel_other_png>`: zoom and replaced-image
