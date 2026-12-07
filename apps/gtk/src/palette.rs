@@ -31,6 +31,12 @@ pub const MAX_RESULTS: usize = 200;
 const DEBOUNCE: Duration = Duration::from_millis(50);
 /// How many rows Page Up and Page Down move by: what the 420 px dialog shows at once.
 const PAGE: u32 = 10;
+/// The rows the list is handed as the dialog opens, a screenful and the one below it, and then
+/// each frame until it has them all ([`grow`]).
+const SCREENFUL: u32 = PAGE + 1;
+/// The list takes the rest of its rows once the dialog has opened, which libadwaita's spring
+/// settles about 400 ms after it is presented, so that no frame of the opening makes them.
+const GROW_AFTER: Duration = Duration::from_millis(450);
 /// The dialog's size in every mode, which the `Ctrl+Tab` card takes too (`switcher.rs`).
 pub const SIZE: (i32, i32) = (560, 420);
 
@@ -552,6 +558,24 @@ fn row_factory(
     )
 }
 
+/// Hand `slice` a screenful more of its model's rows each frame, between frames, until it has them
+/// all, then every row as it comes. Each row the list holds costs the frame it is made in about
+/// 0.7 ms of the main thread, which with Open Recent's 79 rows held the dialog's first frame back
+/// by 50 ms (`ACCENT_BENCH_SWITCHER=opening:`), and the Search pane hands its rows over so too
+/// (`Search::grow`).
+fn grow(list: &gtk::ListView, slice: &gtk::SliceListModel) {
+    let slice = slice.clone();
+    list.add_tick_callback(move |_, _| {
+        if slice.size() >= slice.model().map_or(0, |model| model.n_items()) {
+            slice.set_size(u32::MAX);
+            return glib::ControlFlow::Break;
+        }
+        let slice = slice.clone();
+        glib::idle_add_local_once(move || slice.set_size(slice.size().saturating_add(SCREENFUL)));
+        glib::ControlFlow::Continue
+    });
+}
+
 /// Explain desktop/editor-owned shortcuts; actual interception depends on the user's setup.
 const RESERVED: &str = "Super, Alt+Tab, Ctrl+Alt and F1 belong to the desktop, and Ctrl+Z, Ctrl+A \
                         and Ctrl+X/C/V to the editor.";
@@ -704,7 +728,10 @@ pub fn present(
     let typed: Rc<RefCell<Option<Typed>>> = Rc::default();
 
     let model = gio::ListStore::new::<glib::BoxedAnyObject>();
-    let selection = gtk::SingleSelection::new(Some(model.clone()));
+    // A `GtkListView` makes a widget for each of up to 200 rows whatever it shows, so the list
+    // sees a screenful of them as the dialog opens and the rest once it has opened ([`grow`]).
+    let slice = gtk::SliceListModel::new(Some(model.clone()), 0, SCREENFUL);
+    let selection = gtk::SingleSelection::new(Some(slice.clone()));
     // The factory is set further down: its rows open the rebind dialog, which needs the dialog
     // this function has not built yet.
     let list = gtk::ListView::new(Some(selection.clone()), None::<gtk::SignalListItemFactory>);
@@ -1039,6 +1066,14 @@ pub fn present(
     list.set_factory(Some(&row_factory(rebind, forget, clashes.clone())));
 
     refresh("");
+    glib::timeout_add_local_once(GROW_AFTER, {
+        let (list, slice) = (list.downgrade(), slice.clone());
+        move || {
+            if let Some(list) = list.upgrade() {
+                grow(&list, &slice);
+            }
+        }
+    });
 
     // Dropped with the dialog, so a late timeout cannot touch a closed window.
     let debounce = Rc::new(Debounce::new(DEBOUNCE));

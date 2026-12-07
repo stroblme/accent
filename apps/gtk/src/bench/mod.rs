@@ -193,7 +193,8 @@ use user_commands::bench_commands;
 ///   `early:<query>` (corpus arrival), `symbol:<query>` (Go to Symbol),
 ///   `goto:<relA>,<relB>` (Go to File's keyboard, XTEST, then its size against Open Recent's
 ///   and the `Ctrl+Tab` card's), `recent:<vault>,<rel>` (Open Recent's Shift+Return and
-///   Shift+click, XTEST, `recent::bench_recent`).
+///   Shift+click, XTEST, `recent::bench_recent`), `opening:<rounds>[,<rel>…]` (Open Recent from
+///   `Ctrl+R` to its first frame and through its opening, XTEST, `recent::bench_opening`).
 /// - `ACCENT_BENCH_GIT=1`: Git pane rows, controls and refreshes. Modes:
 ///   `press:<path>` (hold for XTEST), `init` (discover a new repository),
 ///   `init:command` (Initialize Git Repository, local or remote),
@@ -1275,6 +1276,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         if let Some(arg) = query.strip_prefix("recent:") {
             return recent::bench_recent(&app, arg);
         }
+        if let Some(arg) = query.strip_prefix("opening:") {
+            return recent::bench_opening(&app, arg);
+        }
         if let Some(rel) = query.strip_prefix("ignored:") {
             return ignored::bench_ignored(&app, rel);
         }
@@ -1468,6 +1472,15 @@ fn bench_prefs(app: &Rc<App>) {
         );
         bench_quit(&app);
     });
+}
+
+/// Every row the palette in `dialog` lists, those its list has not been handed yet too
+/// (`palette::grow`).
+fn palette_rows(dialog: &adw::Dialog) -> Option<gio::ListModel> {
+    let list = find_widget(dialog.upcast_ref(), &|w| w.is::<gtk::ListView>());
+    let selection = list.and_downcast::<gtk::ListView>()?.model();
+    let slice = selection.and_downcast::<gtk::SingleSelection>()?.model();
+    slice.and_downcast::<gtk::SliceListModel>()?.model()
 }
 
 /// The first rows the switcher shows for the query, and whether each is a file, a note a link

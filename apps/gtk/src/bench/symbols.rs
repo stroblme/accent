@@ -12,8 +12,7 @@ pub(super) fn bench_symbol(app: &Rc<App>, query: &str) {
         let _ = WidgetExt::activate_action(&app.window, "win.palette-tags", None);
         glib::timeout_future(Duration::from_millis(500)).await;
         let rows = app.window.visible_dialog().and_then(|d| {
-            let list = find_widget(d.upcast_ref(), &|w| w.is::<gtk::ListView>());
-            let rows = list.and_downcast::<gtk::ListView>()?.model()?.n_items();
+            let rows = super::palette_rows(&d)?.n_items();
             d.close();
             Some((d.title().to_string(), rows))
         });

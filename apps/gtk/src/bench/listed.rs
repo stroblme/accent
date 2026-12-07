@@ -98,8 +98,7 @@ pub(super) async fn rows(app: &Rc<App>, query: &str) -> Vec<(String, String)> {
         }
         glib::timeout_future(Duration::from_millis(400)).await;
     }
-    let list = find_widget(dialog.upcast_ref(), &|w| w.is::<gtk::ListView>());
-    let model = list.and_downcast::<gtk::ListView>().and_then(|l| l.model());
+    let model = super::palette_rows(&dialog);
     let mut actions = Vec::new();
     for i in 0..model.as_ref().map_or(0, |m| m.n_items()) {
         let boxed = model.as_ref().and_then(|m| m.item(i));
