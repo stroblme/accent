@@ -152,13 +152,13 @@ impl DiagramView {
 
     /// Put a page on the canvas: a new display list after an edit, a page switch or a reload.
     /// What is on screen stays where it is, even when the drawing grew past the edge it had.
-    pub fn show(&self, sheet: Sheet) {
+    pub fn show(&self, sheet: impl Into<Rc<Sheet>>) {
         let imp = self.imp();
         let before = imp.frame.get();
         imp.cache.forget();
         // A preview is of the page before; a drag still under way starts one of this page.
         imp.preview.take();
-        *imp.sheet.borrow_mut() = Some(Rc::new(sheet));
+        *imp.sheet.borrow_mut() = Some(sheet.into());
         self.relayout();
         let after = imp.frame.get();
         if imp.laid_out.get() && before.scale == after.scale {
@@ -484,7 +484,7 @@ impl DiagramView {
     }
 
     /// The page point under a widget coordinate.
-    fn page_at(&self, x: f64, y: f64) -> Point {
+    pub(super) fn page_at(&self, x: f64, y: f64) -> Point {
         let (sx, sy) = self.shown_scroll();
         self.imp().frame.get().to_page(Point::new(x + sx, y + sy))
     }
