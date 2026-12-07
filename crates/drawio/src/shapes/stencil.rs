@@ -368,6 +368,15 @@ impl Stencil {
         canvas.pieces
     }
 
+    /// [`Stencil::draw`] on a canvas filling in `ink` and stroking nothing, as a shape that
+    /// places a library stencil in its box sets it (`mxShapeAws4ResourceIcon` and its kin).
+    pub fn draw_inked(&self, bounds: Rect, style: &Resolved, ink: Color) -> Vec<Piece> {
+        let mut canvas = Canvas::new(style);
+        (canvas.state.fill, canvas.state.stroke) = (Fill::Own(ink), None);
+        self.draw_into(&mut canvas, bounds, 0);
+        canvas.pieces
+    }
+
     fn draw_into(&self, canvas: &mut Canvas, bounds: Rect, depth: usize) {
         let frame = self.frame(bounds);
         canvas.state.width = match self.stroke_width {
@@ -1056,6 +1065,17 @@ mod tests {
             panic!("{pieces:?}")
         };
         assert_eq!(path, &rect(Rect::new(0.0, 10.0, 40.0, 20.0)));
+    }
+
+    #[test]
+    fn an_inked_stencil_fills_in_its_ink_and_strokes_nothing_of_the_cells() {
+        let stencil = Stencil::parse(BOXED).unwrap();
+        let ink = Color::rgb(0, 0, 255);
+        let pieces = stencil.draw_inked(Rect::new(0.0, 0.0, 20.0, 10.0), &style(""), ink);
+        let Piece::Path { fill, stroke, .. } = &pieces[0] else {
+            panic!("{pieces:?}")
+        };
+        assert_eq!((*fill, stroke), (Fill::Own(ink), &None));
     }
 
     #[test]
