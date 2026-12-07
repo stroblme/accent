@@ -421,18 +421,18 @@ drill_history_file() {
 }
 
 # The vault a repository of one diagram, d.drawio, committed twice and changed again in the working
-# tree. The second commit moves `a`, relabels `b`, removes `c`, adds `d`, widens Page-1, renames
-# Page-2 and adds Page-3; the working tree fills `a`.
+# tree, and its copy d.xml, a diagram by its text alone. The second commit moves `a`, relabels `b`,
+# removes `c`, adds `d`, widens Page-1, renames Page-2 and adds Page-3; the working tree fills `a`.
 diagram_repo() {
 	shape() { printf '<mxCell id="%s" value="%s" style="%s" parent="1" vertex="1"><mxGeometry x="%s" y="%s" width="60" height="40" as="geometry"/></mxCell>' "$@"; }
 	page() { printf '<diagram id="%s" name="%s"><mxGraphModel %s><root><mxCell id="0"/><mxCell id="1" parent="0"/>%s</root></mxGraphModel></diagram>' "$1" "$2" "${4-}" "$3"; }
 	edge='<mxCell id="e" parent="1" source="a" target="b" edge="1"><mxGeometry relative="1" as="geometry"/></mxCell>'
-	write() { printf '<mxfile>%s</mxfile>\n' "$*" >"$vault/d.drawio"; }
+	write() { printf '<mxfile>%s</mxfile>\n' "$*" | tee "$vault/d.xml" >"$vault/d.drawio"; }
 	commit() { git -C "$vault" -c user.name=drill -c user.email=drill@invalid -c commit.gpgsign=false commit -qam "$1"; }
 	git -C "$vault" init -q
 	write "$(page p1 Page-1 "$(shape a A '' 10 10)$(shape b B '' 100 10)$edge$(shape c C '' 200 10)")" \
 		"$(page p2 Page-2 "$(shape x X '' 10 10)")"
-	git -C "$vault" add d.drawio
+	git -C "$vault" add d.drawio d.xml
 	commit one
 	wide='pageWidth="1000"'
 	write "$(page p1 Page-1 "$(shape a A '' 10 60)$(shape b Bee '' 100 10)$edge$(shape d D '' 300 10)" "$wide")" \
@@ -448,12 +448,16 @@ diagram_repo() {
 # canvas and Next Change step through the changes top to bottom, flipping to the version that
 # holds each, on to the next page with any and round. Show Changes let go leaves the commit's
 # drawing alone and unmarked, Show Drawing let go the XML comparison, and the working tree's row of
-# a diagram opens a comparison too, its deleted file drawn as the old version alone (DESIGN.md,
-# Comparison).
+# a diagram opens a comparison too, an `.xml`'s once its text has said it is one, its deleted file
+# drawn as the old version alone (DESIGN.md, Comparison).
 drill_compare_drawing() {
 	diagram_repo
 	launch 60 ACCENT_BENCH_COMPARE=drawing:d.drawio >"$dir/drawing"
 	launch 60 ACCENT_BENCH_COMPARE=drawing:worktree:d.drawio >>"$dir/drawing"
+	launch 60 ACCENT_BENCH_COMPARE=drawing:worktree:d.xml >"$dir/drawing-xml"
+	worktree='bench compare_drawing worktree doc=diff toasts=0 counts=+0-0~1'
+	deleted='bench compare_drawing deleted page=0 counts=+0-4~0 side=old marks=4 current=- flip=true note=""'
+	has "$dir/drawing-xml" "$worktree" "$deleted"
 	first='page=0 counts=+1-1~2' note='note="Page settings changed"' last='page=2 counts=+1-0~0'
 	has "$dir/drawing" \
 		"bench compare_drawing opened $first side=new marks=3 current=- flip=true $note" \
@@ -472,8 +476,7 @@ drill_compare_drawing() {
 		"bench compare_drawing again $first side=new marks=3 current=b flip=true $note" \
 		'bench compare_drawing xml listed=true drawing=Some(false) finder=true next=false' \
 		'bench compare_drawing drawing again=Some(true) finder=false' \
-		'bench compare_drawing worktree doc=diff toasts=0 counts=+0-0~1' \
-		'bench compare_drawing deleted page=0 counts=+0-4~0 side=old marks=4 current=- flip=true note=""'
+		"$worktree" "$deleted"
 }
 
 # The Git pane on a slow link, each git call held 40 ms: a Stage, an Unstage, a Commit, a Sync and

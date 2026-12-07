@@ -299,6 +299,9 @@ pub struct Panel {
     /// The key of the tab the last row clicked put up ([`Panel::put_up`]), which the next click
     /// lets go of if the comparison never filled it.
     put: RefCell<Option<String>>,
+    /// The keys of the `.xml` files whose working-tree comparison was last read as a diagram's,
+    /// drawn in a tab of its own as a `.drawio`'s is ([`Panel::in_file_tab`]).
+    drawings: RefCell<HashSet<String>>,
     /// Set while the repository chooser's list is being filled, so the selection notify that
     /// follows is not read as the user picking a repository.
     syncing: Cell<bool>,
@@ -575,6 +578,7 @@ impl Panel {
             watches: RefCell::new(Vec::new()),
             asked: Cell::new(0),
             put: RefCell::default(),
+            drawings: RefCell::default(),
             syncing: Cell::new(false),
             acting: RefCell::new(None),
             actors: RefCell::new(Vec::new()),

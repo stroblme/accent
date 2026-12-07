@@ -29,8 +29,13 @@ impl Panel {
     fn compare_what(self: &Rc<Self>, what: Comparison) {
         let asked = self.asked.get() + 1;
         self.asked.set(asked);
-        self.put_up(&what);
-        let (key, generation) = (self.tab_key(&what), self.source_generation.get());
+        // Only its text says whether an `.xml` is a diagram, and so which tab it is compared in:
+        // its tab is put up once its sides are read.
+        let undecided = self.undecided(&what);
+        if !undecided {
+            self.put_up(&what);
+        }
+        let generation = self.source_generation.get();
         let panel = self.clone();
         let vault = self.source();
         glib::spawn_future_local(async move {
@@ -54,6 +59,11 @@ impl Panel {
             if panel.asked.get() != asked {
                 return;
             }
+            if undecided && panel.source_generation.get() == generation {
+                panel.choose(&what, &read);
+                panel.put_up(&what);
+            }
+            let key = panel.tab_key(&what);
             // Read from a source the pane has left since, which keys its tabs otherwise.
             let shown = match read {
                 _ if panel.source_generation.get() != generation => false,
@@ -111,13 +121,43 @@ impl Panel {
 
     /// Whether `what` is compared in the file's own tab, its editor the working tree: a merge,
     /// and the working tree of a file on this machine or in the vault but a diagram's, whose tab
-    /// is a drawing and holds no comparison.
+    /// is a drawing and holds no comparison. An `.xml` is a diagram once its read said so
+    /// ([`Panel::choose`]).
     fn in_file_tab(&self, what: &Comparison) -> bool {
+        let diagram = || {
+            accent_core::path::is_diagram(&what.rel) || self.drawings.borrow().contains(&what.key)
+        };
         match what.sides {
-            Sides::Worktree => !self.is_shell_remote() && !accent_core::path::is_diagram(&what.rel),
+            Sides::Worktree => !self.is_shell_remote() && !diagram(),
             Sides::Merge => !self.is_shell_remote(),
             _ => false,
         }
+    }
+
+    /// Whether `what` waits for its sides to be read before its tab is chosen: the working tree
+    /// of an `.xml` its file's own tab could hold, which only its text says is a diagram.
+    fn undecided(&self, what: &Comparison) -> bool {
+        let rel = &what.rel;
+        what.sides == Sides::Worktree
+            && !self.is_shell_remote()
+            && !accent_core::path::is_diagram(rel)
+            && accent_core::path::may_be_diagram(rel)
+    }
+
+    /// Note whether `read`, `what`'s sides, draws as a diagram's comparison does, which sends it
+    /// to a tab of its own: a deleted file's index side says so as well as its working tree.
+    fn choose(&self, what: &Comparison, read: &Option<Result<(Blob, Blob), String>>) {
+        let drawn = match read {
+            Some(Ok((Blob::Text(old), Blob::Text(new)))) => {
+                crate::difftab::draws(&what.rel, old, new)
+            }
+            _ => false,
+        };
+        let mut drawings = self.drawings.borrow_mut();
+        match drawn {
+            true => drawings.insert(what.key.clone()),
+            false => drawings.remove(&what.key),
+        };
     }
 
     /// The key of the tab `what` is shown in: its file's, or one of its own for two texts that

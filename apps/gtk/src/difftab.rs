@@ -624,7 +624,7 @@ impl Alone {
 
 /// Whether the comparison of `old` and `new` from `file` is drawn as well: a diagram's, named as
 /// one or an `.xml` whose text says it is one.
-fn draws(file: &str, old: &str, new: &str) -> bool {
+pub(crate) fn draws(file: &str, old: &str, new: &str) -> bool {
     let holds = |text: &str| accent_core::path::holds_diagram(file, text);
     !(old.is_empty() && new.is_empty()) && (holds(new) || holds(old))
 }
