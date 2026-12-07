@@ -420,6 +420,62 @@ drill_history_file() {
 		'bench compare_row alone action listed=true ran=true shown=true state=Some(false)'
 }
 
+# The vault a repository of one diagram, d.drawio, committed twice and changed again in the working
+# tree. The second commit moves `a`, relabels `b`, removes `c`, adds `d`, widens Page-1, renames
+# Page-2 and adds Page-3; the working tree fills `a`.
+diagram_repo() {
+	shape() { printf '<mxCell id="%s" value="%s" style="%s" parent="1" vertex="1"><mxGeometry x="%s" y="%s" width="60" height="40" as="geometry"/></mxCell>' "$@"; }
+	page() { printf '<diagram id="%s" name="%s"><mxGraphModel %s><root><mxCell id="0"/><mxCell id="1" parent="0"/>%s</root></mxGraphModel></diagram>' "$1" "$2" "${4-}" "$3"; }
+	edge='<mxCell id="e" parent="1" source="a" target="b" edge="1"><mxGeometry relative="1" as="geometry"/></mxCell>'
+	write() { printf '<mxfile>%s</mxfile>\n' "$*" >"$vault/d.drawio"; }
+	commit() { git -C "$vault" -c user.name=drill -c user.email=drill@invalid -c commit.gpgsign=false commit -qam "$1"; }
+	git -C "$vault" init -q
+	write "$(page p1 Page-1 "$(shape a A '' 10 10)$(shape b B '' 100 10)$edge$(shape c C '' 200 10)")" \
+		"$(page p2 Page-2 "$(shape x X '' 10 10)")"
+	git -C "$vault" add d.drawio
+	commit one
+	wide='pageWidth="1000"'
+	write "$(page p1 Page-1 "$(shape a A '' 10 60)$(shape b Bee '' 100 10)$edge$(shape d D '' 300 10)" "$wide")" \
+		"$(page p2 Overview "$(shape x X '' 10 10)")" "$(page p3 Page-3 "$(shape y Y '' 10 10)")"
+	commit two
+	write "$(page p1 Page-1 "$(shape a A 'fillColor=#ffcc00;' 10 60)$(shape b Bee '' 100 10)$edge$(shape d D '' 300 10)" "$wide")" \
+		"$(page p2 Overview "$(shape x X '' 10 10)")" "$(page p3 Page-3 "$(shape y Y '' 10 10)")"
+}
+
+# A diagram's comparison opens on its drawing, the new version marked with what was added and
+# changed on the first page with changes, and flips to the old one marked with what was removed
+# and changed, keeping its zoom and place though the page was widened. `o`, `n` and `p` on the
+# canvas and Next Change step through the changes top to bottom, flipping to the version that
+# holds each, on to the next page with any and round. Show Changes let go leaves the commit's
+# drawing alone and unmarked, Show Drawing let go the XML comparison, and the working tree's row of
+# a diagram opens a comparison too, its deleted file drawn as the old version alone (DESIGN.md,
+# Comparison).
+drill_compare_drawing() {
+	diagram_repo
+	launch 60 ACCENT_BENCH_COMPARE=drawing:d.drawio >"$dir/drawing"
+	launch 60 ACCENT_BENCH_COMPARE=drawing:worktree:d.drawio >>"$dir/drawing"
+	first='page=0 counts=+1-1~2' note='note="Page settings changed"' last='page=2 counts=+1-0~0'
+	has "$dir/drawing" \
+		"bench compare_drawing opened $first side=new marks=3 current=- flip=true $note" \
+		'bench compare_drawing pages ["Page-1 +1 −1 ~2", "Page-2 → Overview", "Page-3 (added)"]' \
+		"bench compare_drawing old listed=true $first side=old marks=3 current=- flip=true $note kept=true" \
+		"bench compare_drawing key o $first side=old marks=3 current=- flip=true $note" \
+		"bench compare_drawing key o $first side=new marks=3 current=- flip=true $note" \
+		"bench compare_drawing key n $first side=new marks=3 current=b flip=true $note" \
+		"bench compare_drawing key p $last side=new marks=1 current=y flip=true note=\"\"" \
+		"bench compare_drawing next $first side=new marks=3 current=b flip=true $note" \
+		"bench compare_drawing next $first side=old marks=3 current=c flip=true $note" \
+		"bench compare_drawing next $first side=new marks=3 current=d flip=true $note" \
+		"bench compare_drawing next $first side=new marks=3 current=a flip=true $note" \
+		"bench compare_drawing next $last side=new marks=1 current=y flip=true note=\"\"" \
+		"bench compare_drawing alone $first side=new marks=0 current=b flip=false note=\"\"" \
+		"bench compare_drawing again $first side=new marks=3 current=b flip=true $note" \
+		'bench compare_drawing xml listed=true drawing=Some(false) finder=true next=false' \
+		'bench compare_drawing drawing again=Some(true) finder=false' \
+		'bench compare_drawing worktree doc=diff toasts=0 counts=+0-0~1' \
+		'bench compare_drawing deleted page=0 counts=+0-4~0 side=old marks=4 current=- flip=true note=""'
+}
+
 # The Git pane on a slow link, each git call held 40 ms: a Stage, an Unstage, a Commit, a Sync and
 # a branch switch hold the pane until the refresh after them shows what they did, a Stage pressed
 # while an older refresh is on its way included, and a Commit pressed the moment a Stage lets go

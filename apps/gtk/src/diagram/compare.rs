@@ -73,8 +73,11 @@ pub struct Compare {
     current: Cell<Option<usize>>,
     /// Show Changes let go: the new version alone, unmarked.
     alone: Cell<bool>,
-    /// Counted up by each read and each page drawn, so an answer that was outrun is dropped.
-    asked: Cell<u64>,
+    /// Counted up by each read, so the answer for texts read again since is dropped.
+    reads: Cell<u64>,
+    /// Counted up by each page drawn and each read that lands, so a page outrun by another, or
+    /// drawn from texts read again since, is dropped.
+    draws: Cell<u64>,
     /// Set while the comparison moves the page list itself, which is no reader's pick.
     quiet: Cell<bool>,
 }
@@ -154,7 +157,8 @@ impl Compare {
             marked: RefCell::new(Marked::default()),
             current: Cell::new(None),
             alone: Cell::new(false),
-            asked: Cell::new(0),
+            reads: Cell::new(0),
+            draws: Cell::new(0),
             quiet: Cell::new(false),
         });
         compare.wire();
@@ -257,7 +261,7 @@ impl Compare {
         new: &str,
         done: impl FnOnce(Result<(), String>) + 'static,
     ) {
-        let asked = self.ask();
+        let asked = count(&self.reads);
         let kept = self.read.borrow().as_ref().and_then(|read| {
             let p = read.diff.pages.get(self.pair.get())?;
             Some((p.old, p.new))
@@ -272,11 +276,12 @@ impl Compare {
                 Ok((read, pair, drawn))
             })
             .await;
-            let Some(compare) = weak.upgrade().filter(|c| c.asked.get() == asked) else {
+            let Some(compare) = weak.upgrade().filter(|c| c.reads.get() == asked) else {
                 return;
             };
             match got {
                 Some(Ok((read, pair, drawn))) => {
+                    count(&compare.draws);
                     *compare.read.borrow_mut() = Some(Arc::new(read));
                     compare.fill_pages();
                     compare.pair.set(pair);
@@ -289,26 +294,20 @@ impl Compare {
         });
     }
 
-    fn ask(&self) -> u64 {
-        let asked = self.asked.get() + 1;
-        self.asked.set(asked);
-        asked
-    }
-
     /// Draw pair `pair` on a worker, then go to its first change (`Some(true)`), its last
     /// (`Some(false)`) or nowhere.
     fn show_pair(self: &Rc<Self>, pair: usize, then: Option<bool>) {
         let Some(read) = self.read.borrow().clone() else {
             return;
         };
-        let asked = self.ask();
+        let asked = count(&self.draws);
         self.pair.set(pair);
         self.select_quietly(pair);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let drawn =
                 crate::work::off_thread("diagram comparison", move || draw(&read, pair)).await;
-            let Some(compare) = weak.upgrade().filter(|c| c.asked.get() == asked) else {
+            let Some(compare) = weak.upgrade().filter(|c| c.draws.get() == asked) else {
                 return;
             };
             if let Some(drawn) = drawn {
@@ -321,13 +320,22 @@ impl Compare {
         });
     }
 
-    /// A pair of pages drawn: shown in the version the flip says, fitted where it is `fit`.
+    /// A pair of pages drawn: shown in the version the flip says, or in the one version that has
+    /// a page added or removed, fitted where it is `fit`.
     fn drawn(&self, (old, new, marked): (Option<Sheet>, Option<Sheet>, Marked), fit: bool) {
+        let only = match (&old, &new) {
+            (Some(_), None) => Some(true),
+            (None, Some(_)) => Some(false),
+            _ => None,
+        };
         *self.sheets.borrow_mut() = [old.map(Rc::new), new.map(Rc::new)];
         *self.marked.borrow_mut() = marked;
         self.current.set(None);
         self.retell();
-        self.show_version();
+        match only.filter(|&old| old != self.flip.is_active()) {
+            Some(old) => self.flip.set_active(old),
+            None => self.show_version(),
+        }
         if fit {
             self.view.set_zoom(Zoom::Fit);
         }
@@ -559,6 +567,63 @@ impl Compare {
     pub fn connect_zoom(&self, f: impl Fn() + 'static) {
         self.view.connect_zoom(f);
     }
+
+    /// What the comparison shows, for a drill: the page list, the pair shown and its counts, the
+    /// version, how many marks it has, the current change's cell and the page point in the middle
+    /// of the view; `None` until both versions are read and drawn.
+    #[cfg(feature = "bench")]
+    pub fn facts(&self) -> Option<Facts> {
+        let read = self.read.borrow().clone()?;
+        let p = read.diff.pages.get(self.pair.get())?;
+        let marked = self.marked.borrow();
+        let current = self
+            .current
+            .get()
+            .map(|i| p.cells[marked.order[i]].id.clone());
+        let (w, h) = (f64::from(self.view.width()), f64::from(self.view.height()));
+        Some(Facts {
+            pages: (0..self.labels.n_items())
+                .filter_map(|i| self.labels.string(i).map(String::from))
+                .collect(),
+            pair: self.pair.get(),
+            counts: p.counts(),
+            old: self.side() == OLD,
+            marks: match self.alone.get() {
+                true => 0,
+                false => marked.marks[self.side()].len(),
+            },
+            current,
+            note: self
+                .note
+                .is_visible()
+                .then(|| self.note.label().to_string()),
+            middle: self.view.page_at(w / 2.0, h / 2.0),
+            scale: self.view.scale(),
+            flip: self.flip.is_sensitive(),
+        })
+    }
+}
+
+/// What [`Compare::facts`] reads off the comparison.
+#[cfg(feature = "bench")]
+#[derive(Debug)]
+pub struct Facts {
+    pub pages: Vec<String>,
+    pub pair: usize,
+    pub counts: (usize, usize, usize),
+    pub old: bool,
+    pub marks: usize,
+    pub current: Option<String>,
+    pub note: Option<String>,
+    pub middle: accent_drawio::Point,
+    pub scale: f64,
+    pub flip: bool,
+}
+
+/// `asked` counted up, and its count now.
+fn count(asked: &Cell<u64>) -> u64 {
+    asked.set(asked.get() + 1);
+    asked.get()
 }
 
 /// Both versions parsed, held to the reader's budget, and what changed between them. An empty
@@ -613,7 +678,12 @@ fn draw(read: &Read, pair: usize) -> (Option<Sheet>, Option<Sheet>, Marked) {
         let i = index?;
         Some(Sheet::of(&pages[i], &super::shown(i, pages.len())))
     };
-    let sheets = [sheet(OLD, p.old), sheet(NEW, p.new)];
+    let mut sheets = [sheet(OLD, p.old), sheet(NEW, p.new)];
+    // Both laid out over what either covers, so that a flip leaves every point where it was.
+    if let [Some(a), Some(b)] = &mut sheets {
+        let both = a.extent.union(&b.extent);
+        (a.extent, b.extent) = (both, both);
+    }
     // Where each change is read: its mark in the new version, else in the old.
     let mut at: Vec<(f64, f64)> = Vec::new();
     for change in &p.cells {

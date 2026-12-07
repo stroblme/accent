@@ -7,6 +7,7 @@ use super::*;
 use accent_api::{Fold, Severity};
 
 mod disk;
+mod drawing;
 mod git;
 mod large;
 mod merge;
@@ -16,6 +17,7 @@ pub(super) use disk::{
     bench_compare_gap, bench_compare_gutter, bench_compare_left, bench_compare_page,
     bench_compare_press, bench_compare_reader, bench_compare_runaway, bench_compare_unfold,
 };
+pub(super) use drawing::bench_compare_drawing;
 pub(super) use git::{
     bench_compare_clicks, bench_compare_lines, bench_compare_pads, bench_compare_pick,
     bench_compare_row, bench_compare_session, bench_compare_stale, bench_compare_typing,

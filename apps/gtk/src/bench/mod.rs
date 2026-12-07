@@ -97,11 +97,11 @@ use attach::bench_attach;
 use chrome::{bench_chrome, bench_chrome_find, bench_chrome_keys};
 use compare::{
     bench_compare, bench_compare_clicks, bench_compare_conflict, bench_compare_diag,
-    bench_compare_folds, bench_compare_gap, bench_compare_gutter, bench_compare_large,
-    bench_compare_left, bench_compare_lines, bench_compare_merge, bench_compare_pads,
-    bench_compare_page, bench_compare_pick, bench_compare_press, bench_compare_reader,
-    bench_compare_row, bench_compare_runaway, bench_compare_session, bench_compare_stale,
-    bench_compare_typing, bench_compare_unfold,
+    bench_compare_drawing, bench_compare_folds, bench_compare_gap, bench_compare_gutter,
+    bench_compare_large, bench_compare_left, bench_compare_lines, bench_compare_merge,
+    bench_compare_pads, bench_compare_page, bench_compare_pick, bench_compare_press,
+    bench_compare_reader, bench_compare_row, bench_compare_runaway, bench_compare_session,
+    bench_compare_stale, bench_compare_typing, bench_compare_unfold,
 };
 use diagnostics::bench_diagnostics;
 use diagram::bench_diagram;
@@ -252,7 +252,9 @@ use user_commands::bench_commands;
 ///   `unfold:<rel>` (unchanged lines/divider), `runaway:<rel>` (repeated padding),
 ///   `typing:<rel>` or `typing:short:<rel>` (XTEST edits; short is under 16 KB),
 ///   `session:save:<rel>,<other>` then `session:back:…` (restart restoration
-///   using one scratch home), `large:<rel>` (main-loop timing).
+///   using one scratch home), `large:<rel>` (main-loop timing), `drawing:<repo_rel>` and
+///   `drawing:worktree:<repo_rel>` (a diagram's drawing, its changes stepped through and
+///   flipped, Show Changes and Show Drawing).
 /// - `ACCENT_BENCH_MEMORY=<note>,<code>,<pdf>[,<rounds>]`: object/process and
 ///   resident-memory retention across closes. Requires `/tmp` scratch vault.
 /// - `ACCENT_BENCH_IMAGE=<rel_png>,<rel_other_png>`: zoom and replaced-image
@@ -768,6 +770,7 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             // These make a repository in the vault root, or stage and commit in the one there.
             if [
                 "lines:", "row:", "left:", "pads:", "clicks", "typing:", "session:", "merge:",
+                "drawing:",
             ]
             .iter()
             .any(|mode| rel.starts_with(mode))
@@ -782,6 +785,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if let Some(rel) = rel.strip_prefix("row:") {
                 return bench_compare_row(&app, rel);
+            }
+            if let Some(rel) = rel.strip_prefix("drawing:") {
+                return bench_compare_drawing(&app, rel);
             }
             if let Some(rel) = rel.strip_prefix("pick:") {
                 return bench_compare_pick(&app, rel);

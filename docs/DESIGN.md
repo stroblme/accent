@@ -1960,6 +1960,17 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Letting it go shows the file as the commit left it, alone and as its own tab would show it with the Column Width and Line Numbers preferences, from the line the right column had at its top.
   Pressing it again brings the comparison back as it was, and like Show All Unchanged Lines it is never saved.
   A file the commit deleted has nothing to show alone and no toggle.
+- A diagram's comparison, from any Git row but a merge's and an `.xml` diagram's working-tree row, which its name sends to the file's own tab, opens on its drawing, with the XML comparison one toggle away under Show Drawing, a toggle at the end of the title row that the palette runs too (user decision 2026-12-07).
+  One canvas shows the new version, and Show Old Version beside it, or `o` on the canvas, flips it to the old one, keeping the zoom and the place as draw.io's Compare does.
+  The new version marks what was added in green and what changed in amber, the old one what was removed in red and what changed in amber, each a frame and a light wash round a shape or a trace along an arrow, and a mark's tooltip names what changed.
+  Only a cell's own changes are marked, so an arrow re-routed because a shape it joins moved and the shapes of a moved group stay plain, the group itself marked, while a shape brought forward or sent back is marked (`accent_drawio::diff`).
+- The drawing's title row names the version shown and counts the page's added, removed and changed shapes and arrows, and its list of pages, where there are several, says the same of each, a page renamed, added or removed included.
+  A line under it says what else changed about the page, its name, its settings or its layers, and how many changes are on hidden layers, which are counted but not marked.
+  It opens on the first page with changes, and Page Up and Page Down go through the pages.
+- Next Change and Previous Change, `n` and `p` on the canvas, go through the changes top to bottom and left to right, flipping to the version that holds each, then on to the next page with any and round at the end.
+- A commit's diagram with Show Changes let go shows the commit's drawing alone and unmarked.
+  A version that cannot be read, or is past the reader's limit, leaves the XML comparison shown, Show Drawing greyed and saying why.
+  Pictures named by a path are drawn from today's files in both versions, since an old revision's are not at hand.
 - A comparison with git is part of the session (`Session::compared`): a note compared with the index comes back compared, a merge as a merge (Merge), and a staged change's or a commit's tab comes back in its place in its pane at once, on the loading page until git has answered (Loading), each read from git again.
   One that has nothing left to show comes back as the plain note, or not at all, without a word.
   A comparison with a conflict copy or with the disk comes back as the plain note: what it showed may be gone, and where a copy is still there its banner offers the comparison again.
@@ -2581,7 +2592,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 ### Zoom
 
 - Zoom In `Ctrl++` (also `Ctrl+=` and the keypad), Zoom Out `Ctrl+-`, Reset `Ctrl+0`, `Ctrl+scroll` over a document, a PDF, a diagram, an image, the preview or a terminal, and a two-finger pinch over a PDF, a diagram or an image — never the chrome, which keeps the system interface font.
-- The chords go to the active tab: a PDF fits its pages, an image is given a size of its own and centred, a terminal scales its own font (a grid of columns, not a page of prose), a document scales the display-wide one, and a status page and a diff have no zoom.
+- The chords go to the active tab: a PDF fits its pages, an image is given a size of its own and centred, a terminal scales its own font (a grid of columns, not a page of prose), a document scales the display-wide one, a diagram's comparison zooms its drawing as a diagram's tab does, and a status page and any other diff have no zoom.
   The preview is zoomed with the editor, so presentation follows.
 - A step is a tenth for the document font, a PDF page and an image alike, from the chord, the wheel or a pinch, and lands on the next tenth: a page fitted at 137 % steps to 140 %.
   A pinch follows the fingers in the same tenths, around the point between them.
@@ -2652,6 +2663,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   Sync All Repositories (unbound) is the chooser's Sync All.
 - Accept Current Change, Accept Incoming Change and Accept Both Changes (unbound) resolve the conflict block holding the caret, Accept All Current Changes and Accept All Incoming Changes (unbound) every block in the file as one undo step, Mark Resolved (unbound) is the merge view's check, Next Conflict and Previous Conflict (unbound) put the caret on the next block's `<<<<<<<` line, going round at the ends; each says so in a toast when there is none.
 - Stage Hunk, Revert Hunk, Take Hunk and Keep Both Versions (unbound) are the buttons on the band of the comparison's hunk holding the caret; each says so in a toast when there is none.
+- Show Drawing, Next Change, Previous Change and Show Old Version (unbound) act on a diagram's comparison, the last three while its drawing is shown, where `n`, `p` and `o` on the canvas are their keys.
 - Merge Branch…, Abort Merge and Delete Branch… (unbound) act on the repository the pane shows, the one whose conflicts it lists.
   Merge Branch… is also the branch popover's last button and puts the pane on screen; Abort Merge is the merge banner's Abort and says so when there is no merge to abort; Delete Branch… is the popover's trash buttons by keyboard and puts the pane on screen.
 - Initialize Git Repository (unbound) is the palette's alone, the pane not being there to hold a button in a vault without a repository; its row is greyed, saying why, where the vault root is in a repository already, and the call refuses it there too: a `git init` there would nest a second repository in the first.
