@@ -1980,7 +1980,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A commit's diagram with Show Changes let go shows the commit's drawing alone and unmarked.
   A version that cannot be read, or is past the reader's limit, leaves the XML comparison shown, Show Drawing greyed and saying why.
   Pictures named by a path are drawn from today's files in both versions, since an old revision's are not at hand.
-- A comparison with git is part of the session (`Session::compared`): a note compared with the index comes back compared, a merge as a merge (Merge), and a staged change's or a commit's tab comes back in its place in its pane at once, on the loading page until git has answered (Loading), each read from git again.
+- A comparison with git is part of the session (`Session::compared`): a note compared with the index comes back compared, a merge as a merge (Merge), and a staged change's, a commit's or a diagram's working tree's tab comes back in its place in its pane at once, on the loading page until git has answered (Loading), each read from git again.
   One that has nothing left to show comes back as the plain note, or not at all, without a word.
   A comparison with a conflict copy or with the disk comes back as the plain note: what it showed may be gone, and where a copy is still there its banner offers the comparison again.
 - A selection in the working-tree comparison puts Stage Selected Lines and Revert Selected Lines on the view's menu, in a section of their own, and one in a staged comparison Unstage Selected Lines: exactly the changed rows the selection covers go in or out, a row with no line on the selection's side going with the line above it.

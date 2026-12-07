@@ -289,15 +289,19 @@ impl Panel {
         });
     }
 
-    /// Open `what` again as a session restore puts it back: into the pane the restore keeps for
-    /// its tab, in front of nothing, and saying nothing where there is nothing left to show. A
-    /// tab of its own is back at once, on the loading page until git answers, as a row's click
-    /// puts it up; a file's own tab is back already. `done` runs once it is in its place or
-    /// given up.
-    pub fn restore(self: &Rc<Self>, what: Comparison, done: impl FnOnce() + 'static) {
+    /// Open `what` again as a session restore puts it back, kept under the tab key `kept`: into
+    /// the pane the restore keeps for its tab, in front of nothing, and saying nothing where
+    /// there is nothing left to show. A tab of its own is back at once, on the loading page until
+    /// git answers, as a row's click puts it up; a file's own tab is back already. `done` runs
+    /// once it is in its place or given up.
+    pub fn restore(self: &Rc<Self>, what: Comparison, kept: &str, done: impl FnOnce() + 'static) {
         if what.sides == Sides::Merge {
             self.show_merge(what, None);
             return done();
+        }
+        // An `.xml`'s working tree was kept in a tab of its own as a diagram's, and is back as one.
+        if kept != what.key && self.undecided(&what) {
+            self.drawings.borrow_mut().insert(what.key.clone());
         }
         let held = !self.in_file_tab(&what);
         let mut done = Some(done);

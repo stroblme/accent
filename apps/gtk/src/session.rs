@@ -3,7 +3,6 @@
 use super::*;
 use crate::work::or_empty;
 use accent_api::SymbolName;
-use accent_api::git::Sides;
 
 /// What the palette lists before the user types anything.
 const RECENT_FILES: usize = 50;
@@ -981,23 +980,21 @@ impl App {
                 landed: Cell::new(false),
             };
             let compared = session.compared.get(key).cloned();
-            // A comparison with git in a tab of its own is read from git again. It waits as a
-            // read does, so its pane is kept for it, and taking it out of `awaiting` once it is
-            // open or given up drops `asked`, which puts the panes back.
-            if let Some(what) = compared
-                .clone()
-                .filter(|what| !matches!(what.sides, Sides::Worktree | Sides::Merge))
-            {
+            // A comparison with git in a tab of its own, kept under a key that is not its file's,
+            // is read from git again. It waits as a read does, so its pane is kept for it, and
+            // taking it out of `awaiting` once it is open or given up drops `asked`, which puts
+            // the panes back.
+            if let Some(what) = compared.clone().filter(|what| what.key != *key) {
                 if let Some(git) = self.git.get() {
                     let waiting = pending::Waiting {
                         what: None,
                         run: Box::new(|_, _| {}),
                     };
                     self.pending.wait(key, waiting);
-                    let key = key.clone();
-                    git.restore(what, move || {
+                    let held = key.clone();
+                    git.restore(what, key, move || {
                         if let Some(app) = asked.app.upgrade() {
-                            app.pending.take_work(&key);
+                            app.pending.take_work(&held);
                         }
                     });
                 }
@@ -1026,7 +1023,8 @@ impl App {
                 asked.landed.set(true);
                 app.put_back(&asked.restore);
                 if let (Some(what), Some(git)) = (compared, app.git.get()) {
-                    git.restore(what, || {});
+                    let key = what.key.clone();
+                    git.restore(what, &key, || {});
                 }
             });
         }

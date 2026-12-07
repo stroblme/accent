@@ -12,6 +12,12 @@ use crate::diagram::compare::Facts;
 /// as Show Changes and Show Drawing are let go and pressed again.
 pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
     app.show_pane("git");
+    if let Some(rels) = rel.strip_prefix("kept:") {
+        return kept(app, rels, true);
+    }
+    if let Some(rels) = rel.strip_prefix("back:") {
+        return kept(app, rels, false);
+    }
     let (worktree, rel) = match rel.strip_prefix("worktree:") {
         Some(rel) => (true, rel.to_string()),
         None => (false, rel.to_string()),
@@ -174,6 +180,66 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
         );
         bench_quit(&app);
     });
+}
+
+/// `kept:<rel>,…` compares each file's working tree, keeps its tab and saves the session, and
+/// `back:<rel>,…`, the next launch, waits for the session restore: each prints whether the
+/// comparison's tab of its own is there, drawn.
+fn kept(app: &Rc<App>, rels: &str, save: bool) {
+    let (app, rels) = (app.clone(), rels.to_string());
+    glib::spawn_future_local(async move {
+        let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
+        let Some(git) = repos(&app).await else {
+            println!("bench compare_drawing no_repo");
+            return bench_quit(&app);
+        };
+        if !save {
+            for _ in 0..100 {
+                if app.restored.get() && app.pending.waiting().is_empty() {
+                    break;
+                }
+                wait(100).await;
+            }
+        }
+        let filled = |key: &str| matches!(app.doc_for(key), Some(Doc::Diff(d)) if d.filled());
+        for rel in rels.split(',') {
+            let key = format!("diff:worktree:{rel}");
+            if save {
+                git.compare_worktree(rel);
+            }
+            for _ in 0..100 {
+                if filled(&key) {
+                    break;
+                }
+                wait(50).await;
+            }
+            let drawn = match app.doc_for(&key) {
+                Some(Doc::Diff(diff)) => Some(diff.drawing().is_some()),
+                _ => None,
+            };
+            if let Some(doc) = app.doc_for(&key).filter(|_| save) {
+                app.pane().keep(doc.page());
+            }
+            let said = if save { "kept" } else { "back" };
+            println!("bench compare_drawing {said} {key} drawn={drawn:?}");
+        }
+        if save {
+            app.save_session();
+        }
+        bench_quit(&app);
+    });
+}
+
+/// The Git pane once it has found the vault's repository, `None` if it never does.
+async fn repos(app: &Rc<App>) -> Option<Rc<crate::git::Panel>> {
+    glib::timeout_future(Duration::from_millis(2500)).await;
+    for _ in 0..120 {
+        if app.git.get().is_some_and(|git| git.has_repos()) {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(250)).await;
+    }
+    app.git.get().filter(|git| git.has_repos()).cloned()
 }
 
 /// The counts of the pair shown, as `+added-removed~changed`.

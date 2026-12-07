@@ -449,7 +449,8 @@ diagram_repo() {
 # holds each, on to the next page with any and round. Show Changes let go leaves the commit's
 # drawing alone and unmarked, Show Drawing let go the XML comparison, and the working tree's row of
 # a diagram opens a comparison too, an `.xml`'s once its text has said it is one, its deleted file
-# drawn as the old version alone (DESIGN.md, Comparison).
+# drawn as the old version alone (DESIGN.md, Comparison). Kept, a working tree's comparison comes
+# back drawn after a restart, an `.xml`'s too.
 drill_compare_drawing() {
 	diagram_repo
 	launch 60 ACCENT_BENCH_COMPARE=drawing:d.drawio >"$dir/drawing"
@@ -458,6 +459,13 @@ drill_compare_drawing() {
 	worktree='bench compare_drawing worktree doc=diff toasts=0 counts=+0-0~1'
 	deleted='bench compare_drawing deleted page=0 counts=+0-4~0 side=old marks=4 current=- flip=true note=""'
 	has "$dir/drawing-xml" "$worktree" "$deleted"
+	launch 60 ACCENT_BENCH_COMPARE=drawing:kept:d.drawio,d.xml >"$dir/drawing-kept"
+	launch 60 ACCENT_BENCH_COMPARE=drawing:back:d.drawio,d.xml >>"$dir/drawing-kept"
+	for side in kept back; do
+		for rel in d.drawio d.xml; do
+			has "$dir/drawing-kept" "bench compare_drawing $side diff:worktree:$rel drawn=Some(true)"
+		done
+	done
 	first='page=0 counts=+1-1~2' note='note="Page settings changed"' last='page=2 counts=+1-0~0'
 	has "$dir/drawing" \
 		"bench compare_drawing opened $first side=new marks=3 current=- flip=true $note" \

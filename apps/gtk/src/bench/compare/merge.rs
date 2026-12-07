@@ -260,7 +260,7 @@ pub(in crate::bench) fn bench_compare_merge(app: &Rc<App>, rel: &str) {
         let kept = app.current_session().compared.get(&rel).cloned();
         tab.leave_compare();
         if let Some(what) = kept.clone() {
-            git.restore(what, || {});
+            git.restore(what, &rel, || {});
         }
         for _ in 0..80 {
             wait(100).await;
