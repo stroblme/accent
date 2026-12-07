@@ -171,18 +171,27 @@ impl Notes {
                     }),
             );
         }
-        let formulas = match syntax {
-            Syntax::Markdown => markdown::math_errors(text),
+        // An org file's header definitions are warned of apart from its formulas.
+        let (formulas, definitions) = match syntax {
+            Syntax::Markdown => (markdown::math_errors(text), Vec::new()),
             Syntax::Org => org::math_errors(text),
         };
-        items.extend(formulas.into_iter().map(|(range, why)| Diagnostic {
+        let warning = |range: std::ops::Range<usize>, message| Diagnostic {
             range: range_of(text, &range),
             severity: Severity::Warning,
-            message: format!("Cannot render this formula: {why}"),
+            message,
             source: Some("accent".to_string()),
             code: None,
             published: None,
-        }));
+        };
+        items.extend(
+            (formulas.into_iter())
+                .map(|(range, why)| warning(range, format!("Cannot render this formula: {why}"))),
+        );
+        items.extend(
+            (definitions.into_iter())
+                .map(|(range, why)| warning(range, format!("Cannot read this definition: {why}"))),
+        );
         Ok(items)
     }
 

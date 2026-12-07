@@ -2047,7 +2047,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Between publishes they move with the text, messages included, so a line typed in above one takes it down with its line.
 - The status bar counts them where a note counts words, and pressing the count takes the underlines, marks and line-end messages out of the text and back, the count and hover staying.
   Per tab, and not kept across a restart: a way past something in the way, not a preference.
-- On a note they are accent's own: a hint on a link the index cannot resolve, and a warning with the converter's reason over each formula the preview shows as source, an org file's `#+LATEX_HEADER:` definition that does not hold too — a warning because pulldown-latex rejects some valid LaTeX.
+- On a note they are accent's own: a hint on a link the index cannot resolve, and a warning with the converter's reason over each formula the preview shows as source, and one saying "Cannot read this definition" over an org file's `#+LATEX_HEADER:` definition that does not hold (user decision 2026-12-07) — a warning because pulldown-latex rejects some valid LaTeX.
   Quick Fix on such a link, and the hover's Quick Fix… over its hint, offer Create note, which opens New File with the link's path typed in, as following the link does: one place that creates a note, with its templates and its folder.
 - **Quick Fix** lists what the server offers over the selection or at the caret, in a menu at the caret: its quick fixes first, the one it prefers on top, then its refactorings.
   Source actions (Organize Imports, Fix All) are **Source Action…**'s, which asks the server for them alone (`context.only`), as VS Code does, and lists them in the same menu.

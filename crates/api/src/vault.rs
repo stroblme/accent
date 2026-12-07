@@ -1378,8 +1378,9 @@ mod tests {
             }
         );
 
-        // An org file's formulas are read as its page reads them, after its header's macros.
-        let org = "#+LATEX_HEADER: \\newcommand{\\R}{\\mathbb{R}}\n\\(\\R\\) and \\(\\nosuch\\)\n";
+        // An org file's formulas are read as its page reads them, after its header's macros, and
+        // a header's definition that does not hold is a warning of its own.
+        let org = "#+LATEX_HEADER: \\newcommand{\\R}{\\mathbb{R}} \\def\\S#2{S}\n\\(\\R\\) and \\(\\nosuch\\)\n";
         f.write("c.org", org);
         rt.block_on(f.vault.open_document("c.org", "org", org.to_string()))
             .unwrap();
@@ -1388,7 +1389,7 @@ mod tests {
         else {
             panic!("opening an org file has to say what is wrong with it");
         };
-        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items.len(), 2, "{items:?}");
         assert!(
             items[0]
                 .message
@@ -1400,6 +1401,18 @@ mod tests {
             Range {
                 start: at(11),
                 end: at(22)
+            }
+        );
+        assert_eq!(
+            items[1].message,
+            "Cannot read this definition: macro definition found parameter #2 but expected #1"
+        );
+        let first = |character| Pos { line: 0, character };
+        assert_eq!(
+            items[1].range,
+            Range {
+                start: first(44),
+                end: first(55)
             }
         );
 

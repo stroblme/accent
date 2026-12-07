@@ -42,12 +42,15 @@ pub fn page(text: &str) -> Vec<Block<'_>> {
     blocks
 }
 
-/// Every formula [`page`] shows as its source, and every definition of a `#+LATEX_HEADER:` line
-/// that does not hold, which leaves the page's formulas without it: where it is written and why
-/// ([`crate::markdown::math_errors`]'s).
-pub fn math_errors(text: &str) -> Vec<(Range<usize>, String)> {
+/// Where each of some formulas or definitions is written, and why it does not hold.
+type Errors = Vec<(Range<usize>, String)>;
+
+/// Every formula [`page`] shows as its source, and apart from them every definition of a
+/// `#+LATEX_HEADER:` line that does not hold, which leaves the page's formulas without it: where
+/// each is written and why ([`crate::markdown::math_errors`]'s).
+pub fn math_errors(text: &str) -> (Errors, Errors) {
     if !text.contains(['$', '\\']) {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut page = read(text);
     page.define_notes();
@@ -62,7 +65,7 @@ pub fn math_errors(text: &str) -> Vec<(Range<usize>, String)> {
         .collect();
     let header = page.header.iter().map(|v| &text[v.clone()]);
     let declared = declarations(header.chain(formulas.iter().map(|(_, tex)| *tex)));
-    let mut out: Vec<_> = (page.header.iter())
+    let header = (page.header.iter())
         .flat_map(|v| {
             definitions(&text[v.clone()])
                 .into_iter()
@@ -70,13 +73,11 @@ pub fn math_errors(text: &str) -> Vec<(Range<usize>, String)> {
         })
         .filter_map(|r| Some((r.clone(), math_error(&text[r])?)))
         .collect();
-    out.extend(
-        formulas
-            .into_iter()
-            .filter_map(|(r, tex)| Some((r, math_error(&format!("{declared}{tex}"))?))),
-    );
-    out.sort_by_key(|(r, _)| r.start);
-    out
+    let mut formulas: Vec<_> = (formulas.into_iter())
+        .filter_map(|(r, tex)| Some((r, math_error(&format!("{declared}{tex}"))?)))
+        .collect();
+    formulas.sort_by_key(|(r, _)| r.start);
+    (formulas, header)
 }
 
 /// The elements of `text`, read: what [`page`] cuts into blocks.
@@ -1541,7 +1542,7 @@ Left out.
                    #+latex_header: \\usepackage{amsmath}\n\nText \\(\\R\\)\n";
         let h = bare(src);
         assert!(h.contains(&mathml(r"\mathbb{R}", false).unwrap()), "{h}");
-        assert!(math_errors(src).is_empty(), "{:?}", math_errors(src));
+        assert_eq!(math_errors(src), (Vec::new(), Vec::new()));
         for src in [
             "#+LATEX_HEADER_EXTRA: \\newcommand{\\R}{X}\n\n\\(\\R\\)\n",
             "#+begin_src latex\n#+LATEX_HEADER: \\newcommand{\\R}{X}\n#+end_src\n\\(\\R\\)\n",
@@ -1557,21 +1558,22 @@ Left out.
         let src = "#+LATEX_HEADER: \\usepackage{x} \\newcommand{\\R}[x]{R}\n\n\
                    ok \\(x^2\\) not $\\left( x$ \\(\\nosuch\\)\n\
                    \\begin{align}\n\\nosuch\n\\end{align}\nSee[fn::$\\left( y$].\n";
-        let errors = math_errors(src);
-        let written: Vec<&str> = errors.iter().map(|(r, _)| &src[r.clone()]).collect();
+        let (formulas, header) = math_errors(src);
+        let written: Vec<&str> = formulas.iter().map(|(r, _)| &src[r.clone()]).collect();
         assert_eq!(
             written,
             [
-                "\\newcommand{\\R}[x]{R}",
                 "$\\left( x$",
                 "\\(\\nosuch\\)",
                 "\\begin{align}\n\\nosuch\n\\end{align}",
                 "$\\left( y$",
             ],
-            "{errors:?}"
+            "{formulas:?}"
         );
-        assert!(errors[0].1.starts_with("expected a number"), "{errors:?}");
-        assert!(math_errors("no formulas \\(x\\)").is_empty());
+        assert_eq!(header.len(), 1, "{header:?}");
+        assert_eq!(&src[header[0].0.clone()], "\\newcommand{\\R}[x]{R}");
+        assert!(header[0].1.starts_with("expected a number"), "{header:?}");
+        assert_eq!(math_errors("no formulas \\(x\\)"), (Vec::new(), Vec::new()));
     }
 
     /// Every row above a table's first hline is a head row, an hline under the head the end of
