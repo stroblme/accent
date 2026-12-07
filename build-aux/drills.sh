@@ -681,9 +681,10 @@ drill_diagram_find() {
 # page, Ctrl+click and a plain click while editing selecting, and the popover of a link near each
 # corner of the pane inside it, below a link at the top and above one at the foot, as is one
 # whose thumbnail of a page taller than the pane is cut to the room and centred above its wider
-# caption (DESIGN.md, Diagram).
+# caption (DESIGN.md, Diagram). Last a presented click opens the note a link names beside the
+# diagram, not the one of that name at the root (Preferences).
 drill_diagram_links() {
-	launch 60 ACCENT_BENCH_DIAGRAM_NAV=links:links.drawio >"$dir/links"
+	launch 60 ACCENT_BENCH_DIAGRAM_NAV=links:d/links.drawio >"$dir/links"
 	has "$dir/links" \
 		'bench nav link preview=Some("https://example.org/")' \
 		'bench nav link ctrl-click page=1 selected=["go"]' \
@@ -695,7 +696,8 @@ drill_diagram_links() {
 		'bench nav link corner bottom-left side=Top inside=true' \
 		'bench nav link corner bottom-right side=Top inside=true' \
 		'bench nav link tall inside=true' \
-		'bench nav link tall centred=true'
+		'bench nav link tall centred=true' \
+		'bench nav link file opened=Some("d/linked.md")'
 }
 
 # A diagram's picture named by a path, read beside it in the vault, on the canvas and in a note's

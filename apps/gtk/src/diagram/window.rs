@@ -193,6 +193,27 @@ impl App {
         self.landed(&page, how);
     }
 
+    /// Follow the address a shape of `tab` links to: a file in the vault as a note's link to it,
+    /// which may land in another window (`open_target`), any other file or address by the system,
+    /// and a remote vault's file outside it, which names none on this machine, not at all.
+    fn follow_diagram_link(self: &Rc<Self>, tab: &DiagramTab, link: &str) {
+        let Some((file, anchor)) = super::link::file_link(link) else {
+            return self.launch(link);
+        };
+        match self.linked(&tab.key(), &file) {
+            Some(path) if doc::is_loose_key(&path) => {
+                if let Ok(uri) = glib::filename_to_uri(&path, None) {
+                    self.launch(&uri);
+                }
+            }
+            Some(rel) => self.open_target(&format!("{rel}#{anchor}"), true),
+            None => self.cannot(
+                &format!("open {}", doc::file_name(&file)),
+                "not in this vault",
+            ),
+        }
+    }
+
     fn wire_diagram(self: &Rc<Self>, tab: &Rc<DiagramTab>) {
         let weak = Rc::downgrade(self);
         let on = move |f: fn(&Rc<App>, &Rc<DiagramTab>)| {
@@ -212,10 +233,9 @@ impl App {
         tab.connect_uri(glib::clone!(
             #[weak(rename_to = app)]
             self,
-            move |uri| {
-                let launcher = gtk::UriLauncher::new(uri);
-                launcher.launch(Some(&app.window), gio::Cancellable::NONE, |_| {});
-            }
+            #[weak]
+            tab,
+            move |uri| app.follow_diagram_link(&tab, uri)
         ));
         tab.connect_matches(on(|app, tab| {
             if let Some(pane) = app.pane_of(&tab.page) {

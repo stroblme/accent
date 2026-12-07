@@ -1302,7 +1302,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - Files holds Show Hidden Files and Colour Changed Files, both on, and Sort Folders Among Files, off; the second tints the tree's changed names and leaves its dims alone (Sidebar → Files).
   Follow Links into Other Windows, off, takes a link followed in a document to another window with a tab on its file, as a file opened from Files goes to the window of the vault holding it (user decision 2026-11-29).
   That window comes to the front with the tab selected at the link's place, the most recently active one where several have the file open, and a window with a tab on the file itself keeps the link.
-  A note's, a notebook cell's and the preview's links obey it, and so does a PDF's link into another PDF, while the panes' rows, the palette and the graph open in their own window as before.
+  A note's, a notebook cell's and the preview's links obey it, and so do a PDF's link into another PDF and a diagram's link to a file in the vault, while the panes' rows, the palette and the graph open in their own window as before.
   A remote vault's files are never compared, since their paths name no file on this machine.
   File Size Limit, last, is the largest text file a tab opens, in MiB (Unreadable file).
 - Graph holds Open Found Files, off, under which each step of the graph's find bar opens its file beside the graph as a click on its node does, without growing the graph (Graph).
@@ -1756,6 +1756,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The popover stays inside the pane as a PDF's does, and its thumbnail is cut to the room the pane has as a PDF's band is, so a tall page's popover never runs past a short pane's foot, while one narrower than its caption keeps its own size, centred above it (user decisions 2026-11-15).
   A click on a presented page follows it too, while editing a click on the shape edits as on any other, Ctrl+click and Ctrl+drag included (user decision 2026-11-13).
   A page of the diagram, which draw.io names `data:page/id,…`, is gone to as a jump Back returns from, an address is opened as a PDF's link to the web is, and draw.io's other `data:` links go nowhere.
+  A file in the vault, named by its path from the diagram's folder or by a `file:` address, opens as a note's link to it does, while the system opens one outside the vault, except on a remote vault, whose paths name no file on this machine, so such a link says it is not in the vault.
 - Group puts the selected cells that share the first one's parent, two at least, into a transparent `group` cell sized to them and in front of its siblings, as draw.io's does; they stay where they are, and the group is selected.
   A group that draws nothing of its own keeps to what it holds (user decision 2026-11-17), so a shape put in, pasted in, moved, resized or deleted fits it round its shapes again in the same undo step, growing or shrinking, and the groups round it in turn.
   Its corner moves with the shapes and their offsets change to match, so nothing moves on the page, and the last shape deleted takes the group away, as draw.io's delete does.

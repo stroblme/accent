@@ -30,11 +30,13 @@ const LABELS: &str = r#"<mxfile host="accent">
 </mxfile>
 "#;
 
-/// Two pages whose shapes link to each other, and one to the web.
+/// Two pages whose shapes link to each other, one to the web and one to the note `linked.md`
+/// beside the diagram.
 const LINKS: &str = r#"<mxfile host="accent">
   <diagram name="One" id="link-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
     <UserObject label="Go" link="data:page/id,link-2" id="go"><mxCell style="rounded=0;" parent="1" vertex="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell></UserObject>
     <UserObject label="Web" link="https://example.org/" id="web"><mxCell style="rounded=0;" parent="1" vertex="1"><mxGeometry x="240" y="40" width="120" height="60" as="geometry"/></mxCell></UserObject>
+    <UserObject label="Note" link="linked.md" id="note"><mxCell style="rounded=0;" parent="1" vertex="1"><mxGeometry x="440" y="40" width="120" height="60" as="geometry"/></mxCell></UserObject>
   </root></mxGraphModel></diagram>
   <diagram name="Two" id="link-2"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
     <UserObject label="Back" link="data:page/id,link-1" id="back"><mxCell style="rounded=0;" parent="1" vertex="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell></UserObject>
@@ -130,7 +132,9 @@ fn inside(r: &gdk::Rectangle, pane: &gtk::Widget) -> bool {
 /// presented page, a plain click while editing selecting. Then, with the Outline pane up, it holds
 /// Ctrl over a link near each corner of the pane and over one to a page taller than the pane,
 /// printing where the pointer and the popover are in the pane, which side of the link it is on
-/// and whether it is inside the pane, and the tall page's thumbnail's size.
+/// and whether it is inside the pane, and the tall page's thumbnail's size. Last, a click on the
+/// presented page follows the link to the note beside the diagram, which a note of the same name
+/// at the root of the vault does not answer for, printing the note it opened.
 pub(super) fn bench_diagram_nav(app: &Rc<App>, arg: &str) {
     match arg.split_once(':') {
         Some(("spring", rel)) => spring(app, rel),
@@ -211,6 +215,13 @@ fn find(app: &Rc<App>, rel: &str) {
 
 fn links(app: &Rc<App>, rel: &str) {
     let (app, rel) = (app.clone(), rel.to_string());
+    // The note the diagram links to, beside it, and one of that name at the root.
+    let beside = accent_core::path::resolve(accent_core::path::parent_dir(&rel), "linked.md");
+    for note in [beside.as_str(), "linked.md"] {
+        let path = app.root().join(note);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("make its folder");
+        std::fs::write(path, format!("# {note}\n")).expect("write the note");
+    }
     glib::spawn_future_local(async move {
         let Some(tab) = opened(&app, &rel, LINKS).await else {
             return bench_quit(&app);
@@ -367,6 +378,19 @@ fn links(app: &Rc<App>, rel: &str) {
             None => println!("bench nav link tall none"),
         }
         super::git::xtest("keyup ctrl").await;
+        app.open_path(&rel);
+        app.set_presenting(true);
+        glib::timeout_future(Duration::from_millis(500)).await;
+        let note = above("note", 0.0).unwrap_or_default();
+        super::git::xtest(&format!("move {note}; down; up")).await;
+        let key = || {
+            app.active_doc()
+                .map(|doc| doc.key())
+                .filter(|key| key.ends_with(".md"))
+        };
+        let opened = until("nav", "the linked note", 5_000, key).await;
+        println!("bench nav link file opened={opened:?}");
+        app.set_presenting(false);
         bench_quit(&app);
     });
 }

@@ -133,7 +133,7 @@ pub struct DiagramTab {
     on_toast: TextHook,
     /// The find bar's hits changed, or the one shown.
     on_matches: TabHook,
-    /// A link to the web was followed: the window opens it.
+    /// A link to an address was followed: the window follows it, to a file or the web.
     on_uri: TextHook,
     /// The style editors open on this diagram's cells (`style`).
     styles: RefCell<Vec<style::Link>>,

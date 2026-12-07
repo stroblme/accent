@@ -278,7 +278,7 @@ impl App {
     /// not there, or not a PDF, is said in a toast and opens nothing.
     fn follow_into(self: &Rc<Self>, from: &Rc<pdftab::PdfTab>, to: &Elsewhere, link: bool) {
         let what = format!("open {}", doc::file_name(&to.file));
-        let Some(key) = self.linked(from, &to.file) else {
+        let Some(key) = self.linked(&from.key(), &to.file) else {
             return self.cannot(&what, "not in this vault");
         };
         if doc::kind_of(&key) != Kind::Pdf {
@@ -318,19 +318,20 @@ impl App {
         }
     }
 
-    /// The key of the file a link of `from` names as `file` ([`linked_key`]).
-    fn linked(&self, from: &pdftab::PdfTab, file: &str) -> Option<String> {
+    /// The key of the file a link in the document `from` (its key) names as `file`
+    /// ([`linked_key`]): a PDF's or a diagram's.
+    pub(crate) fn linked(&self, from: &str, file: &str) -> Option<String> {
         let vault = self.vault().map(|v| (v.root(), v.is_remote()));
         let vault = vault
             .as_ref()
             .map(|(root, remote)| (root.as_path(), *remote));
-        linked_key(vault, &from.key(), file)
+        linked_key(vault, from, file)
     }
 
     /// The PDF on this machine a link of `from` names as `file`, for its preview to read: `None`
     /// on a remote vault, whose copy would have to come over first.
     fn linked_path(&self, from: &pdftab::PdfTab, file: &str) -> Option<PathBuf> {
-        let key = self.linked(from, file)?;
+        let key = self.linked(&from.key(), file)?;
         if doc::kind_of(&key) != Kind::Pdf {
             return None;
         }

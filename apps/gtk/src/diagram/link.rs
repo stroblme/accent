@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use accent_core::markdown::percent_decode;
 use accent_drawio::File;
 use accent_drawio::model::attr;
 use adw::prelude::*;
@@ -23,7 +24,8 @@ const LEAVE_MS: u64 = 400;
 pub enum Link {
     /// Page `i` of the diagram, which draw.io names `data:page/id,<the page's id>`.
     Page(usize),
-    /// An address another application opens, as a PDF's link to the web.
+    /// An address: a file, followed as a note's link to it is where it is in the vault
+    /// ([`file_link`]), or anything else another application opens, as a PDF's link to the web.
     Uri(String),
 }
 
@@ -38,6 +40,21 @@ pub fn target(file: &File, link: &str) -> Option<Link> {
         return page.map(Link::Page);
     }
     (!link.is_empty() && !link.starts_with("data:")).then(|| Link::Uri(link.to_string()))
+}
+
+/// The file the address `link` names, a path from the diagram's folder or a `file:` URI, and its
+/// `#anchor`, both decoded as a note's link is; `None` for an address of any other scheme.
+pub fn file_link(link: &str) -> Option<(String, String)> {
+    let (path, anchor) = link.split_once('#').unwrap_or((link, ""));
+    let path = match glib::Uri::peek_scheme(path) {
+        None => percent_decode(path),
+        Some(scheme) if scheme == "file" => {
+            let (path, _) = glib::filename_from_uri(path).ok()?;
+            path.to_str()?.to_string()
+        }
+        Some(_) => return None,
+    };
+    (!path.is_empty()).then(|| (path, percent_decode(anchor)))
 }
 
 /// The popover up, with where its link leads, and the leave it waits out while the pointer goes
@@ -298,5 +315,24 @@ mod tests {
         let web = "https://example.org/a";
         assert_eq!(target(&file, web), Some(Link::Uri(web.to_string())));
         assert_eq!(target(&file, ""), None);
+    }
+
+    /// A path or a `file:` URI is a file, its path and anchor decoded, and any other address
+    /// is left to the system.
+    #[test]
+    fn a_link_to_a_file_names_its_path_and_anchor() {
+        let file = |link: &str| file_link(link).map(|(p, a)| format!("{p}|{a}"));
+        assert_eq!(
+            file("../Notes/My%20Note.md#Two%20Words").as_deref(),
+            Some("../Notes/My Note.md|Two Words")
+        );
+        assert_eq!(file("pics/a b.png").as_deref(), Some("pics/a b.png|"));
+        assert_eq!(
+            file("file:///v/Notes/a%20b.md#x").as_deref(),
+            Some("/v/Notes/a b.md|x")
+        );
+        assert_eq!(file("https://example.org/a.md"), None);
+        assert_eq!(file("mailto:a@b.c"), None);
+        assert_eq!(file("#only"), None);
     }
 }
