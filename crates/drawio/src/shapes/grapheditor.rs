@@ -2,6 +2,7 @@
 //! The shapes draw.io adds to mxGraph's (`Shapes.js`).
 
 use super::mxgraph::{ellipse, rectangle};
+use super::stencil::arc_to_curves;
 use super::{
     Direction, Fill, Inset, LINE_ARCSIZE, Margins, Part, Pen, RECTANGLE_ROUNDING_FACTOR,
     add_points, polygon, polyline, quarter, rect,
@@ -819,27 +820,39 @@ impl Cut {
 /// `bottomRightStyle` or `bottomLeftStyle` says, stroked only along the sides `top`, `right`,
 /// `bottom` and `left` leave on (`mxShapeBasicRect2`, Shapes.js 4770-6261). A corner beside a
 /// side left off stays square, so each run of sides is one line joined through its corners.
-// ponytail: the second outline `indent` inside the first is not drawn (`rectOutline=double` and
-// `frame`, and the inside fill `fillColor2`), so such a box draws as `rectOutline=single`.
+/// A second outline runs `indent` inside the first with corners of its own, the other way round:
+/// stroked with `rectOutline=double`, filled with the inside colour `fillColor2`, and with
+/// `frame` closing the band between the two, which is then the whole shape.
+// ponytail: the inside's gradient (`gradientColor2`, `gradientDirection2`) is not drawn.
 pub(super) fn basic_rect(b: Rect, style: &Resolved) -> Vec<Part> {
     let (w, h) = (b.w, b.h);
+    let absolute = style.flag("absoluteCornerSize", true);
     let size = super::basic::within(style, "size", 10.0, w);
-    let size = match style.flag("absoluteCornerSize", true) {
+    let size = match absolute {
         true => size.min(w.min(h) * 0.5),
         false => size.min(50.0) * w.min(h) / 100.0,
     };
+    let indent = super::basic::within(style, "indent", 2.0, w);
+    let indent = match absolute {
+        true => indent,
+        false => indent.min(50.0) * w.min(h) / 100.0,
+    };
+    let i = indent.min(w.min(h) * 0.5 - size);
     let on = ["top", "right", "bottom", "left"].map(|side| style.flag(side, true));
     if !on.contains(&true) {
         return Vec::new();
     }
+    let outline = style.get("rectOutline");
+    let (double, frame) = (outline == Some("double"), outline == Some("frame"));
     // Corner `k` (top-left, then clockwise) joins side `k - 1` to side `k`.
+    let before = |k: usize| (k + 3) % 4;
     let keys = [
         "topLeftStyle",
         "topRightStyle",
         "bottomRightStyle",
         "bottomLeftStyle",
     ];
-    let cut: [Cut; 4] = std::array::from_fn(|k| match on[(k + 3) % 4] && on[k] {
+    let cut: [Cut; 4] = std::array::from_fn(|k| match on[before(k)] && on[k] {
         true => Cut::of(style, keys[k]),
         false => Cut::Square,
     });
@@ -863,29 +876,111 @@ pub(super) fn basic_rect(b: Rect, style: &Resolved) -> Vec<Part> {
             Cut::Snip | Cut::Fold => Some(PathCmd::LineTo(to)),
         }
     };
-    let mut outline = vec![PathCmd::MoveTo(start(0))];
-    for k in 0..4 {
-        outline.extend(turn(k));
-        outline.push(PathCmd::LineTo(start((k + 1) % 4)));
-    }
-    outline.push(PathCmd::Close);
-    let mut parts = match on {
-        [true, true, true, true] => vec![Part::body(outline)],
-        _ => {
-            // Each run of sides on starts at the corner after one left off.
-            let mut runs = Vec::new();
-            for k in (0..4).filter(|&k| !on[(k + 3) % 4] && on[k]) {
-                runs.push(PathCmd::MoveTo(start(k)));
-                let mut j = k;
-                while on[j] {
-                    j = (j + 1) % 4;
-                    runs.push(PathCmd::LineTo(start(j)));
-                    runs.extend(turn(j));
-                }
-            }
-            vec![Part::filled(outline, Fill::Cell), Part::line(runs)]
+    // The inner outline reaches corner `k` along side `k`, `i` inside it, and leaves it along
+    // side `k - 1`, each as far from the corner as its cut says (`paint…Inner`, Shapes.js
+    // 5815-6225). By a side left off it runs out to the box's edge.
+    let deep = |k: usize| match cut[k] {
+        Cut::Square => None,
+        Cut::Rounded | Cut::Snip => Some(size + i * 0.5),
+        Cut::InvRound | Cut::Fold => Some(size + i),
+    };
+    let reach = |k: usize| match deep(k) {
+        Some(d) => at(k, d, i),
+        None => at(
+            k,
+            if on[before(k)] { i } else { 0.0 },
+            if on[k] { i } else { 0.0 },
+        ),
+    };
+    let leave = |k: usize| deep(k).map_or_else(|| reach(k), |d| at(k, i, d));
+    let inner_turn = |k: usize| -> Vec<PathCmd> {
+        let (from, to) = (reach(k), leave(k));
+        match cut[k] {
+            Cut::Square => Vec::new(),
+            Cut::Rounded => vec![quarter(from, at(k, i, i), to)],
+            Cut::Snip => vec![PathCmd::LineTo(to)],
+            Cut::InvRound => arc_to_curves(from, size + i, size + i, 0.0, false, true, to),
+            Cut::Fold => vec![
+                PathCmd::LineTo(at(k, size + i, size + i)),
+                PathCmd::LineTo(to),
+            ],
         }
     };
+    // The inner outline from corner `from`, where it has reached it, back to corner `to` through
+    // the corners between, and once round when the two are one.
+    let inner_back = |from: usize, to: usize| {
+        let mut path = inner_turn(from);
+        let mut k = from;
+        loop {
+            k = before(k);
+            path.push(PathCmd::LineTo(reach(k)));
+            if k == to {
+                return path;
+            }
+            path.extend(inner_turn(k));
+        }
+    };
+    let mut body = vec![PathCmd::MoveTo(start(0))];
+    for k in 0..4 {
+        body.extend(turn(k));
+        body.push(PathCmd::LineTo(start((k + 1) % 4)));
+    }
+    body.push(PathCmd::Close);
+    let mut parts = Vec::new();
+    let inside = style.color("fillColor2").filter(|_| !frame);
+    if on == [true; 4] && !double && !frame && inside.is_none() {
+        parts.push(Part::body(body));
+    } else {
+        let mut lines = Vec::new();
+        if on == [true; 4] {
+            lines.extend(body.iter().copied());
+            if double || frame {
+                lines.push(PathCmd::MoveTo(reach(3)));
+                lines.extend(inner_back(3, 3));
+                lines.push(PathCmd::Close);
+            }
+        }
+        // Each run of sides on starts at the corner after one left off, and its inner line comes
+        // back from where it ends.
+        for k in (0..4).filter(|&k| !on[before(k)] && on[k]) {
+            lines.push(PathCmd::MoveTo(start(k)));
+            let mut j = k;
+            while on[j] {
+                j = (j + 1) % 4;
+                lines.push(PathCmd::LineTo(start(j)));
+                lines.extend(turn(j));
+            }
+            if double || frame {
+                lines.push(match frame {
+                    true => PathCmd::LineTo(reach(j)),
+                    false => PathCmd::MoveTo(reach(j)),
+                });
+                lines.extend(inner_back(j, k));
+            }
+            if frame {
+                lines.push(PathCmd::Close);
+            }
+        }
+        if !frame {
+            parts.push(Part::filled(body, Fill::Cell));
+        }
+        if let Some(colour) = inside {
+            // From the top-left corner, or `i` along the top when the top is off, as draw.io
+            // starts it even with the left off too.
+            let first = match on[0] {
+                true => reach(0),
+                false => at(0, i, 0.0),
+            };
+            let mut path = vec![PathCmd::MoveTo(first)];
+            path.extend(inner_back(0, 0));
+            path.push(PathCmd::Close);
+            parts.push(Part::filled(path, Fill::Own(colour)));
+        }
+        parts.push(match frame {
+            true => Part::body(lines),
+            false => Part::line(lines),
+        });
+    }
     let folds: Vec<PathCmd> = (0..4)
         .filter(|&k| cut[k] == Cut::Fold)
         .flat_map(|k| {
@@ -1459,6 +1554,63 @@ mod tests {
                 PathCmd::LineTo(p(100.0, 10.0)),
             ]
         );
+    }
+
+    #[test]
+    fn a_basic_rects_second_outline_runs_indent_inside_it_the_other_way_round() {
+        let s = style(
+            "shape=mxgraph.basic.rect;rectStyle=snip;indent=4;rectOutline=double;\
+             fillColor2=#ff0000;",
+            false,
+        );
+        let parts = vertex("mxgraph.basic.rect", R, &s);
+        assert_eq!(parts.len(), 3, "fill, inside and lines");
+        assert!(parts[0].fill == Fill::Cell && !parts[0].stroke);
+        assert!(matches!(parts[1].fill, Fill::Own(_)) && !parts[1].stroke);
+        assert!(parts[2].fill == Fill::None && parts[2].stroke);
+        // Each corner snipped 10 deep outside and, `indent` in, from 12 along each side.
+        let p = Point::new;
+        let inner = [p(12.0, 46.0), p(88.0, 46.0), p(96.0, 38.0), p(96.0, 12.0)];
+        let inner = [
+            inner.as_slice(),
+            &[p(88.0, 4.0), p(12.0, 4.0), p(4.0, 12.0), p(4.0, 38.0)],
+        ];
+        let mut ring = vec![PathCmd::MoveTo(p(4.0, 38.0))];
+        ring.extend(inner.concat().into_iter().map(PathCmd::LineTo));
+        ring.push(PathCmd::Close);
+        assert!(parts[2].path.ends_with(&ring), "{:?}", parts[2].path);
+        assert_eq!(
+            parts[2].path.len(),
+            10 + ring.len(),
+            "the outer outline first"
+        );
+    }
+
+    #[test]
+    fn a_basic_rect_frame_is_the_band_between_its_outlines_by_each_run_of_sides() {
+        let s = style(
+            "shape=mxgraph.basic.rect;rectOutline=frame;bottom=0;",
+            false,
+        );
+        let parts = vertex("mxgraph.basic.rect", R, &s);
+        let p = Point::new;
+        assert_eq!(parts.len(), 1);
+        assert!(parts[0].fill == Fill::Cell && parts[0].stroke);
+        let band = [
+            p(0.0, 0.0),
+            p(100.0, 0.0),
+            p(100.0, 50.0),
+            p(98.0, 50.0),
+            p(98.0, 2.0),
+        ];
+        let mut path = vec![PathCmd::MoveTo(p(0.0, 50.0))];
+        path.extend(
+            band.into_iter()
+                .chain([p(2.0, 2.0), p(2.0, 50.0)])
+                .map(PathCmd::LineTo),
+        );
+        path.push(PathCmd::Close);
+        assert_eq!(parts[0].path, path);
     }
 
     #[test]
