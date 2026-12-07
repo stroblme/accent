@@ -216,6 +216,12 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.hunk-both", "Keep Both Versions", &[]),
     // The toggle a commit's file has at the end of its title row, as unbound.
     ("win.diff-show-changes", "Show Changes", &[]),
+    // A diagram's comparison: its drawing, the changes marked on it and its old version, as
+    // unbound, `n`, `p` and `o` on the canvas being the keys.
+    ("win.diff-show-drawing", "Show Drawing", &[]),
+    ("win.diff-next-change", "Next Change", &[]),
+    ("win.diff-previous-change", "Previous Change", &[]),
+    ("win.diff-show-old", "Show Old Version", &[]),
     ("win.conflict-next", "Next Conflict", &[]),
     ("win.conflict-previous", "Previous Conflict", &[]),
     ("win.pane-outline", "Outline Pane", &["<Primary><Shift>w"]),

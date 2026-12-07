@@ -91,13 +91,16 @@ impl App {
 
     /// Update the zoom readout to match [`App::zoom_action`]'s supported document kinds.
     ///
-    /// Text and shells hide the readout at their default size. PDFs and images always show it
-    /// because reset means fit; status pages and diffs have no zoom readout.
+    /// Text and shells hide the readout at their default size. PDFs, images and a diagram's
+    /// drawing always show it because reset means fit; status pages have no zoom readout.
     pub fn refresh_zoom(&self) {
         let label = match self.active_doc() {
             Some(Doc::Pdf(pdf)) => pdf.zoom_label(),
             Some(Doc::Diagram(d)) => Some(d.zoom_label()),
             Some(Doc::Terminal(term)) => term.zoom_label(),
+            Some(Doc::Diff(diff)) if diff.drawing().is_some() => {
+                diff.drawing().map(|drawing| drawing.zoom_label())
+            }
             Some(Doc::Text(_) | Doc::Diff(_) | Doc::Notebook(_) | Doc::Rendered(_)) => {
                 let zoom = self.zoom.get();
                 (zoom != 1.0).then(|| format!("{} %", (zoom * 100.0).round() as i32))

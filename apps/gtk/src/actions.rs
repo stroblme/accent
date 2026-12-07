@@ -83,6 +83,10 @@ impl App {
                 .as_ref()
                 .and_then(Doc::diff)
                 .and_then(|d| d.changes_shown()),
+            drawing: doc
+                .as_ref()
+                .and_then(Doc::diff)
+                .and_then(|d| d.drawing_shown()),
             kernel: !self.previews_notebook()
                 && self.code_doc().is_some_and(|doc| doc.notebook().is_some()),
             bibliography: tab.is_some_and(|tab| bibliography::is_bib(&tab.rel()))
@@ -661,6 +665,20 @@ impl App {
                     diff.toggle_changes();
                 }
             }
+            "diff-show-drawing" => {
+                if let Some(Doc::Diff(diff)) = self.active_doc() {
+                    diff.toggle_drawing();
+                }
+            }
+            "diff-next-change" | "diff-previous-change" | "diff-show-old" => {
+                let diff = self.active_doc().and_then(|doc| doc.diff().cloned());
+                if let Some(drawing) = diff.as_ref().and_then(|diff| diff.drawing()) {
+                    match name {
+                        "diff-show-old" => drawing.toggle_old(),
+                        _ => drawing.step(name == "diff-next-change"),
+                    }
+                }
+            }
             "merge-resolved" => match self.active().filter(|tab| tab.merging().is_some()) {
                 Some(tab) => self.mark_resolved(&tab),
                 None => self.toast("No merge to mark resolved"),
@@ -869,6 +887,16 @@ impl App {
             Some(Doc::Terminal(term)) => {
                 term.set_zoom(stepped(term.zoom()));
                 self.refresh_zoom();
+            }
+            // A diagram's drawing zooms as a diagram's tab does.
+            Some(Doc::Diff(diff)) if diff.drawing().is_some() => {
+                if let Some(drawing) = diff.drawing() {
+                    match name {
+                        "zoom-in" => drawing.zoom_step(false),
+                        "zoom-out" => drawing.zoom_step(true),
+                        _ => drawing.fit(),
+                    }
+                }
             }
             Some(Doc::Text(_) | Doc::Diff(_) | Doc::Notebook(_) | Doc::Rendered(_)) => {
                 self.set_zoom(stepped(self.zoom.get()))

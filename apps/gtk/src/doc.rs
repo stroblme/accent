@@ -157,7 +157,7 @@ impl Doc {
     pub fn finder(&self, focused: Option<&sourceview5::View>) -> Option<Rc<Finder>> {
         match self {
             Doc::Text(tab) => Some(tab.finder(focused)),
-            Doc::Diff(diff) => Some(diff.finder(focused)),
+            Doc::Diff(diff) => diff.finder(focused),
             _ => None,
         }
     }

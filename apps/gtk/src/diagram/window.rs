@@ -121,6 +121,23 @@ impl App {
         });
     }
 
+    /// A diagram comparison's drawing, `tab`'s: its pictures read as the diagram's own tab reads
+    /// them, both versions from today's files, and the status bar's zoom readout following it.
+    pub(crate) fn adopt_drawing(self: &Rc<Self>, tab: &difftab::DiffTab) {
+        let Some(drawing) = tab.drawing_face() else {
+            return;
+        };
+        let file = tab.file();
+        let files = (!doc::is_loose_key(file))
+            .then(|| super::files::Files::new(self.asset_resolver(), file));
+        drawing.set_pictures(self.web_images.borrow().contains(file), files);
+        tab.connect_drawing(glib::clone!(
+            #[weak(rename_to = app)]
+            self,
+            move || app.refresh_zoom()
+        ));
+    }
+
     fn adopt_diagram(self: &Rc<Self>, key: &str, path: &Path, parsed: Parsed, how: Opened) {
         let (file, etag, digest) = match parsed {
             Parsed::Diagram(file, etag, digest) => (file, etag, digest),

@@ -1146,6 +1146,7 @@ impl App {
         let font = self.config.borrow().editor_font.clone();
         let built = tab.rebuild(old, new, font.as_deref(), self.zoom.get());
         self.set_diff_prefs(&built);
+        self.adopt_drawing(&built);
         for doc in self.docs.borrow_mut().iter_mut() {
             if matches!(doc, Doc::Diff(d) if Rc::ptr_eq(d, tab)) {
                 *doc = Doc::Diff(built.clone());
@@ -1189,6 +1190,7 @@ impl App {
             self.zoom.get(),
         );
         self.set_diff_prefs(&tab);
+        self.adopt_drawing(&tab);
         self.docs.borrow_mut().push(Doc::Diff(tab.clone()));
         self.select_new_page(&tab.page, how);
         self.mark_opened(&tab.page, how);

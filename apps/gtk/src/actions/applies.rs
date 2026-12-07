@@ -62,6 +62,8 @@ pub struct Context {
     pub merge: bool,
     /// The comparison in front offers Show Changes, a commit's file's: `Some(down)`.
     pub changes: Option<bool>,
+    /// The comparison in front offers Show Drawing, a diagram's it can draw: `Some(down)`.
+    pub drawing: Option<bool>,
     /// The Code pane holds a notebook, whose kernel strip acts with another tab in front.
     pub kernel: bool,
     /// A bibliography is selected in its pane or in front.
@@ -260,6 +262,10 @@ pub fn applies(action: &str, cx: &Context) -> bool {
         "win.merge-resolved" => cx.merge,
         a if a.starts_with("win.hunk-") => cx.comparing,
         "win.diff-show-changes" => cx.changes.is_some(),
+        "win.diff-show-drawing" => cx.drawing.is_some(),
+        "win.diff-next-change" | "win.diff-previous-change" | "win.diff-show-old" => {
+            cx.drawing == Some(true)
+        }
 
         // A bibliography's commands need one; New Bibliography and Add Reference make one.
         "win.bib-new" | "win.bib-add" => vault,
@@ -392,6 +398,21 @@ mod tests {
         };
         assert!(applies("win.diff-show-changes", &diff(Some(false))));
         assert!(!applies("win.diff-show-changes", &diff(None)));
+    }
+
+    /// A diagram's comparison offers its drawing, and steps through the changes and flips while
+    /// the drawing is shown.
+    #[test]
+    fn the_drawings_commands_apply_while_it_is_shown() {
+        let diff = |drawing| Context {
+            front: Some(Front::Diff),
+            drawing,
+            ..Context::default()
+        };
+        assert!(applies("win.diff-show-drawing", &diff(Some(false))));
+        assert!(!applies("win.diff-show-drawing", &diff(None)));
+        assert!(applies("win.diff-next-change", &diff(Some(true))));
+        assert!(!applies("win.diff-show-old", &diff(Some(false))));
     }
 
     /// Without a vault what could only say "Open a local folder" is gone, and a remote vault's

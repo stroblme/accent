@@ -1,11 +1,12 @@
 //! Host comparisons of non-file texts, such as staged changes and commits, in their own tabs.
-//! `diff.rs` provides the comparison widget.
+//! `diff.rs` provides the comparison widget, and `diagram::compare` a diagram's drawing.
 
 use gtk::glib;
 use sourceview5::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
+use crate::diagram::compare::Compare as Drawing;
 use crate::diff::{self, Compare, Side, pane};
 use crate::editor::{self, Finder, Flavour};
 
@@ -34,6 +35,11 @@ pub struct DiffTab {
     changes: OnceCell<gtk::ToggleButton>,
     /// The right text alone, built the first time Show Changes is let go.
     alone: OnceCell<Alone>,
+    /// A diagram's two versions drawn, shown while Show Drawing is down.
+    drawing: Option<Rc<Drawing>>,
+    /// Show Drawing at the end of the drawing's title row, down as the tab opens, which a twin in
+    /// each other face's follows.
+    drawn: Option<gtk::ToggleButton>,
     flavour: Flavour,
     name: String,
     font: RefCell<Option<gtk::CssProvider>>,
@@ -56,6 +62,8 @@ struct Alone {
     finder: Rc<Finder>,
     /// Show Changes in this column's title row, the comparison's own being out of sight.
     changes: gtk::ToggleButton,
+    /// Show Drawing beside it, for a diagram's.
+    drawn: Option<gtk::ToggleButton>,
     /// The line the right column had at its top, which this one is scrolled to.
     top: gtk::TextMark,
 }
@@ -119,6 +127,8 @@ impl DiffTab {
         zoom: f64,
     ) -> Rc<DiffTab> {
         let name = editor::next_view_name();
+        let texts = (old.1.to_string(), new.1.to_string());
+        let drawing = draws(file, old.1, new.1).then(|| Drawing::new(old.0, new.0));
         let language = match flavour {
             Flavour::Code => editor::language_for(file, new.1),
             _ => None,
@@ -131,6 +141,14 @@ impl DiffTab {
         let compare = Compare::new(old, new, None, false);
         let stack = gtk::Stack::new();
         stack.add_child(compare.widget());
+        let drawn = drawing.as_ref().map(|drawing| {
+            let drawn = drawing_toggle();
+            drawing.header().append(&drawn);
+            header.append(&twin(&drawn));
+            stack.add_child(drawing.widget());
+            stack.set_visible_child(drawing.widget());
+            drawn
+        });
         crate::loading::put(&holder, &stack);
         let tab = Rc::new(DiffTab {
             page,
@@ -144,6 +162,8 @@ impl DiffTab {
             file: file.to_string(),
             changes: OnceCell::new(),
             alone: OnceCell::new(),
+            drawing,
+            drawn,
             flavour,
             name,
             font: RefCell::new(None),
@@ -152,11 +172,48 @@ impl DiffTab {
             numbers: Cell::default(),
         });
         tab.set_font(font, zoom);
+        if let (Some(drawing), Some(drawn)) = (&tab.drawing, &tab.drawn) {
+            let weak = Rc::downgrade(&tab);
+            drawn.connect_toggled(move |drawn| {
+                if let Some(tab) = weak.upgrade() {
+                    tab.show_drawing(drawn.is_active());
+                }
+            });
+            drawing.restyle();
+            tab.draw(&texts.0, &texts.1);
+        }
         tab
+    }
+
+    /// Draw `old` and `new`, or leave the XML comparison shown where they cannot be drawn, Show
+    /// Drawing saying why.
+    fn draw(self: &Rc<Self>, old: &str, new: &str) {
+        let (Some(drawing), Some(drawn)) = (&self.drawing, &self.drawn) else {
+            return;
+        };
+        let drawn = drawn.downgrade();
+        drawing.set_texts(old, new, move |read| {
+            let Some(drawn) = drawn.upgrade() else {
+                return;
+            };
+            drawn.set_sensitive(read.is_ok());
+            match read {
+                Ok(()) => drawn.set_tooltip_text(Some("Show Drawing")),
+                Err(why) => {
+                    drawn.set_tooltip_text(Some(&format!("Cannot draw this comparison: {why}")));
+                    drawn.set_active(false);
+                }
+            }
+        });
     }
 
     pub fn key(&self) -> String {
         self.key.clone()
+    }
+
+    /// The file the comparison is of.
+    pub fn file(&self) -> &str {
+        &self.file
     }
 
     /// Put Show Changes at the end of the right column's title row, down: letting it go shows the
@@ -168,6 +225,9 @@ impl DiffTab {
         }
         let changes = changes_toggle();
         self.header.append(&changes);
+        if let Some(drawing) = &self.drawing {
+            drawing.header().append(&twin(&changes));
+        }
         let weak = Rc::downgrade(self);
         changes.connect_toggled(move |changes| {
             if let Some(tab) = weak.upgrade() {
@@ -189,13 +249,40 @@ impl DiffTab {
         }
     }
 
-    /// The comparison, or the right text alone from where the right column is. The keyboard goes
-    /// along with it if it was in the tab, the column it was in being out of sight now.
+    /// The comparison, or what the version on the right is alone: the drawing marked or not, or
+    /// the right text alone.
     fn show_changes(self: &Rc<Self>, on: bool) {
-        let focused = self
-            .stack
+        match self.drawing() {
+            Some(drawing) => drawing.set_alone(!on),
+            None => self.show_text(on),
+        }
+    }
+
+    /// The drawing, as Show Changes has it, or the texts.
+    fn show_drawing(self: &Rc<Self>, on: bool) {
+        let changes = self.changes.get().is_none_or(|c| c.is_active());
+        let Some(drawing) = self.drawing.as_ref().filter(|_| on) else {
+            return self.show_text(changes);
+        };
+        let focused = self.focused();
+        drawing.set_alone(!changes);
+        self.stack.set_visible_child(drawing.widget());
+        if focused {
+            self.key_target().grab_focus();
+        }
+    }
+
+    /// Whether the keyboard is in the tab.
+    fn focused(&self) -> bool {
+        self.stack
             .state_flags()
-            .contains(gtk::StateFlags::FOCUS_WITHIN);
+            .contains(gtk::StateFlags::FOCUS_WITHIN)
+    }
+
+    /// The text comparison, or the right text alone from where the right column is. The keyboard
+    /// goes along with it if it was in the tab, the face it was in being out of sight now.
+    fn show_text(self: &Rc<Self>, on: bool) {
+        let focused = self.focused();
         if on {
             self.stack.set_visible_child(self.compare.widget());
         } else {
@@ -256,11 +343,11 @@ impl DiffTab {
                 .sync_create()
                 .build();
         }
+        let drawn = self.drawn.as_ref().map(twin);
+        let header = diff::header(&self.page.title(), drawn.as_ref().map(|d| d.upcast_ref()));
+        header.append(&changes);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.append(&diff::header(
-            &self.page.title(),
-            Some(changes.upcast_ref()),
-        ));
+        root.append(&header);
         root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         root.append(&overlay);
         self.stack.add_child(&root);
@@ -275,6 +362,7 @@ impl DiffTab {
             width,
             finder,
             changes,
+            drawn,
             top,
         });
         self.cap();
@@ -335,6 +423,9 @@ impl DiffTab {
 
     pub fn restyle(&self) {
         self.compare.restyle();
+        if let Some(drawing) = &self.drawing {
+            drawing.restyle();
+        }
         if let Some(alone) = self.alone.get() {
             editor::restyle_companion(self.flavour, &alone.buffer, &alone.view);
         }
@@ -367,9 +458,10 @@ impl DiffTab {
     }
 
     /// Both texts again, after what they compare has moved.
-    pub fn set_texts(&self, old: &str, new: &str) {
+    pub fn set_texts(self: &Rc<Self>, old: &str, new: &str) {
         self.compare.set_side(Side::Old, old);
         self.compare.set_side(Side::New, new);
+        self.draw(old, new);
     }
 
     /// The comparison, in place of the loading page.
@@ -401,12 +493,52 @@ impl DiffTab {
         &self.compare
     }
 
-    /// The buttons that fade with the chrome: the comparison's, and Show Changes over the text
-    /// alone.
+    /// The buttons that fade with the chrome: the comparison's, the drawing's, and Show Changes
+    /// and Show Drawing over the text alone.
     pub fn controls(&self) -> Vec<gtk::Widget> {
         let mut controls = self.compare.controls();
-        controls.extend(self.alone.get().map(|a| a.changes.clone().upcast()));
+        controls.extend(self.drawing.iter().flat_map(|d| d.controls()));
+        if let Some(alone) = self.alone.get() {
+            controls.push(alone.changes.clone().upcast());
+            controls.extend(alone.drawn.clone().map(Cast::upcast));
+        }
         controls
+    }
+
+    /// Whether Show Drawing is down, where the tab offers it and the versions could be drawn.
+    pub fn drawing_shown(&self) -> Option<bool> {
+        let drawn = self.drawn.as_ref().filter(|d| d.is_sensitive());
+        drawn.map(|d| d.is_active())
+    }
+
+    /// Show Drawing from the palette: the toggle pressed, or let go.
+    pub fn toggle_drawing(&self) {
+        if let Some(drawn) = self.drawn.as_ref().filter(|d| d.is_sensitive()) {
+            drawn.set_active(!drawn.is_active());
+        }
+    }
+
+    /// The drawing, while it is what the tab shows.
+    pub fn drawing(&self) -> Option<&Rc<Drawing>> {
+        let shown = self.stack.visible_child();
+        let shown = |d: &&Rc<Drawing>| shown.as_ref() == Some(d.widget().upcast_ref());
+        self.drawing.as_ref().filter(shown)
+    }
+
+    /// Tell `f` each time Show Drawing is pressed or let go, and each time the drawing's zoom
+    /// changes: the status bar's zoom readout follows the face shown.
+    pub fn connect_drawing(&self, f: impl Fn() + 'static) {
+        let f = Rc::new(f);
+        if let (Some(drawing), Some(drawn)) = (&self.drawing, &self.drawn) {
+            let g = f.clone();
+            drawn.connect_toggled(move |_| g());
+            drawing.connect_zoom(move || f());
+        }
+    }
+
+    /// The drawing, for its pictures.
+    pub fn drawing_face(&self) -> Option<&Rc<Drawing>> {
+        self.drawing.as_ref()
     }
 
     /// Both panes' views, the old one first.
@@ -421,20 +553,26 @@ impl DiffTab {
         self.changes.get()
     }
 
-    /// What takes the keyboard when the tab's pane does: the right column, what it compares to,
-    /// or the text alone while it is shown.
+    /// What takes the keyboard when the tab's pane does: the drawing's canvas while it is shown,
+    /// the right column, what it compares to, or the text alone while it is shown.
     pub fn key_target(&self) -> gtk::Widget {
-        self.view().clone().upcast()
+        match self.drawing() {
+            Some(drawing) => drawing.key_target(),
+            None => self.view().clone().upcast(),
+        }
     }
 
-    /// What the find bar searches: the text alone while it is shown, else the pane `focused` is,
-    /// or the right one, as [`Self::key_target`].
-    pub fn finder(&self, focused: Option<&sourceview5::View>) -> Rc<Finder> {
+    /// What the find bar searches: nothing while the drawing is shown, the text alone while it
+    /// is, else the pane `focused` is, or the right one, as [`Self::key_target`].
+    pub fn finder(&self, focused: Option<&sourceview5::View>) -> Option<Rc<Finder>> {
+        if self.drawing().is_some() {
+            return None;
+        }
         if let Some(alone) = self.shown_alone() {
-            return alone.finder.clone();
+            return Some(alone.finder.clone());
         }
         let at = self.views.iter().position(|view| Some(view) == focused);
-        self.finders[at.unwrap_or(1)].clone()
+        Some(self.finders[at.unwrap_or(1)].clone())
     }
 
     /// The pane the editing chords act on from the palette: the right one, as [`Self::key_target`].
@@ -482,6 +620,44 @@ impl Alone {
             view.scroll_to_mark(&top, 0.0, true, 0.0, 0.0)
         });
     }
+}
+
+/// Whether the comparison of `old` and `new` from `file` is drawn as well: a diagram's, named as
+/// one or an `.xml` whose text says it is one.
+fn draws(file: &str, old: &str, new: &str) -> bool {
+    let holds = |text: &str| accent_core::path::holds_diagram(file, text);
+    !(old.is_empty() && new.is_empty()) && (holds(new) || holds(old))
+}
+
+/// Show Drawing, as it opens: down, with the drawing shown.
+fn drawing_toggle() -> gtk::ToggleButton {
+    gtk::ToggleButton::builder()
+        .icon_name("filetype-diagram-symbolic")
+        .tooltip_text("Show Drawing")
+        .active(true)
+        .css_classes(["flat", "chrome-fade"])
+        .focus_on_click(false)
+        .build()
+}
+
+/// A toggle that is `of` in another title row: pressed and let go with it, and as sensitive and
+/// as tooltipped as it is.
+fn twin(of: &gtk::ToggleButton) -> gtk::ToggleButton {
+    let twin = gtk::ToggleButton::builder()
+        .icon_name(of.icon_name().unwrap_or_default())
+        .css_classes(["flat", "chrome-fade"])
+        .focus_on_click(false)
+        .build();
+    of.bind_property("active", &twin, "active")
+        .bidirectional()
+        .sync_create()
+        .build();
+    for property in ["sensitive", "tooltip-text"] {
+        of.bind_property(property, &twin, property)
+            .sync_create()
+            .build();
+    }
+    twin
 }
 
 /// Show Changes, as it opens: down, with the comparison shown. A click leaves the keyboard where

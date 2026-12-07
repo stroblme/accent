@@ -6,10 +6,6 @@
 //! thumbnails the Outline pane shows.
 
 mod colours;
-#[expect(
-    dead_code,
-    reason = "the comparison tab draws with it from the next commit on"
-)]
 pub(crate) mod compare;
 pub mod embed;
 pub mod export;

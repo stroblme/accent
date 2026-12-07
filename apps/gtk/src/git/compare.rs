@@ -93,7 +93,7 @@ impl Panel {
         if let Some(earlier) = earlier.filter(|earlier| *earlier != key) {
             (self.hooks.let_go)(&earlier);
         }
-        if self.in_file_tab(&what.sides) {
+        if self.in_file_tab(what) {
             return (self.hooks.hold_file)(&key);
         }
         self.hold_diff(what, false);
@@ -103,18 +103,19 @@ impl Panel {
     /// read, and keep it for the session meanwhile.
     fn hold_diff(&self, what: &Comparison, restored: bool) {
         let (left, right) = titles(what);
-        let name = split_name(&what.rel).1;
         let key = self.tab_key(what);
-        if let Some(tab) = (self.hooks.hold_diff)(&key, name, &right, &left, restored) {
+        if let Some(tab) = (self.hooks.hold_diff)(&key, &what.key, &right, &left, restored) {
             self.watch(what.clone(), Target::Diff(Rc::downgrade(&tab)));
         }
     }
 
-    /// Whether `sides` are compared in the file's own tab, its editor the working tree: a merge,
-    /// and the working tree of a file on this machine or in the vault.
-    fn in_file_tab(&self, sides: &Sides) -> bool {
-        match sides {
-            Sides::Worktree | Sides::Merge => !self.is_shell_remote(),
+    /// Whether `what` is compared in the file's own tab, its editor the working tree: a merge,
+    /// and the working tree of a file on this machine or in the vault but a diagram's, whose tab
+    /// is a drawing and holds no comparison.
+    fn in_file_tab(&self, what: &Comparison) -> bool {
+        match what.sides {
+            Sides::Worktree => !self.is_shell_remote() && !accent_core::path::is_diagram(&what.rel),
+            Sides::Merge => !self.is_shell_remote(),
             _ => false,
         }
     }
@@ -123,7 +124,7 @@ impl Panel {
     /// are not files, so the comparisons of one file are a tab each and asking twice reveals the
     /// one already open.
     fn tab_key(&self, what: &Comparison) -> String {
-        if self.in_file_tab(&what.sides) {
+        if self.in_file_tab(what) {
             return what.key.clone();
         }
         match self.source().as_ref() {
@@ -258,7 +259,7 @@ impl Panel {
             self.show_merge(what, None);
             return done();
         }
-        let held = !self.in_file_tab(&what.sides);
+        let held = !self.in_file_tab(&what);
         let mut done = Some(done);
         if held {
             self.hold_diff(&what, true);
@@ -344,7 +345,7 @@ impl Panel {
         match what.sides.clone() {
             // The working tree is the file itself, so the comparison lives in its tab and the
             // refresh only ever has the index side to re-read.
-            Sides::Worktree if !self.is_shell_remote() => {
+            Sides::Worktree if self.in_file_tab(&what) => {
                 let (panel, key) = (Rc::downgrade(self), what.key.clone());
                 let register = move |compare: Weak<Compare>| {
                     let Some(panel) = panel.upgrade() else {
@@ -382,8 +383,8 @@ impl Panel {
                 (self.hooks.compare_file)(&key, &left_title, &left, restored, Box::new(register));
                 true
             }
-            // A host shell has no editable file tab on this machine; its worktree comparison
-            // uses the same read-only diff as staged and historical changes.
+            // A host shell has no editable file tab on this machine, nor a diagram a text one; its
+            // worktree comparison uses the same read-only diff as staged and historical changes.
             Sides::Worktree
             | Sides::Staged { .. }
             | Sides::Deleted
@@ -407,7 +408,7 @@ impl Panel {
                 let key = self.tab_key(&what);
                 let tab = (self.hooks.open_diff)(
                     &key,
-                    &name,
+                    &what.key,
                     &right_title,
                     (&left_title, &left),
                     (&right_title, &right),
@@ -496,8 +497,8 @@ impl Panel {
         let mut entries = vec![(name, label, stage.clone())];
         // The working tree is the file's own tab, so its side of the comparison is the editor:
         // the selected lines go back to the index's there, as an edit Ctrl+Z takes back, and are
-        // saved as any edit is.
-        if !unstage && self.is_shell_remote() {
+        // saved as any edit is. A tab of its own has no editor to take them back in.
+        if !unstage && !self.in_file_tab(what) {
             compare.offer_hunks(vec![(
                 "go-previous-symbolic",
                 "Stage",
