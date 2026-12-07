@@ -19,6 +19,7 @@ mod key;
 mod links;
 mod shell;
 mod view;
+mod window;
 
 pub use exit::{Ended, on_exit};
 #[cfg(feature = "termprops")]
