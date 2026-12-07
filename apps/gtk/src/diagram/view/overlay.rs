@@ -1,5 +1,7 @@
-//! Draw canvas overlays for selection, handles, connection points and active drags.
+//! Draw canvas overlays for marked changes, selection, handles, connection points and active
+//! drags.
 
+use accent_drawio::diff::Kind;
 use accent_drawio::geom::{self, rotate};
 use accent_drawio::guide;
 use accent_drawio::{Point, Rect};
@@ -13,13 +15,73 @@ use super::{DiagramView, Edit};
 use crate::diagram::geometry::{self, Frame, HANDLE, Handle, Sheet, TOLERANCE};
 use crate::diagram::paint;
 use crate::diagram::tools::Tool;
-use crate::theme;
+use crate::{diff, theme};
 
 /// How strong a faded handle is drawn: a virtual bend, or a handle of an edge with no waypoints
 /// of its own (draw.io's `virtualBendOpacity`, 40).
 const FADED_ALPHA: f32 = 0.4;
 
+/// How wide a change's mark is lined, in pixels, and the one Next Change is at.
+const MARK_WIDTH: f32 = 2.0;
+const CURRENT_WIDTH: f32 = 3.0;
+/// How wide the wash along a changed arrow is, in pixels.
+const TRACE_WIDTH: f32 = 6.0;
+
 impl DiagramView {
+    /// The changes marked on the page ([`DiagramView::set_marks`]) that are on screen: a shape
+    /// framed and washed in the hue of what happened to it, an arrow traced along its route. They
+    /// are the window's own chrome, so the diagram's tint leaves them as they are.
+    pub(super) fn paint_marks(&self, snapshot: &gtk::Snapshot, frame: &Frame, visible: &Rect) {
+        let marks = self.imp().marks.borrow();
+        let ink = self.color();
+        // How far a trace reaches past its route, in page units.
+        let reach = f64::from(TRACE_WIDTH) / frame.scale;
+        let shown = marks.iter().filter(|m| {
+            geom::bounding_box(&m.rect, m.rotation)
+                .grow(reach)
+                .intersects(visible)
+        });
+        for mark in shown {
+            let hue = match mark.kind {
+                Kind::Added => diff::ADDED_HUE,
+                Kind::Removed => diff::REMOVED_HUE,
+                Kind::Changed(_) => diff::WARNING_HUE,
+            };
+            let (line, wash) = (
+                diff::tint(hue, ink, 1.0),
+                diff::tint(hue, ink, diff::CHANGE_ALPHA),
+            );
+            let lined = gsk::Stroke::new(match mark.current {
+                true => CURRENT_WIDTH,
+                false => MARK_WIDTH,
+            });
+            match &mark.route {
+                Some(route) => {
+                    let builder = gsk::PathBuilder::new();
+                    for (i, at) in route.iter().enumerate() {
+                        let c = frame.to_content(*at);
+                        match i {
+                            0 => builder.move_to(c.x as f32, c.y as f32),
+                            _ => builder.line_to(c.x as f32, c.y as f32),
+                        }
+                    }
+                    let path = builder.to_path();
+                    let traced = gsk::Stroke::new(TRACE_WIDTH);
+                    traced.set_line_cap(gsk::LineCap::Round);
+                    traced.set_line_join(gsk::LineJoin::Round);
+                    snapshot.append_stroke(&path, &traced, &wash);
+                    lined.set_line_join(gsk::LineJoin::Round);
+                    snapshot.append_stroke(&path, &lined, &line);
+                }
+                None => {
+                    let path = turned_path(frame, &mark.rect, mark.rotation);
+                    snapshot.append_fill(&path, gsk::FillRule::Winding, &wash);
+                    snapshot.append_stroke(&path, &lined, &line);
+                }
+            }
+        }
+    }
+
     /// The selection, its handles and whatever a drag is doing, over the page.
     pub(super) fn paint_overlays(&self, snapshot: &gtk::Snapshot, sheet: &Sheet, frame: &Frame) {
         let imp = self.imp();
@@ -67,23 +129,11 @@ impl DiagramView {
             if rotation == 0.0 && !dashed {
                 return outline(&frame.rect(r));
             }
-            let builder = gsk::PathBuilder::new();
-            for (i, corner) in geom::corners(r, r.centre(), rotation)
-                .into_iter()
-                .enumerate()
-            {
-                let c = frame.to_content(corner);
-                match i {
-                    0 => builder.move_to(c.x as f32, c.y as f32),
-                    _ => builder.line_to(c.x as f32, c.y as f32),
-                }
-            }
-            builder.close();
             let stroke = gsk::Stroke::new(1.0);
             if dashed {
                 stroke.set_dash(&[3.0, 3.0]);
             }
-            snapshot.append_stroke(&builder.to_path(), &stroke, colour);
+            snapshot.append_stroke(&turned_path(frame, r, rotation), &stroke, colour);
         };
         // Each cell's frame where it is drawn now, just outside its ink (`Sheet::padding`), and
         // how far it is turned.
@@ -280,6 +330,23 @@ impl DiagramView {
             | Drag::Pan { .. } => {}
         }
     }
+}
+
+/// Page rectangle `r` turned `rotation` degrees about its middle, as a closed path on screen.
+fn turned_path(frame: &Frame, r: &Rect, rotation: f64) -> gsk::Path {
+    let builder = gsk::PathBuilder::new();
+    for (i, corner) in geom::corners(r, r.centre(), rotation)
+        .into_iter()
+        .enumerate()
+    {
+        let c = frame.to_content(corner);
+        match i {
+            0 => builder.move_to(c.x as f32, c.y as f32),
+            _ => builder.line_to(c.x as f32, c.y as f32),
+        }
+    }
+    builder.close();
+    builder.to_path()
 }
 
 /// The guides, a pixel wide whatever the zoom.

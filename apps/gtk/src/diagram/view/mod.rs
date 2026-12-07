@@ -107,6 +107,21 @@ pub struct NewCell {
 
 type MakeCell = Box<dyn Fn(&Edit) -> Option<NewCell>>;
 
+/// A change marked on the page shown, in its page units, in the hue of what happened: a shape
+/// framed as it is turned, or an arrow traced along its route ([`DiagramView::set_marks`]).
+#[derive(Debug, Clone)]
+pub struct Mark {
+    /// A shape's frame, or the box an arrow's route is drawn in.
+    pub rect: Rect,
+    /// How far the shape is turned, in degrees.
+    pub rotation: f64,
+    /// An arrow's route, traced rather than framed.
+    pub route: Option<Vec<Point>>,
+    pub kind: accent_drawio::diff::Kind,
+    /// The change Next or Previous Change is at, drawn wider.
+    pub current: bool,
+}
+
 glib::wrapper! {
     pub struct DiagramView(ObjectSubclass<imp::DiagramView>)
         @extends gtk::Widget,
@@ -190,6 +205,13 @@ impl DiagramView {
     /// drawn as it was until it lands (`Cache::reread`).
     pub fn reread(&self, files: &super::files::Files, srcs: &[String]) {
         self.imp().cache.reread(files, srcs);
+        self.queue_draw();
+    }
+
+    /// Mark these changes over the page, under the selection. They are in the units of the page
+    /// shown, so a page shown in its place, such as the other revision, wants its own.
+    pub fn set_marks(&self, marks: Vec<Mark>) {
+        *self.imp().marks.borrow_mut() = marks;
         self.queue_draw();
     }
 
@@ -651,6 +673,7 @@ mod imp {
         pub vscroll_policy: Cell<gtk::ScrollablePolicy>,
         pub sheet: RefCell<Option<Rc<Sheet>>>,
         pub selection: RefCell<Vec<CellId>>,
+        pub marks: RefCell<Vec<Mark>>,
         pub zoom: Cell<Zoom>,
         pub frame: Cell<Frame>,
         /// Whether the widget has had a size yet: the first layout centres the page.
@@ -710,6 +733,7 @@ mod imp {
                 vscroll_policy: Cell::new(gtk::ScrollablePolicy::Minimum),
                 sheet: RefCell::new(None),
                 selection: RefCell::new(Vec::new()),
+                marks: RefCell::new(Vec::new()),
                 zoom: Cell::new(Zoom::Fit),
                 frame: Cell::new(Frame::default()),
                 laid_out: Cell::new(false),
@@ -1039,6 +1063,7 @@ mod imp {
                 }
             }
             self.renders.ask(cache.end(), obj.upcast_ref());
+            obj.paint_marks(snapshot, &frame, &visible);
             obj.paint_overlays(snapshot, &sheet, &frame);
             snapshot.restore();
         }
