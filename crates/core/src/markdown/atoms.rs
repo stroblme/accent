@@ -14,8 +14,8 @@
 //! too. So each definition is taken out to the front of the formula, where it sets nothing,
 //! written in that form, `\newcommand` the first time its name is defined and `\renewcommand`
 //! after; a macro without arguments also stands for its body where it is used, as a declared
-//! operator does, so a class command in it is spaced where it lands. braket's simple forms and
-//! `\bm`, which MathJax loads by itself, are defined for a formula that uses them.
+//! operator does, so a class command in it is spaced where it lands. braket's simple forms,
+//! which MathJax loads by itself, and bm's `\bm` are defined for a formula that uses them.
 
 use super::html::math_error;
 use pulldown_latex::event::{Content, DelimiterType, Event, ScriptType, Visual};
@@ -67,9 +67,14 @@ pub fn declarations<'a>(formulas: impl IntoIterator<Item = &'a str>) -> String {
         for (r, whole) in definitions(tex) {
             let def = &tex[r];
             if whole && math_error(def).is_none() {
-                match def.starts_with("\\DeclareMathOperator") {
-                    true => operators.push_str(def),
-                    false => macros.push_str(def),
+                let out = match def.starts_with("\\DeclareMathOperator") {
+                    true => &mut operators,
+                    false => &mut macros,
+                };
+                out.push_str(def);
+                // `\let\eps\varepsilon` ends in a name the next letter would run on.
+                if def.ends_with(|c: char| c.is_ascii_alphabetic()) {
+                    out.push(' ');
                 }
             }
         }
@@ -107,7 +112,13 @@ pub(crate) fn definitions(tex: &str) -> Vec<(Range<usize>, bool)> {
 /// Whether `text` may hold a definition: a quick test before its formulas are read for
 /// [`declarations`].
 pub(crate) fn may_define(text: &str) -> bool {
-    let commands = ["\\DeclareMathOperator", "command", "\\def", "\\let"];
+    let commands = [
+        "\\DeclareMathOperator",
+        "newcommand",
+        "\\providecommand",
+        "\\def",
+        "\\let",
+    ];
     commands.iter().any(|c| text.contains(c))
 }
 
@@ -266,14 +277,19 @@ impl Pass {
             );
             let (cs, after) = control_sequence(&rest[i..]);
             // A declared operator's or a macro's name stands for it, read with what follows it
-            // after what precedes it, a letter kept from running on from a command's name.
+            // after what precedes it, a letter kept from running on from a command's name. As
+            // the argument of what precedes it, it is that whole argument, as TeX takes one.
             let declared = self.declared.borrow().get(&cs[1..]).cloned();
             if let Some(op) = declared.filter(|_| self.expanded.get() < 100) {
                 self.expanded.set(self.expanded.get() + 1);
                 let letter = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphabetic());
-                if letter(out.chars().last()) && letter(op.chars().next()) {
-                    out.push(' ');
-                }
+                let op = match argument_after(out) {
+                    true => format!("{{{op}}}"),
+                    false if letter(out.chars().last()) && letter(op.chars().next()) => {
+                        format!(" {op}")
+                    }
+                    false => op,
+                };
                 return self.rewrite_onto(out, &format!("{op}{after}"));
             }
             rest = match self.command(&cs[1..], after, first) {
@@ -330,8 +346,9 @@ impl Pass {
     }
 
     /// Takes `def` in: an operator for its uses to stand for, and a macro for pulldown-latex, its
-    /// body rewritten, defined anew the first time and redefined after; one without arguments
-    /// also stands for its body as written, rewritten where it is used.
+    /// body rewritten, defined anew the first time and redefined after. One without arguments, a
+    /// `\let` too, also stands for its body as written, rewritten where it is used, since
+    /// pulldown-latex expands no macro that stands alone as an argument (ISSUES.md).
     fn define(&self, def: Definition) {
         let (name, body) = match def {
             Definition::Operator { name, star, text } => {
@@ -365,9 +382,9 @@ impl Pass {
                 (name, params.is_empty().then_some(body))
             }
             Definition::Let { name, token } => {
-                let def = format!("\\let{name}={token}");
+                let def = format!("\\let{name}={token} ");
                 self.definitions.borrow_mut().push_str(&def);
-                (name, None)
+                (name, Some(token))
             }
         };
         self.defined.borrow_mut().insert(name.to_string());
@@ -471,6 +488,19 @@ impl Pass {
         }
         (out, rest)
     }
+}
+
+/// Whether what follows `out` is the argument of what precedes it: a script's, or a command's
+/// that cannot stand alone, as `\hat` and `\frac` cannot, or a macro's with arguments.
+fn argument_after(out: &str) -> bool {
+    let before = out.trim_end();
+    let word = before.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    if word.len() == before.len() {
+        return before.ends_with(['^', '_']);
+    }
+    let storage = Storage::new();
+    let cs = &before[word.len().saturating_sub(1)..];
+    word.ends_with('\\') && Parser::new(cs, &storage).any(|e| e.is_err())
 }
 
 /// The `\limits` and `\nolimits` after an operator, and what follows them.

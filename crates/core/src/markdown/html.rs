@@ -651,6 +651,30 @@ mod tests {
         assert!(h.contains(&mathml(r"\mathbb{N}", false).unwrap()), "{h}");
     }
 
+    /// A macro without arguments, or one `\let` names, is the whole argument where it stands as
+    /// one, as TeX takes it, which pulldown-latex alone fails to expand.
+    #[test]
+    fn a_macro_is_a_whole_argument() {
+        let defs =
+            r"$\newcommand{\T}{\mathsf{T}}\newcommand{\Rn}{\mathbb{R}^n}\let\eps\varepsilon$";
+        for (tex, plain) in [
+            (r"A^\T", r"A^{\mathsf{T}}"),
+            (r"x_\Rn", r"x_{\mathbb{R}^n}"),
+            (r"\frac\Rn 2", r"\frac{\mathbb{R}^n} 2"),
+            (r"\hat\eps", r"\hat{\varepsilon}"),
+            (r"\sqrt\T", r"\sqrt{\mathsf{T}}"),
+            (r"\eps_1 \T", r"\varepsilon_1 \mathsf{T}"),
+            (r"A", r"A"),
+        ] {
+            let page = format!("{defs} ${tex}$\n");
+            assert_eq!(
+                formulas_of(&page)[1],
+                mathml(plain, false).unwrap(),
+                "{tex}"
+            );
+        }
+    }
+
     /// A formula opening on a script sets it as on a page that defines nothing.
     #[test]
     fn a_definition_leaves_a_leading_script_alone() {
@@ -672,7 +696,7 @@ mod tests {
         );
     }
 
-    /// braket's simple forms and `\bm`, which MathJax loads by itself, are known without a
+    /// braket's simple forms, which MathJax loads by itself, and `\bm` are known without a
     /// definition; commands their names begin are not theirs, and a page may define them again.
     #[test]
     fn braket_and_bm_are_known() {
