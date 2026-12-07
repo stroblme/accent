@@ -154,7 +154,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A notebook has no PDF yet, and a PDF's copy needs its tab, which holds the notes' highlights, so both are refused with the reason.
   The format is `--format`'s, else OUT's extension, else the kind's own, and the file goes beside FILE under the name Export as… offers, or to `-o OUT`, `-` being stdout as a FILE of `-` is a diagram on stdin.
   Pictures are found beside FILE, as for a file from outside the vaults, or with `--vault DIR` as DIR's window finds them, by their path from its root or by a bare name through the index the app keeps for it, which is read alone and never brought up to date.
-  `--max-size PX` keeps a PNG's longer side within PX pixels, and pictures on the web are drawn as their boxes, since a download per export would tie what it writes to the network.
+  `--max-size PX` keeps a PNG's longer side within PX pixels, and a diagram's pictures on the web are left out, since a download per export would tie what it writes to the network.
   It needs a display all the same, as GTK lays out the text it draws.
 - **GNOME's search** (user decisions 2026-11-29) is answered by `accent --search-provider`, a process of its own that owns `io.github.stroblme.Accent.SearchProvider`, never starts GTK and ends 30 s after its last answer, D-Bus starting it from the `.service` file installed beside the shell's `.ini`.
   It asks the index of each local vault in the recent list, read alone as `--export` reads one, for the files holding every one of the shell's terms anywhere and in any order, each folded as search folds its text, as GNOME's own searches take the words typed into the overview, where the Search pane finds its text as one (user decision 2026-11-29).
@@ -304,7 +304,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Return partial index or language-server answers with an explicit reason when a cold walk, missing server or timeout prevents a full answer.
   Keep reads under 1 MiB, pass etags as strings, and confine every given or returned path to the real vault root.
   Run MCP beside a remote vault on its host; the Flatpak runs its bundled `accent-cli`.
-- **MCP draws a diagram page through the app**: `render_diagram` answers a page, by its number counted from 1 or its name, as a PNG beside every page's number, name and size, drawn by the `accent` beside `accent-cli` (`accent --export - --format png --page N`, the diagram on stdin) as Export as PNG… draws it, formulas typeset and pictures from the web as their boxes, its longer side at most 1568 px — `accent-cli` has no toolkit to draw text with (user decision 2026-10-16).
+- **MCP draws a diagram page through the app**: `render_diagram` answers a page, by its number counted from 1 or its name, as a PNG beside every page's number, name and size, drawn by the `accent` beside `accent-cli` (`accent --export - --format png --page N`, the diagram on stdin) as Export as PNG… draws it, formulas typeset and pictures from the web left out, its longer side at most 1568 px — `accent-cli` has no toolkit to draw text with (user decision 2026-10-16).
   Where there is no app or no display, a remote vault's host above all, the tool says so, and a draw is given 15 s.
 - **Licence**: GPL-3.0-or-later — no commercial intent, GNOME's own licence, free to borrow from Papers and Apostrophe, and compatible with pdfium's BSD.
 
@@ -1638,9 +1638,10 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The pictures on screen hold at most 64 megapixels of drawings together, and a picture leaving the screen lets its drawing go.
 - A picture a diagram links from the web (`image=https://…`) is its dashed box until the reader says so: a banner on the tab, "This diagram links images from the web", offers Load, and the answer is kept for that file in the vault's session (`web_images`), never in the diagram.
   Once given, each picture is downloaded once, over libsoup, into the cache (`~/.cache/accent/web-images`, named by a digest of its address), and drawn from there by the canvas, an export, a printout and a note's embed of the diagram, offline too; a picture this machine cannot fetch says so in a toast and stays its box.
+  An export, a printout and a note's embed leave out what the canvas shows as its box, such a picture as well as one whose file is missing or does not read, so the screen's box never goes out among the file's own colours (user decision 2026-12-07).
   A remote vault's diagram is no different: the picture comes from the web to this machine, not through the host.
 - A picture a diagram names by a path (`image=pics/a.png`) is read beside the diagram through the vault, as a note's pictures are, so it never comes from outside the vault (or from outside its own folder for a diagram outside one), and a remote vault's comes from its host.
-  The canvas, an export, a printout and a note's embed draw it alike, while draw.io's own sidebar pictures (`img/lib/…`) stay their boxes, since they live in draw.io and not in a vault.
+  The canvas, an export, a printout and a note's embed draw it alike, while draw.io's own sidebar pictures (`img/lib/…`) stay their boxes on the canvas, since they live in draw.io and not in a vault.
   When the vault's watcher says its file changed, came or went, the canvas, the Outline and a note's embed draw it again, the canvas showing the picture as it was until the new one is decoded.
   A diagram outside the vault watches the folders of its pictures itself while it is open, since no vault's watcher sees them, and draws them again the same way.
 - A note embeds a diagram as `![[x.drawio]]`, its first page, or `![[x.drawio#Page name]]`, the page of that name as the Outline lists it.

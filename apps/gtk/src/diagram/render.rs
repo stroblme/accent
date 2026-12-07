@@ -111,7 +111,7 @@ impl Drawn {
 
 /// The pictures an output draws that are not written into the diagram: those on the web, as
 /// downloaded, where `web` (the reader said Load for it), and those it names by a path, read
-/// through `files`. Any other is drawn as its box.
+/// through `files`. Any other is left out.
 #[derive(Clone, Copy, Default)]
 pub struct Pictures<'a> {
     pub web: bool,

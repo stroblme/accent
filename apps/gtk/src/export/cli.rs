@@ -1,7 +1,7 @@
 //! `accent --export FILE`: a file written out as its Export as… writes it, from the command line
 //! (DESIGN.md, Command line). Answered by the launching process before GApplication, so it opens
 //! no window and never reaches a running instance; it needs a display all the same, since GTK
-//! lays out the text it draws. Pictures on the web are drawn as their boxes and left as links: a
+//! lays out the text it draws. Pictures on the web are left as links, and out of a diagram: a
 //! download per export would tie what it writes to the network.
 
 use std::collections::HashSet;

@@ -204,12 +204,13 @@ impl Cache {
         over * frame.scale / frame.pixels
     }
 
-    /// Draw pictures on the web from the download cache, or as their boxes.
+    /// Draw pictures on the web from the download cache, or not at all (their boxes on screen).
     pub fn set_web(&self, on: bool) {
         self.web.set(on);
     }
 
-    /// Read the pictures the diagram names by a path through `files`, or draw them as their boxes.
+    /// Read the pictures the diagram names by a path through `files`, or draw none of them (their
+    /// boxes on screen).
     pub fn set_files(&self, files: Option<Files>) {
         self.files.replace(files);
     }
@@ -764,6 +765,9 @@ pub fn prim(
                             snapshot.pop();
                         }
                     }
+                    // Nothing in an output, which keeps the file's own look, where the canvas
+                    // shows the box in the theme's (user decision 2026-12-07).
+                    None if cache.out.get().is_some() => {}
                     None => {
                         let edge = theme::at(widget.color(), theme::PAGE_EDGE_ALPHA * 3.0);
                         let stroke = gsk::Stroke::new(1.0);
