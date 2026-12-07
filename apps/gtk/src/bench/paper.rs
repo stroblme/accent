@@ -434,6 +434,12 @@ async fn exported(app: &Rc<App>, rel: &str) {
     });
     app.pdf_to(paper, dest.clone());
     let said = super::export::toast(app, "Exported ").await;
+    // The line goes as the toast comes, in one turn of the main loop, and the poll runs ahead of
+    // GTK's redraw, so it can find the toast before any frame has drawn the bar without the line.
+    until("paper", "line gone", 5_000, || {
+        seen.borrow().last().is_some_and(String::is_empty)
+    })
+    .await;
     tick.remove();
     let pages = PdfDoc::open(&dest).map_or(0, |d| d.page_count());
     println!(
