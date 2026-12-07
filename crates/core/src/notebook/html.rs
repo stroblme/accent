@@ -1,6 +1,6 @@
-//! A notebook on paper: the body of the page Print… and Export as HTML… write (DESIGN.md,
-//! Notebook), each cell as its tab shows it. The `nb-*` and `ansi-*` classes are the window's
-//! stylesheet's.
+//! A notebook as one HTML page: the body of the page Export as HTML… and Open in Browser write
+//! (DESIGN.md, Notebook), each cell as its tab shows it. The `nb-*` and `ansi-*` classes are the
+//! window's stylesheet's.
 
 use super::output::{self, Attachment, Form, Output, Table};
 use super::{Kind, Notebook};

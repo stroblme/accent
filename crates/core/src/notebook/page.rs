@@ -13,7 +13,7 @@ impl Notebook {
     /// `attachment:` picture it names, in place, the one it carries; a code cell's source as a
     /// code block in the notebook's language, then each output: markdown as a markdown cell's
     /// blocks, LaTeX that parses as a formula's, any other as a [`Node::Output`]. A raw cell,
-    /// a code cell with neither source nor outputs and the execution counts are left out (user
+    /// the box of a code cell with no source and the execution counts are left out (user
     /// decisions 2026-12-07). Bytes and lines count in a block's own cell; an output's are none.
     pub fn page(&self) -> Vec<Block<'static>> {
         let declared = self.declarations();

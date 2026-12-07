@@ -33,8 +33,8 @@ impl NotebookTab {
         self.save_limit.set(limit);
     }
 
-    /// The notebook as the tab holds it now, what was typed included: what Print… and Export as
-    /// HTML… put on paper.
+    /// The notebook as the tab holds it now, what was typed included: what Print… and the exports
+    /// put on paper.
     pub fn snapshot(&self) -> Notebook {
         self.sync_model();
         self.model.borrow().clone()
