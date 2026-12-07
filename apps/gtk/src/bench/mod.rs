@@ -193,8 +193,9 @@ use user_commands::bench_commands;
 ///   `early:<query>` (corpus arrival), `symbol:<query>` (Go to Symbol),
 ///   `goto:<relA>,<relB>` (Go to File's keyboard, XTEST, then its size against Open Recent's
 ///   and the `Ctrl+Tab` card's), `recent:<vault>,<rel>` (Open Recent's Shift+Return and
-///   Shift+click, XTEST, `recent::bench_recent`), `opening:<rounds>[,<rel>…]` (Open Recent from
-///   `Ctrl+R` to its first frame and through its opening, XTEST, `recent::bench_opening`).
+///   Shift+click, XTEST, `recent::bench_recent`), `opening:<rounds>,<recents>[,<rel>…]` (Open
+///   Recent from `Ctrl+R` to its first frame and through its opening, XTEST,
+///   `recent::bench_opening`).
 /// - `ACCENT_BENCH_GIT=1`: Git pane rows, controls and refreshes. Modes:
 ///   `press:<path>` (hold for XTEST), `init` (discover a new repository),
 ///   `init:command` (Initialize Git Repository, local or remote),

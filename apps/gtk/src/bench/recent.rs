@@ -115,9 +115,10 @@ impl Frame {
     }
 }
 
-/// `ACCENT_BENCH_SWITCHER=opening:<rounds>[,<rel>…]` fills the recent list with the vault's
-/// top folders and five remote addresses, opens each `<rel>` as a tab, then `<rounds>` times as
-/// the window comes up, and `<rounds>` more once the vault is reconciled, presses `Ctrl+R` through
+/// `ACCENT_BENCH_SWITCHER=opening:<rounds>,<recents>[,<rel>…]` puts `<recents>` vaults in the
+/// recent list, the vault's top folders and as many remote addresses as it takes, which Open
+/// Recent lists with its two openers, opens each `<rel>` as a tab, then `<rounds>` times as the
+/// window comes up, and `<rounds>` more once the vault is reconciled, presses `Ctrl+R` through
 /// XTEST and times Open Recent from the key to the first frame that draws it and on through its
 /// opening: `bench opening <round> indexing=<the vault not yet reconciled>
 /// action_ms=<the key to the action's end> action_cpu_ms=<the main thread's CPU time in it>
@@ -129,18 +130,23 @@ impl Frame {
 /// opacity`.
 pub(super) fn bench_opening(app: &Rc<App>, arg: &str) {
     let mut args = arg.split(',');
-    let rounds: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(5);
+    let mut number = || -> usize { args.next().and_then(|n| n.parse().ok()).unwrap_or(5) };
+    let (rounds, recents) = (number(), number());
     let rels: Vec<String> = args.map(str::to_string).collect();
     {
         let mut config = app.config.borrow_mut();
-        let folders = std::fs::read_dir(app.root())
+        let folders: Vec<PathBuf> = std::fs::read_dir(app.root())
             .into_iter()
             .flatten()
-            .flatten();
-        for dir in folders.map(|e| e.path()).filter(|p| p.is_dir()).take(25) {
-            config.touch_recent(&dir);
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .take(recents)
+            .collect();
+        for dir in &folders {
+            config.touch_recent(dir);
         }
-        for host in 0..5 {
+        for host in 0..recents - folders.len() {
             config.touch_recent(Path::new(&format!("ssh://host{host}/srv/notes")));
         }
     }
