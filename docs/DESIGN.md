@@ -1037,13 +1037,14 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 
 - A `GtkBox` as the editor column's `AdwToolbarView` bottom bar, so presentation mode takes it with the header and a hover over its strip brings it back there (Keyboard, Views).
   `.caption` `.dimmed`, 6 px padding, `accent-flat`.
-- At the start, what the window is busy with ("Indexing… 1200/42700 files", "Opening the document…"); at the end, the file's facts (the Info pane's Details has the rest).
+- At the start, the branch of the document's repository, then what the window is busy with ("Indexing… 1200/42700 files", "Opening the document…"); at the end, the file's facts (the Info pane's Details has the rest).
+  The branch stands at the left edge because it is pressed, so the slow link, the busy line and its Stops, which come and go after it, never move it under a pointer about to press it (user decision 2026-12-06).
   A scan still counting has no total, so it says "Indexing… 12345 files found".
   A label with nothing to say hides.
-- First of all, on a remote vault whose pings have taken over 300 ms to come back for 5 s, the round trip in the warning colour, "Slow connection · 420 ms" ("2.5 s" from a second up), until a ping comes back within 300 ms again (user decision 2026-11-29).
+- First after the branch, on a remote vault whose pings have taken over 300 ms to come back for 5 s, the round trip in the warning colour, "Slow connection · 420 ms" ("2.5 s" from a second up), until a ping comes back within 300 ms again (user decision 2026-11-29).
   It tells a reader who is waiting that the wait is the network's and not accent's, and a link that goes is the banner's instead (States).
 - Nothing after the busy line moves while it counts towards a total.
-  Its digits are tabular, and while it names the same work (its words before the ellipsis) its room only grows, as wide from its first count as the total makes it ("12/12 pages" while it says "3/12 pages"), so a Stop or the branch beside it stays where it is from the first page to the last.
+  Its digits are tabular, and while it names the same work (its words before the ellipsis) its room only grows, as wide from its first count as the total makes it ("12/12 pages" while it says "3/12 pages"), so a Stop beside it stays where it is from the first page to the last.
   A count with no total yet, a scan's files found, still widens by a digit as it climbs.
 - The vault's own work wins the first slot, being what the reader waits on, and a PDF still opening comes under it, a source of its own, so an open that ends mid-walk shows the walk's line again at once; then a copy to or from a host ("Downloading a.pdf…", "Uploading 3 files…"), the latest one running, from start to toast, saying that it runs — and, for a batch of two files or more, how far by file, as indexing counts ("Copying Photos… 12/120 files", on a local vault too), a folder's total known once it has been walked, and for one file over the link how far by byte, as the progress bar above it counts the server's upload ("Downloading paper.pdf… 12.3/80.0 MB").
   That is Download…, a single upload, a row dragged in from another window, and the copy a PDF or image tab reads, whose "Opening the document…" waits for the bytes; a completion's, a preview's and Save As's copies stay silent, and a cached copy that is current moves nothing and says nothing.
@@ -2231,6 +2232,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A file that is not there closes its tab instead, as it would never have had one, and the toast names it.
 - Elsewhere a 16 px `AdwSpinner` beside the control that started the work, unless that would move the layout: a Git command's spinner takes the place of its button's icon or label, at the button's size, so the row keeps its width (Git pane), crossfading in once the command has taken 160 ms and back out, so a quick command does not blink the button; the Code pane's strips keep the spinner's room while it is away (Sidebar, Code).
   The status bar's branch, the same action as Sync, does nothing while a sync runs, looking as it did and saying "Syncing…" in its tooltip.
+  While a background fetch runs for its repository, the one on opening the vault included, it dims a step further and its tooltip says "Fetching…" (user decision 2026-12-06), and a press still syncs once the fetch is done.
 
 ## Typography
 

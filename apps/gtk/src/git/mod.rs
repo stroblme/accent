@@ -134,6 +134,9 @@ pub struct Hooks {
     /// A sync started (`true`) or ended (`false`). Separate from `changed`, which is a refresh
     /// landing and costs an index write: this fires twice per sync and must stay cheap.
     pub syncing: Box<dyn Fn(bool)>,
+    /// A background fetch started or ended, which the status bar's branch shows
+    /// ([`Panel::fetching`]). As cheap as `syncing`.
+    pub fetching: Box<dyn Fn()>,
     /// Whether the changes list starts grouped by folder — `git_tree` in the config.
     pub tree: bool,
     /// The git dirs of the repositories picked before, most recent first: the session's
@@ -307,9 +310,9 @@ pub struct Panel {
     /// The sync in flight has pulled and is pushing: raised by the worker between the two calls,
     /// so a closing window knows which half it has caught ([`Panel::busy`]), on a host as here.
     pushing: Arc<AtomicBool>,
-    /// A background fetch is in flight, so a timer tick landing on a slow one is dropped rather
-    /// than stacked.
-    fetch_busy: Cell<bool>,
+    /// The root of the repository a background fetch is in flight for, so a timer tick landing on
+    /// a slow one is dropped rather than stacked, and the status bar's branch dims for its own.
+    fetch_root: RefCell<Option<PathBuf>>,
     /// Held by the background fetch for as long as it runs, and taken by a Sync before it pulls,
     /// so a Sync asked for mid-fetch waits for it — `git::FETCH_TIMEOUT` at most — rather than
     /// racing it for the remote-tracking refs, which git refuses with `cannot lock ref`.
@@ -576,7 +579,7 @@ impl Panel {
             acting: RefCell::new(None),
             actors: RefCell::new(Vec::new()),
             pushing: Arc::default(),
-            fetch_busy: Cell::new(false),
+            fetch_root: RefCell::new(None),
             fetch_lock: Arc::default(),
             fetch_failed: Cell::new(false),
             fetched_once: Cell::new(false),
@@ -945,12 +948,25 @@ impl Panel {
     /// name the chooser falls back on too ([`head_name`]).
     pub fn branch_label(&self, key: Option<&str>) -> Option<String> {
         let state = self.state.borrow();
-        let index = key
-            .and_then(|key| index_of(&state, &self.source().key_root(), key))
-            .unwrap_or(state.selected);
+        let index = self.named(&state, key);
         let status = state.statuses.get(index)?;
         let listed = (index == state.selected).then_some(&state.branches);
         branch_line(status).or_else(|| head_name(status, listed))
+    }
+
+    /// Whether the background fetch is fetching the repository [`Panel::branch_label`] names for
+    /// `key`, which the status bar's branch dims for.
+    pub fn fetching(&self, key: Option<&str>) -> bool {
+        let state = self.state.borrow();
+        let root = self.fetch_root.borrow();
+        let repo = state.repos.get(self.named(&state, key));
+        repo.is_some_and(|repo| root.as_ref() == Some(&repo.root))
+    }
+
+    /// The repository `key` lives in, or the selected one when `key` is `None`.
+    fn named(&self, state: &State, key: Option<&str>) -> usize {
+        key.and_then(|key| index_of(state, &self.source().key_root(), key))
+            .unwrap_or(state.selected)
     }
 
     /// What the Sync button says it will do. `ACCENT_BENCH_GIT` and nothing else: the button is

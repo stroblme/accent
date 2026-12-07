@@ -424,8 +424,10 @@ drill_history_file() {
 # a branch switch hold the pane until the refresh after them shows what they did, a Stage pressed
 # while an older refresh is on its way included, and a Commit pressed the moment a Stage lets go
 # commits what was staged. A pick of a repository never picked shows its history's bar until its
-# rows come. The vault a repository of 210 commits, one behind its upstream, with a
-# branch `other`, and a second repository in it, for a pick.
+# rows come. The status bar's branch is its first control, and is dimmed with "Fetching…" while the
+# background fetch runs, and the fetch on opening has found the upstream's commit. The vault a
+# repository of 210 commits, one behind its upstream, with a branch `other`, and a second
+# repository in it, for a pick.
 drill_git_refresh() {
 	for r in "$vault" "$vault/inner"; do
 		git init -q -b main "$r"
@@ -455,7 +457,10 @@ drill_git_refresh() {
 		cat "$dir/git-refresh"
 		return 1
 	fi
-	has "$dir/git-refresh" 'bench git_refresh stage_commit committed=note.md'
+	has "$dir/git-refresh" 'bench git_refresh stage_commit committed=note.md' \
+		'bench git_bar opened first=true fetching=false tip=Sync counts=↓1' \
+		'bench git_bar fetch first=true fetching=true tip=Fetching…' \
+		'bench git_bar fetched first=true fetching=false tip=Sync'
 }
 
 # A history whose first `git log` fails, as one over a link that drops does, says so in its place

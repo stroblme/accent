@@ -192,6 +192,13 @@ pub(super) fn bench_git_refresh(app: &Rc<App>, rels: &str) {
         app.show_pane("git");
         // The opening's fetch and the walk's looks for repositories, out of the way.
         glib::timeout_future(Duration::from_millis(6000)).await;
+        // The branch first on the status bar, and the counts only the opening's fetch can have
+        // found: the upstream's commit the peer pushed.
+        println!(
+            "bench git_bar opened {} counts={}",
+            app.statusbar.branch_state(),
+            field(&git.shown(), "counts")
+        );
         let path = app.root().join(&rel);
         let dir = path.parent().unwrap_or(&path).to_path_buf();
         let run = |args: &[&str]| {
@@ -278,8 +285,11 @@ pub(super) fn bench_git_refresh(app: &Rc<App>, rels: &str) {
         run(&["push", "-q", &url, &format!("{ahead}:refs/heads/main")]);
         let behind = field(&git.shown(), "counts");
         git.bench_fetch();
+        // The status bar's branch says a fetch runs, from the moment it starts until it ends.
+        println!("bench git_bar fetch {}", app.statusbar.branch_state());
         let fetched = |s: &str| !field(s, "counts").is_empty() && field(s, "counts") != behind;
         timed_step(&git, "fetch", &fetched).await;
+        println!("bench git_bar fetched {}", app.statusbar.branch_state());
         git.sync(None);
         timed_step(&git, "sync", &|s| field(s, "counts").is_empty()).await;
         let main = field(&git.shown(), "branch");

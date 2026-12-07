@@ -1489,7 +1489,8 @@ impl App {
         term
     }
 
-    /// Show the active file's repository branch, including nested repositories; comparisons retain the prior readout.
+    /// Show the active file's repository branch, including nested repositories, dimmed while that
+    /// repository is fetched; comparisons retain the prior readout.
     fn sync_branch(&self) {
         let Some(git) = self.git.get() else {
             return;
@@ -1497,6 +1498,7 @@ impl App {
         let key = self.active_doc().and_then(|d| d.file());
         self.statusbar
             .set_branch(git.branch_label(key.as_deref()).as_deref());
+        self.statusbar.set_fetching(git.fetching(key.as_deref()));
     }
 
     /// Follow the focused shell without opening a vault or index on its directory.

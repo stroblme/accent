@@ -70,6 +70,9 @@ pub struct Bar {
     /// Branch readout and Sync control.
     branch: gtk::Button,
     branch_label: gtk::Label,
+    /// Whether a sync runs, and whether its repository is being fetched, which its tooltip says.
+    syncing: Cell<bool>,
+    fetching: Cell<bool>,
     kind: gtk::Label,
     /// The dot a dirty tab wears, so one symbol means "unsaved" wherever it appears.
     unsaved: gtk::Label,
@@ -175,12 +178,14 @@ impl Bar {
         laser.add_css_class("flat");
         laser.add_css_class("accent-bar-button");
 
+        // First, at the left edge: what comes and goes after it, the slow link, the busy line
+        // and its Stops, can never move it under a pointer about to press it.
+        row.append(&branch);
         row.append(&slow);
         row.append(&busy);
         row.append(&index);
         row.append(&transfer_stop);
         row.append(&pdf_stop);
-        row.append(&branch);
         // The file's own facts sit at the far end, away from what the window is busy with.
         kind.set_hexpand(true);
         kind.set_halign(gtk::Align::End);
@@ -215,6 +220,8 @@ impl Bar {
             pdf_stop,
             branch,
             branch_label,
+            syncing: Cell::new(false),
+            fetching: Cell::new(false),
             kind,
             unsaved,
             words,
@@ -396,14 +403,13 @@ impl Bar {
     }
 
     /// Where each control after the busy line starts on the bar, as last laid out, for the
-    /// drills: "stop=412 branch=463".
+    /// drills: "index=412 stop=463".
     #[cfg(feature = "bench")]
     pub fn after_line(&self) -> String {
         let controls = [
             ("index", &self.index),
             ("stop", &self.transfer_stop),
             ("pdf_stop", &self.pdf_stop),
-            ("branch", &self.branch),
         ];
         (controls.iter())
             .filter(|(_, control)| control.is_visible())
@@ -489,8 +495,43 @@ impl Bar {
         if on {
             self.branch.set_sensitive(true);
         }
-        self.branch
-            .set_tooltip_text(Some(if on { "Syncing…" } else { "Sync" }));
+        self.syncing.set(on);
+        self.tell_branch();
+    }
+
+    /// Dim the branch while its repository is being fetched, its tooltip saying so. A press still
+    /// syncs, the sync waiting for the fetch.
+    pub fn set_fetching(&self, on: bool) {
+        if self.fetching.replace(on) == on {
+            return;
+        }
+        match on {
+            true => self.branch.add_css_class("accent-fetching"),
+            false => self.branch.remove_css_class("accent-fetching"),
+        }
+        self.tell_branch();
+    }
+
+    /// The branch's tooltip: a sync under way, else a fetch, else what a press does.
+    fn tell_branch(&self) {
+        let tip = match (self.syncing.get(), self.fetching.get()) {
+            (true, _) => "Syncing…",
+            (false, true) => "Fetching…",
+            (false, false) => "Sync",
+        };
+        self.branch.set_tooltip_text(Some(tip));
+    }
+
+    /// The branch's place and state, for the drills: whether it is the bar's first control,
+    /// whether it is dimmed for a fetch, and its tooltip.
+    #[cfg(feature = "bench")]
+    pub fn branch_state(&self) -> String {
+        format!(
+            "first={} fetching={} tip={}",
+            self.row.first_child().as_ref() == Some(self.branch.upcast_ref()),
+            self.branch.has_css_class("accent-fetching"),
+            self.branch.tooltip_text().unwrap_or_default()
+        )
     }
 
     /// What the file is: "Markdown", "PDF", or "Rust · UTF-8 · LF" for code.

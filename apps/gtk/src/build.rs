@@ -802,6 +802,7 @@ fn build_git(app: &Rc<App>, source: Arc<git::Source>) -> Rc<git::Panel> {
         Rc::downgrade(app),
         Rc::downgrade(app),
     );
+    let fetching = Rc::downgrade(app);
     git::Panel::new(git::Hooks {
         file_menu: Box::new(move |key, gone| {
             // A file outside the vault is no path the file menu's actions take.
@@ -1003,6 +1004,11 @@ fn build_git(app: &Rc<App>, source: Arc<git::Source>) -> Rc<git::Panel> {
         syncing: Box::new(move |on| {
             if let Some(app) = syncing.upgrade() {
                 app.statusbar.set_syncing(on);
+            }
+        }),
+        fetching: Box::new(move || {
+            if let Some(app) = fetching.upgrade() {
+                app.sync_branch();
             }
         }),
     })
@@ -1475,6 +1481,7 @@ fn install_chrome_css() {
              .file-tree > row > treeexpander {{ transition: box-shadow {flash}ms ease-out; }} \
              .git-actions, .navigation-sidebar > row:hover .accent-row-number {{ \
                transition: opacity {lift}ms {easing}; }} \
+             .accent-fetching {{ transition: opacity {lift}ms {easing}; }} \
              treeexpander.accent-turning > expander, image.accent-chevron.accent-turning, \
              expander-widget > box > title > expander {{ \
                transition: -gtk-icon-transform {lift}ms {easing}; }} ",
@@ -1561,6 +1568,7 @@ fn install_chrome_css() {
                background-color: transparent; \
                box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent); }} \
              .accent-bar-button {{ min-height: 0; padding: 0 6px; border-radius: 6px; }} \
+             .accent-fetching {{ opacity: var(--dim-opacity); }} \
              .accent-strip-button {{ min-width: 0; min-height: 0; padding: 2px; \
                border-radius: 4px; }} \
              .exception-filters check {{ min-width: 12px; min-height: 12px; \

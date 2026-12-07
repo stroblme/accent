@@ -17,7 +17,7 @@ impl Panel {
     pub(super) fn autofetch(self: &Rc<Self>) {
         // Nor while a command runs: a sync's pull fetches anyway, and two fetches race for the
         // same refs.
-        if self.fetch_busy.get() || self.held() {
+        if self.fetch_root.borrow().is_some() || self.held() {
             return;
         }
         let Some(repo) = ({
@@ -26,8 +26,9 @@ impl Panel {
         }) else {
             return;
         };
-        self.fetch_busy.set(true);
         let root = repo.root.clone();
+        self.fetch_root.replace(Some(root.clone()));
+        (self.hooks.fetching)();
         let (vault, lock) = (self.source(), self.fetch_lock.clone());
         let roots = if vault.is_remote() {
             Vec::new()
@@ -47,7 +48,8 @@ impl Panel {
             .await;
             drop(hold);
             panel.running_git.borrow_mut().finish(&roots);
-            panel.fetch_busy.set(false);
+            panel.fetch_root.take();
+            (panel.hooks.fetching)();
             if panel.gone.get() {
                 return;
             }
