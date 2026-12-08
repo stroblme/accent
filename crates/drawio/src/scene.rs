@@ -719,9 +719,6 @@ impl<'a> Builder<'a> {
                 snap,
             });
         }
-        if let Some(icon) = shapes::icon(shape, place.bounds, &style) {
-            self.icon(cell, &icon, &place, &style, locked);
-        }
         if shape == "image" {
             self.image(cell, &place, &style, opacity, locked);
         }
@@ -774,61 +771,10 @@ impl<'a> Builder<'a> {
                 snap,
             });
         }
-        let pieces = stencil.draw(place.bounds, style);
-        self.pieces(cell, pieces, place, style, shadow, snap, locked);
-    }
-
-    /// The library stencil `icon` a shape places in its box, as [`Builder::stencil`] draws one;
-    /// where its pack is not installed, the icon's box dashed in its ink, as a stand-in reads.
-    fn icon(
-        &mut self,
-        cell: &Cell,
-        icon: &shapes::Icon,
-        place: &Placement,
-        style: &Resolved,
-        locked: bool,
-    ) {
-        let Some(stencil) = Stencil::of(icon.name, self.page) else {
-            let mut path = shapes::rect(icon.rect);
-            geom::map_path(&mut path, |p| place.apply(p));
-            self.prims.push(Prim::Path {
-                cell: cell.id.clone(),
-                locked,
-                path,
-                fill: None,
-                stroke: Some(stroke_in(style, icon.ink, true)),
-                opacity: style.num("opacity", 100.0) / 100.0,
-                shadow: false,
-                snap: None,
-            });
-            return;
-        };
-        let snap = Some(Snap {
-            width: stencil.snap_width(style),
-            stroked: false,
-        });
-        let pieces = stencil.draw_inked(icon.rect, style, icon.ink);
-        self.pieces(cell, pieces, place, style, false, snap, locked);
-    }
-
-    /// What a stencil drew for `cell`, put on the page as any shape is, the shadow under the first
-    /// thing painted.
-    #[allow(clippy::too_many_arguments)]
-    fn pieces(
-        &mut self,
-        cell: &Cell,
-        pieces: Vec<Piece>,
-        place: &Placement,
-        style: &Resolved,
-        shadow: bool,
-        snap: Option<Snap>,
-        locked: bool,
-    ) {
-        let id = || cell.id.clone();
         let mirrored = place.flip_h != place.flip_v;
         let mut shadow = shadow;
         let mut jiggle = Jiggle::of(&cell.id, style);
-        for piece in pieces {
+        for piece in stencil.draw(place.bounds, style) {
             match piece {
                 Piece::Path {
                     mut path,

@@ -1,10 +1,9 @@
 // Derived from draw.io mxgraph/src/shape/mxShape.js, mxgraph/src/util/mxSvgCanvas2D.js, mxgraph/src/util/mxConstants.js (Apache-2.0, Copyright (c) 2006-2026 JGraph Holdings Ltd / draw.io AG), ported to Rust and modified for accent; see crates/drawio/NOTICE.
 //! Outlines of vertex shapes and edge lines, as path commands in absolute page coordinates,
 //! before rotation. [`mxgraph`] holds the shapes mxGraph registers itself, [`grapheditor`] those
-//! draw.io adds in `Shapes.js`, [`basic`] those of its Basic palette, [`aws4`] those of its AWS
-//! palettes that place a library stencil, and [`stencil`] draws the ones an XML program describes.
+//! draw.io adds in `Shapes.js`, [`basic`] those of its Basic palette, and [`stencil`] draws the
+//! ones an XML program describes.
 
-mod aws4;
 mod basic;
 mod constraints;
 mod corner;
@@ -14,7 +13,6 @@ pub mod library;
 mod mxgraph;
 mod stencil;
 
-pub use aws4::{Icon, icon};
 pub use constraints::constraints;
 pub use corner::Corner;
 pub use grapheditor::flex_arrow;
@@ -109,9 +107,8 @@ const RECTANGLE_ROUNDING_FACTOR: f64 = 0.15;
 /// Control points this far towards the corner put a cubic's midpoint on the quarter circle.
 const KAPPA: f64 = 4.0 / 3.0 * (std::f64::consts::SQRT_2 - 1.0);
 
-/// The shapes [`vertex`] draws: mxGraph's registry, draw.io's General palette, those of its
-/// Basic palette ported so far and the AWS ones that place an [`icon`] (`mxCellRenderer`,
-/// `Sidebar.addGeneralPalette`, `mxBasic.js`, `mxAWS4.js`). Of
+/// The shapes [`vertex`] draws: mxGraph's registry, draw.io's General palette and those of its
+/// Basic palette ported so far (`mxCellRenderer`, `Sidebar.addGeneralPalette`, `mxBasic.js`). Of
 /// the others the scene draws a stencil as its program says ([`Stencil::of`]) and a placeholder
 /// for the rest, the shapes draw.io draws in code.
 // ponytail: mxGraph's `arrow` and `arrowConnector`, edge shapes older than `flexArrow`, are not
@@ -185,11 +182,6 @@ pub const KNOWN: &[&str] = &[
     "mxgraph.basic.isocube",
     "mxgraph.basic.cone2",
     "mxgraph.basic.pyramid",
-    "mxgraph.aws4.resourceIcon",
-    "mxgraph.aws4.productIcon",
-    "mxgraph.aws4.group",
-    "mxgraph.aws4.groupCenter",
-    "mxgraph.aws4.group2",
 ];
 
 /// Whether [`vertex`] supports `shape`: one of [`KNOWN`].
@@ -265,10 +257,6 @@ pub fn vertex(shape: &str, bounds: Rect, style: &Resolved) -> Vec<Part> {
         "mxgraph.basic.isocube" => basic::isocube(b, style),
         "mxgraph.basic.cone2" => basic::cone(b, style),
         "mxgraph.basic.pyramid" => basic::pyramid(b, style),
-        "mxgraph.aws4.resourceIcon" => aws4::resource_icon(b),
-        "mxgraph.aws4.productIcon" => aws4::product_icon(b, style),
-        "mxgraph.aws4.group" | "mxgraph.aws4.groupCenter" => aws4::group(b, style),
-        "mxgraph.aws4.group2" => aws4::group2(b, style),
         // `label`, `rectangle`, `rect` (a name draw.io has no shape for, which it draws as its
         // fallback rectangle), and the stand-in for every other shape.
         _ => vec![Part::body(mxgraph::rectangle(b, style))],
