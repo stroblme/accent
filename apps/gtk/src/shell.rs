@@ -856,6 +856,19 @@ impl Shell {
             })
     }
 
+    /// The window other than `from` whose vault on this machine holds `path`, and `path` in that
+    /// vault: where a folder outside `from`'s vault is shown instead of being listed twice.
+    pub(crate) fn holding(&self, from: &App, path: &Path) -> Option<(Rc<App>, String)> {
+        self.windows
+            .borrow()
+            .iter()
+            .filter(|app| !std::ptr::eq(app.as_ref(), from))
+            .find_map(|app| {
+                let rel = path.strip_prefix(app.key.borrow().vault()?).ok()?;
+                Some((app.clone(), rel.to_str()?.to_string()))
+            })
+    }
+
     /// The window `path` opens in: the one whose vault contains it, or the one kept for
     /// documents that are in no vault — never the one `accent --terminal` opened.
     fn file_window(self: &Rc<Self>, gtk_app: &adw::Application, path: &Path) -> Option<Rc<App>> {

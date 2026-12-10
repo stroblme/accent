@@ -84,6 +84,8 @@ const LABELS: &[(&str, &str)] = &[
     ("export-svg", "win.export-svg"),
     ("trash", "win.trash"),
     ("delete", "win.delete"),
+    ("open-vault", "Open as Vault"),
+    ("unlist", "Remove from Sidebar"),
 ];
 
 /// The label of the menu item for `verb`.
@@ -324,6 +326,66 @@ fn dependency_model(rel: &str, is_dir: bool, remote: bool, top: bool) -> gio::Me
     menu
 }
 
+/// The menu of a row in a folder outside the vault (`tree::Row::outside`), which is read and
+/// never changed from the tree: Open, or Open in Terminal and Reload, its names and the way out
+/// of the app; the folder listed itself adds Open as Vault and Remove from Sidebar. `key` is the
+/// tab a file opens as, `None` for one a host's tab cannot open.
+pub fn outside_menu(
+    ops: &Rc<Ops>,
+    host: &gtk::Widget,
+    (rel, is_dir): (&str, bool),
+    key: Option<&str>,
+    root: bool,
+    anchor: gdk::Rectangle,
+) -> gtk::PopoverMenu {
+    let menu = outside_model(rel, is_dir, key, root, ops.vault.is_remote());
+    crate::widgets::popup_menu(host, &menu, Some(anchor))
+}
+
+/// [`outside_menu`]'s items. A host's folder has no file manager here to show it in, nor a window
+/// to open it in as a vault.
+fn outside_model(
+    rel: &str,
+    is_dir: bool,
+    key: Option<&str>,
+    root: bool,
+    remote: bool,
+) -> gio::Menu {
+    let menu = gio::Menu::new();
+    let open = gio::Menu::new();
+    match is_dir {
+        true => {
+            open.append_item(&verb("terminal", rel));
+            open.append_item(&verb("reload", rel));
+        }
+        false => {
+            if let Some(key) = key {
+                open.append_item(&verb("open", key));
+            }
+            if !remote {
+                open.append_item(&verb("open-apart", rel));
+            }
+        }
+    }
+    menu.append_section(None, &open);
+    let names = gio::Menu::new();
+    names.append_item(&verb("copy-name", rel));
+    names.append_item(&verb("copy-abs", rel));
+    if !remote {
+        names.append_item(&verb("show", rel));
+    }
+    menu.append_section(None, &names);
+    if root {
+        let listed = gio::Menu::new();
+        if !remote {
+            listed.append_item(&verb("open-vault", rel));
+        }
+        listed.append_item(&verb("unlist", rel));
+        menu.append_section(None, &listed);
+    }
+    menu
+}
+
 /// The menu of a marked set holding a dependency tree, marked whole through its top folder:
 /// [`marked_menu`]'s `whole`.
 pub fn whole_menu(
@@ -469,6 +531,8 @@ fn run(verb: &str) -> Option<Run> {
         "export-png" => Box::new(|ops, rel| (ops.make)(rel, Some(Export::Png))),
         "export-svg" => Box::new(|ops, rel| (ops.make)(rel, Some(Export::Svg))),
         "trash" | "delete" => Box::new(trash),
+        "open-vault" => Box::new(|ops, dir| (ops.open_vault)(dir)),
+        "unlist" => Box::new(|ops, dir| (ops.unlist)(dir)),
         _ => return None,
     };
     Some(run)
@@ -533,6 +597,34 @@ mod tests {
         // A file at the vault root, and no row at all: both the root.
         assert_eq!(row_dir(Some(("todo.md", false))), "");
         assert_eq!(row_dir(None), "");
+    }
+
+    #[test]
+    fn a_folder_outside_the_vault_offers_only_what_reads_it() {
+        let labels = |menu: gio::Menu| labels(menu.upcast_ref());
+        assert_eq!(
+            labels(outside_model("/x", true, None, true, false)),
+            [
+                "Open in Terminal",
+                "Reload",
+                "Copy Name",
+                "Copy Absolute Path",
+                "Show in Files",
+                "Open as Vault",
+                "Remove from Sidebar"
+            ]
+        );
+        // A file in it opens; a host's opens as its tab and has no way out of the app here.
+        assert_eq!(
+            labels(outside_model(
+                "/x/a.md",
+                false,
+                Some("host-file:/x/a.md"),
+                false,
+                true
+            )),
+            ["Open", "Copy Name", "Copy Absolute Path"]
+        );
     }
 
     #[test]

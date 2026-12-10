@@ -8,7 +8,7 @@ use super::*;
 /// This avoids a custom GObject subclass for the current small state. `kind` is `d`, `f` or a
 /// link to nothing [`DANGLING`]; `state` is indexed `i`, gitignored `g`, dependency-tree `x`
 /// ([`Row::dependency`]) or a second path to a file another row holds `a` ([`Row::alias`]).
-fn encode(
+pub(super) fn encode(
     kind: FileKind,
     rel: &str,
     indexed: bool,
@@ -37,16 +37,19 @@ pub fn decode(item: &glib::Object) -> Option<Row> {
 }
 
 /// Pure row decoding for testing the encoding without a GTK window.
-fn decode_str(s: &str) -> Option<Row> {
+pub(super) fn decode_str(s: &str) -> Option<Row> {
     let mut cs = s.chars();
     let kind = cs.next()?;
     let state = cs.next()?;
+    let rel = cs.as_str().to_string();
     Some(Row {
         kind,
-        rel: cs.as_str().to_string(),
         indexed: state == 'i',
         dependency: state == 'x',
         alias: state == 'a',
+        // A vault path is relative, and the header names no path.
+        outside: rel.starts_with('/') || kind == super::outside::HEADER,
+        rel,
     })
 }
 
@@ -111,7 +114,11 @@ pub(super) fn fill(
     glib::spawn_future_local(async move {
         let listed = crate::work::off_thread("tree", {
             let dir = dir.clone();
-            move || vault.list_dir_sorted(&dir, order)
+            // A folder outside the vault is named by its absolute path.
+            move || match dir.starts_with('/') {
+                true => vault.list_outside(&dir, order).map(Listed::Outside),
+                false => vault.list_dir_sorted(&dir, order).map(Listed::Vault),
+            }
         })
         .await;
         // A newer listing of this directory was asked for while this one was on its way.
@@ -120,7 +127,11 @@ pub(super) fn fill(
         }
         match listed {
             Some(Ok(rows)) => {
-                splice(&store, rows, shape.get().show_hidden, model.as_ref(), &dir);
+                let items = match rows {
+                    Listed::Vault(rows) => vault_items(rows, shape.get().show_hidden),
+                    Listed::Outside(rows) => super::outside::items(rows, shape.get().show_hidden),
+                };
+                splice(&store, items, model.as_ref(), &dir);
                 if let Some(landed) = landed {
                     landed();
                 }
@@ -133,16 +144,15 @@ pub(super) fn fill(
     });
 }
 
-/// The rows the listing of `dir` produced, against the ones the store already holds.
-fn splice(
-    store: &gio::ListStore,
-    rows: Vec<accent_api::FileRow>,
-    show_hidden: bool,
-    model: Option<&gtk::TreeListModel>,
-    dir: &str,
-) {
-    let items: Vec<String> = rows
-        .into_iter()
+/// What a listing answered: a vault folder's rows, or a folder's outside the vault.
+enum Listed {
+    Vault(Vec<accent_api::FileRow>),
+    Outside(Vec<accent_api::OutsideRow>),
+}
+
+/// The encoded rows of a vault folder's listing that `show_hidden` shows.
+fn vault_items(rows: Vec<accent_api::FileRow>, show_hidden: bool) -> Vec<String> {
+    rows.into_iter()
         // `id == 0` is `Vault::list_dir` saying this row came off the disk rather than out of
         // the index.
         // A link to nothing, or a second path to a file a row holds, hides as a file the index
@@ -162,7 +172,16 @@ fn splice(
                 r.alias,
             )
         })
-        .collect();
+        .collect()
+}
+
+/// The rows the listing of `dir` produced, `items`, against the ones the store already holds.
+fn splice(
+    store: &gio::ListStore,
+    items: Vec<String>,
+    model: Option<&gtk::TreeListModel>,
+    dir: &str,
+) {
     let Some((at, removed, added)) = changed_span(&current(store), &items) else {
         return;
     };

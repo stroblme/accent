@@ -15,8 +15,8 @@ pub use clipboard::Clip;
 #[cfg(any(test, feature = "bench"))]
 pub use menu::labels;
 pub use menu::{
-    At, Facts, GROUP, actions, context_menu, dependency_menu, file_sections, item, row_dir,
-    whole_menu,
+    At, Facts, GROUP, actions, context_menu, dependency_menu, file_sections, item, outside_menu,
+    row_dir, whole_menu,
 };
 pub(crate) use paths::at_free_name;
 pub use paths::{move_dest, topmost};
@@ -121,6 +121,10 @@ pub struct Ops {
     pub terminal: Box<dyn Fn(&str)>,
     /// Reveal in Sidebar on a file's menu: the Files pane, scrolled to the file's row.
     pub reveal: Box<dyn Fn(&str)>,
+    /// Remove from Sidebar on a folder listed outside the vault.
+    pub unlist: Box<dyn Fn(&str)>,
+    /// Open as Vault on a folder listed outside the vault: a window of its own on it.
+    pub open_vault: Box<dyn Fn(&str)>,
     /// Print… (`None`) or an export of a file, on its tab, which is opened for it if need be.
     pub make: Box<dyn Fn(&str, Option<crate::export::Export>)>,
     /// Dim these tree rows and undim the rest: what a Cut is waiting to move. Cleared with an

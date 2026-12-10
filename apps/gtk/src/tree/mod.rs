@@ -19,11 +19,13 @@ use std::time::{Duration, Instant};
 
 mod drag;
 mod listing;
+mod outside;
 
 pub use drag::dropped_paths;
 use drag::{Append, Carry, Import, Move, files_content, import_target, move_content, move_target};
 use listing::{Asked, Shape, Shaped, Watches, children_model, fill, watch_unindexed};
 pub use listing::{changed_span, decode, dot_named};
+pub use outside::HEADER;
 
 /// CSS class for Ctrl-click marked rows (`build::install_chrome_css`).
 const MARKED: &str = "accent-marked";
@@ -58,10 +60,11 @@ pub struct Row {
     /// `d` for a directory, `f` for a file, [`DANGLING`] for a link to nothing — see
     /// `listing::encode`.
     pub kind: char,
-    /// Vault-relative path.
+    /// Vault-relative path, or the absolute path of a row outside the vault.
     pub rel: String,
     /// Whether the index holds the row. Disk-only skipped-tree rows remain
-    /// unsearchable and dim like gitignored files.
+    /// unsearchable and dim like gitignored files. Outside the vault, whether the Search pane's
+    /// grep of the folder reaches it.
     pub indexed: bool,
     /// Whether a row belongs to a dependency tree such as node_modules, .venv or cargo target.
     ///
@@ -72,6 +75,9 @@ pub struct Row {
     /// hard link (`FileRow::alias`): dimmed as search does not reach it, and drawn with a link
     /// after its name ([`LINK_ICON`]). Implies `!indexed`.
     pub alias: bool,
+    /// Whether the row is in a folder outside the vault (`outside`), or the heading over them
+    /// ([`HEADER`]): read and opened, never changed from the tree.
+    pub outside: bool,
 }
 
 /// A row's kind for a symlink whose target is not there: listed dimmed under a glyph that says it
@@ -108,6 +114,8 @@ pub struct Tree {
     shape: Shaped,
     /// The root's [`Landed`](listing::Landed), which tells the empty page the host has answered.
     landed: Rc<dyn Fn()>,
+    /// The folders outside the vault listed below its rows.
+    outside: outside::Outside,
     /// Shared ignored-path set so row binding uses setters and lookup,
     /// without querying the index.
     ignored: Rc<RefCell<Ignored>>,
@@ -322,7 +330,7 @@ impl Tree {
         find_row(&self.model, dir)
             .and_then(|row| row.item())
             .and_then(|item| decode(&item))
-            .is_some_and(|row| row.indexed)
+            .is_some_and(|row| row.indexed && !row.outside)
     }
 
     /// Refill only changed cached directories (`""` for root), avoiding
@@ -365,19 +373,33 @@ impl Tree {
                 self.asked.clone(),
                 self.shape.clone(),
             );
-            let model = self.model.clone();
+            let (model, outside) = (self.model.clone(), self.outside.clone());
             let dir = dir.clone();
             glib::spawn_future_local(async move {
                 let there = crate::work::off_thread("tree", {
                     let (vault, dir) = (vault.clone(), dir.clone());
-                    move || vault.stat(&dir)
+                    // A folder outside the vault is no path of the vault's to stat, and is there
+                    // while it lists.
+                    move || match dir.starts_with('/') {
+                        true => match vault.list_outside(&dir, Order::default()) {
+                            Err(accent_api::Error::Core(accent_core::Error::NotFound(_))) => {
+                                Ok(false)
+                            }
+                            listed => listed.map(|_| true),
+                        },
+                        false => vault.stat(&dir).map(|etag| etag.is_some()),
+                    }
                 })
                 .await;
                 match there {
-                    Some(Ok(Some(_))) => {
+                    Some(Ok(true)) => {
                         fill(&store, &vault, &asked, &shape, &dir, None, Some(&model))
                     }
-                    Some(Ok(None)) => {
+                    // A folder outside the vault that is gone leaves the tree.
+                    Some(Ok(false)) if outside.root_of(&dir).as_ref() == Some(&dir) => {
+                        outside.remove(&dir, &cache, &asked)
+                    }
+                    Some(Ok(false)) => {
                         cache.borrow_mut().remove(&dir);
                         if watches.borrow_mut().remove(&dir) {
                             let dirs = vec![dir];
@@ -544,7 +566,13 @@ fn show_row(
     rel: &str,
     focus: bool,
 ) -> bool {
-    for dir in ancestors(rel) {
+    let mut dirs: Vec<&str> = ancestors(rel).collect();
+    // A folder outside the vault is listed from itself down, whatever is above it on the disk.
+    if rel.starts_with('/') {
+        let listed = dirs.iter().position(|dir| find_row(model, dir).is_some());
+        dirs.drain(..listed.unwrap_or(dirs.len()));
+    }
+    for dir in dirs {
         let Some(row) = find_row(model, dir) else {
             return false;
         };
@@ -715,6 +743,10 @@ fn list_row_at(view: &gtk::ListView, x: f64, y: f64) -> Option<gtk::TreeListRow>
 fn markable(row: &gtk::TreeListRow) -> Option<Row> {
     let mut row = row.clone();
     let mut found = decode(&row.item()?)?;
+    // Nothing outside the vault is moved, cut or trashed from the tree.
+    if found.outside {
+        return None;
+    }
     while found.dependency {
         let Some(parent) = row.parent() else { break };
         match parent.item().as_ref().and_then(decode) {
@@ -723,6 +755,21 @@ fn markable(row: &gtk::TreeListRow) -> Option<Row> {
         }
     }
     Some(found)
+}
+
+/// Whether the pointer at `(x, y)` is over a button inside a row.
+fn on_button(view: &gtk::ListView, x: f64, y: f64) -> bool {
+    let mut widget = view.pick(x, y, gtk::PickFlags::DEFAULT);
+    while let Some(w) = widget {
+        if w.is::<gtk::Button>() {
+            return true;
+        }
+        if w.is::<gtk::TreeExpander>() {
+            return false;
+        }
+        widget = w.parent();
+    }
+    false
 }
 
 /// See [`Tree::start`].
@@ -900,7 +947,7 @@ pub fn find_row(model: &gtk::TreeListModel, rel: &str) -> Option<gtk::TreeListRo
     (0..model.n_items()).find_map(|i| {
         let row = model.item(i).and_downcast::<gtk::TreeListRow>()?;
         let item = row.item().as_ref().and_then(decode)?;
-        (item.rel == rel).then_some(row)
+        (item.rel == rel && item.kind != HEADER).then_some(row)
     })
 }
 
@@ -1062,7 +1109,14 @@ pub fn build(
     let marked: Rc<RefCell<Marks>> = Rc::new(RefCell::new(Marks::new()));
     let start = Start::default();
     let watches = Watches::default();
-    let model = tree_model(root, &vault, &cache, &asked, &shape, &watches);
+    let outside = outside::Outside::new(&vault);
+    // The vault's rows, then the heading and the folders outside it, in one list, so the arrow
+    // keys walk from one into the other.
+    let sections = gio::ListStore::new::<gio::ListModel>();
+    sections.append(root);
+    sections.append(&outside.store);
+    let rows = gtk::FlattenListModel::new(Some(sections));
+    let model = tree_model(&rows, &vault, &cache, &asked, &shape, &watches, &outside);
 
     // Abbreviated once rather than per row: neither the vault root nor `$HOME` moves while the
     // window is open, and the label is only ever a prefix of a tooltip.
@@ -1097,6 +1151,10 @@ pub fn build(
     let row_appends = appends.clone();
     let row_carries = carries.clone();
     let local: Option<Rc<Path>> = (!vault.is_remote()).then(|| vault.root().into());
+    let remove: Rc<dyn Fn(&str)> = Rc::new({
+        let (outside, cache, asked) = (outside.clone(), cache.clone(), asked.clone());
+        move |root| outside.remove(root, &cache, &asked)
+    });
     let opened: Fresh = Rc::default();
     let row_opened = opened.clone();
     // A folder's listing is kept for as long as the window is open, which is what makes binding
@@ -1149,6 +1207,7 @@ pub fn build(
                 &row_imports,
                 &row_appends,
                 &row_carries,
+                &remove,
             )
         },
         move |expander: &gtk::TreeExpander, item| {
@@ -1188,6 +1247,7 @@ pub fn build(
     click_opens(&view, &marked, on_activate);
     let pinned = Rc::new(RefCell::new(None::<String>));
     track_shift(&view, &model, &marked, &start, &anchor, &active);
+    outside::step_over_heading(&view, &model);
     keep_selected(&view, &model, &active, &pinned);
     // The blank area below the last row is the vault root, the same place a right-click there
     // creates in. A drop that landed on a row is that row's own business — its target has already
@@ -1223,7 +1283,7 @@ pub fn build(
         }
     });
 
-    let (body, landed) = body_stack(&view, &vault, root);
+    let (body, landed) = body_stack(&view, &vault, rows.upcast_ref());
     // Populated straight from the index: the window must be up before the reconcile finishes.
     fill(root, &vault, &asked, &shape, "", Some(landed.clone()), None);
 
@@ -1242,6 +1302,7 @@ pub fn build(
         asked,
         shape,
         landed,
+        outside,
         ignored,
         changed,
         cut,
@@ -1310,20 +1371,22 @@ fn opening(opened: &Fresh, row: &gtk::TreeListRow, rel: &str, expander: Option<g
 
 /// Lazy child model from `cache`, created and populated when first requested.
 fn tree_model(
-    root: &gio::ListStore,
+    root: &gtk::FlattenListModel,
     vault: &Arc<Vault>,
     cache: &Rc<RefCell<HashMap<String, gio::ListStore>>>,
     asked: &Asked,
     shape: &Shaped,
     watches: &Watches,
+    outside: &outside::Outside,
 ) -> gtk::TreeListModel {
     gtk::TreeListModel::new(root.clone(), false, false, {
-        let (vault, cache, asked, shape, watches) = (
+        let (vault, cache, asked, shape, watches, outside) = (
             vault.clone(),
             cache.clone(),
             asked.clone(),
             shape.clone(),
             watches.clone(),
+            outside.clone(),
         );
         move |obj| {
             let row = decode(obj)?;
@@ -1331,9 +1394,14 @@ fn tree_model(
                 return None;
             }
             let store = children_model(&vault, &cache, &asked, &shape, &row.rel);
+            // A folder outside the vault has nothing else keeping it fresh, a dependency tree
+            // aside, as in the vault.
+            if row.outside && !row.dependency {
+                outside.watch(&row.rel);
+            }
             // A gitignored folder is one the reader opened on purpose and one the index does not
             // walk, so its listing has nothing keeping it fresh but this.
-            if !row.indexed && !row.dependency {
+            else if !row.indexed && !row.dependency {
                 watch_unindexed(&watches, &vault, &row.rel);
             }
             Some(store.upcast())
@@ -1355,6 +1423,7 @@ fn setup_row(
     imports: &Import,
     appends: &Append,
     carries: &Carry,
+    remove: &Rc<dyn Fn(&str)>,
 ) -> gtk::TreeExpander {
     let icon = gtk::Image::new();
     let label = gtk::Label::builder()
@@ -1363,12 +1432,35 @@ fn setup_row(
         .build();
     let link = gtk::Image::from_icon_name(LINK_ICON);
     link.set_visible(false);
+    // A folder listed outside the vault takes it out of the tree again: at the row's end, after
+    // the link, as a tab's close button ends its tab.
+    let unlist = gtk::Button::builder()
+        .icon_name("window-close-symbolic")
+        .tooltip_text("Remove from Sidebar")
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::End)
+        .hexpand(true)
+        .focus_on_click(false)
+        .visible(false)
+        .css_classes(["flat", "circular"])
+        .build();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row.append(&icon);
     row.append(&label);
     row.append(&link);
+    row.append(&unlist);
     let expander = gtk::TreeExpander::new();
     expander.set_child(Some(&row));
+    let (weak, remove) = (expander.downgrade(), remove.clone());
+    unlist.connect_clicked(move |_| {
+        let row = weak
+            .upgrade()
+            .and_then(|e| e.list_row())
+            .and_then(|r| r.item());
+        if let Some(row) = row.as_ref().and_then(decode) {
+            remove(&row.rel);
+        }
+    });
     // The name is ellipsized in the middle inside a 200 px sidebar, so the only way to read
     // where a row really lives is to hover it. Answered on hover rather than written on bind:
     // `set_tooltip_text` triggers a tooltip query on the whole window, and paying that per
@@ -1403,10 +1495,14 @@ fn setup_row(
     let root_label = root_label.to_string();
     expander.connect_query_tooltip(move |expander, _, _, _, tooltip| {
         let row = expander.list_row().and_then(|row| row.item());
-        let Some(row) = row.as_ref().and_then(decode) else {
+        let Some(row) = row.as_ref().and_then(decode).filter(|r| r.kind != HEADER) else {
             return false;
         };
-        tooltip.set_text(Some(&format!("{root_label}/{}", row.rel)));
+        let shown = match row.outside {
+            true => crate::fileops::display_path(Path::new(&row.rel), ""),
+            false => format!("{root_label}/{}", row.rel),
+        };
+        tooltip.set_text(Some(&shown));
         true
     });
     expander.add_controller(drag_source(marked, dragging, local));
@@ -1417,7 +1513,8 @@ fn setup_row(
         let row = expander.list_row()?.item().as_ref().and_then(decode)?;
         // And nothing is dropped into one either, for the same reason. The row simply never
         // lights up.
-        (!row.dependency)
+        // Nor into a folder outside the vault, which is read and never changed from the tree.
+        (!row.dependency && !row.outside)
             .then(|| crate::fileops::row_dir(Some((&row.rel, row.is_dir()))).to_string())
     };
     expander.add_controller(move_target(moves, appends, carries, row_dir));
@@ -1444,6 +1541,19 @@ fn drag_source(
     source.connect_prepare(move |source, _, _| {
         let expander = source.widget()?.downcast::<gtk::TreeExpander>().ok()?;
         let row = expander.list_row()?.item().as_ref().and_then(decode)?;
+        // A file outside the vault drags into a pane and, from this machine, to another
+        // application, and never moves; a host's has no path here to carry.
+        if row.outside {
+            let path = local.as_ref().filter(|_| row.kind != HEADER)?;
+            let mut offered: Vec<gdk::ContentProvider> =
+                files_content(Some(path), std::slice::from_ref(&row.rel))
+                    .into_iter()
+                    .collect();
+            if !row.is_dir() {
+                offered.push(gdk::ContentProvider::for_value(&row.rel.to_value()));
+            }
+            return Some(gdk::ContentProvider::new_union(&offered));
+        }
         // Nothing is dragged out of somebody else's dependency tree, which is opened to look
         // at, never edited from here, but the tree whole, marked through its top folder.
         let marks = marked.borrow();
@@ -1495,6 +1605,7 @@ fn bind_row(
     start: &RefCell<Option<String>>,
     revealed: &RefCell<Option<String>>,
 ) {
+    let list_item = item;
     let Some(row) = item.item().and_downcast::<gtk::TreeListRow>() else {
         return;
     };
@@ -1524,14 +1635,25 @@ fn bind_row(
         .next_sibling()
         .and_downcast::<gtk::Image>()
         .expect("link");
-    link.set_visible(item.alias);
+    // A folder listed outside the vault is marked as a second way to files, as an alias is.
+    let root = outside::is_root(&row, &item);
+    link.set_visible(item.alias || root);
+    if let Some(unlist) = link.next_sibling() {
+        unlist.set_visible(root);
+    }
+    icon.set_visible(item.kind != HEADER);
+    outside::bind(list_item, &item, &label);
     // Both branches, always: row widgets are recycled, so a row that stops being ignored has
     // to have the class taken off it again. A row the index does not hold is dimmed by the
     // same rule and for the same reason the ignored ones are: search does not reach it. A
     // dot-named row is dimmed so that it still reads as hidden while it is shown, and a cut
     // one so that it reads as already on its way out.
+    let dotted = match item.outside {
+        true => outside::dot_named_within(&row, &item),
+        false => dot_named(&item.rel),
+    };
     let dim = !item.indexed
-        || dot_named(&item.rel)
+        || dotted
         || ignored.borrow().has(&item.rel)
         || cut.borrow().contains(&item.rel);
     for widget in [
@@ -1599,6 +1721,11 @@ fn marking(
             let Some(view) = gesture.widget().and_downcast::<gtk::ListView>() else {
                 return;
             };
+            // A row's own button (a folder outside the vault's ×) takes its click itself.
+            if on_button(&view, x, y) {
+                pressed.take();
+                return;
+            }
             let held = gesture.current_event_state();
             let ctrl = held.contains(crate::platform::PRIMARY_MODIFIER);
             let shift = held.contains(gdk::ModifierType::SHIFT_MASK);
@@ -1613,7 +1740,7 @@ fn marking(
                 && let Some(row) = plain
             {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
-                if !row.is_dir() {
+                if !row.is_dir() && row.kind != HEADER {
                     on_activate(row.kind, &row.rel, true);
                 }
                 return;
@@ -1709,6 +1836,9 @@ fn open_row(
     let Some(item) = row.item().as_ref().and_then(decode) else {
         return;
     };
+    if item.kind == HEADER {
+        return;
+    }
     if item.is_dir() {
         row.set_expanded(!row.is_expanded());
     } else {
@@ -1804,7 +1934,7 @@ fn keep_selected(
 fn body_stack(
     view: &gtk::ListView,
     vault: &Vault,
-    root: &gio::ListStore,
+    root: &gio::ListModel,
 ) -> (gtk::Stack, Rc<dyn Fn()>) {
     let scroller = scroller(view);
     // ponytail: a plain `GtkBox` around the scroller, purely so the context menu has a

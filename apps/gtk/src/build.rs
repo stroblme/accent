@@ -492,15 +492,23 @@ fn build_sidebar(app: &Rc<App>, rows: &gio::ListStore, vault: &Arc<Vault>) {
         glib::clone!(
             #[weak]
             app,
-            move |kind, rel: &str, double| match (double, app.doc_for(rel)) {
-                (false, _) if kind == tree::DANGLING => {
-                    app.cannot(&format!("open {rel}"), "the file it links to is missing")
+            move |kind, row: &str, double| {
+                // A host's file outside the vault opens as the host's, and only text does.
+                let host = row.starts_with('/') && app.vault().is_some_and(|v| v.is_remote());
+                let Some(rel) = crate::outside::tab_key(row, host) else {
+                    return app.cannot(&format!("open {row}"), "only text opens from the host");
+                };
+                let rel = rel.as_str();
+                match (double, app.doc_for(rel)) {
+                    (false, _) if kind == tree::DANGLING => {
+                        app.cannot(&format!("open {rel}"), "the file it links to is missing")
+                    }
+                    _ if kind == tree::DANGLING => {}
+                    (true, Some(doc)) => app.promote(doc.page()),
+                    (true, None) if let Some(page) = app.editing(rel) => app.promote(&page),
+                    (true, None) => app.pending.keep(rel),
+                    (false, _) => app.open_preview(rel),
                 }
-                _ if kind == tree::DANGLING => {}
-                (true, Some(doc)) => app.promote(doc.page()),
-                (true, None) if let Some(page) = app.editing(rel) => app.promote(&page),
-                (true, None) => app.pending.keep(rel),
-                (false, _) => app.open_preview(rel),
             }
         ),
         // A drag out of the tree is the only notice the panes get that their drop zones should
@@ -1158,6 +1166,8 @@ fn build_ops(app: &Rc<App>, vault: &Arc<Vault>) -> Rc<fileops::Ops> {
     let relist = Rc::downgrade(app);
     let terminal = Rc::downgrade(app);
     let reveal = Rc::downgrade(app);
+    let unlist = Rc::downgrade(app);
+    let open_vault = Rc::downgrade(app);
     let make = Rc::downgrade(app);
     Rc::new(fileops::Ops {
         vault: vault.clone(),
@@ -1280,6 +1290,16 @@ fn build_ops(app: &Rc<App>, vault: &Arc<Vault>) -> Rc<fileops::Ops> {
         reveal: Box::new(move |rel| {
             if let Some(app) = reveal.upgrade() {
                 app.reveal_rel(rel, true);
+            }
+        }),
+        unlist: Box::new(move |root| {
+            if let Some(app) = unlist.upgrade() {
+                app.remove_outside_folder(root);
+            }
+        }),
+        open_vault: Box::new(move |dir| {
+            if let Some(app) = open_vault.upgrade() {
+                app.open_folder_as_vault(dir);
             }
         }),
         make: Box::new(move |rel, what| {

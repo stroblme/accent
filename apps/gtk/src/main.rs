@@ -56,6 +56,7 @@ mod nav;
 mod notebook;
 mod open;
 mod organize;
+mod outside;
 mod palette;
 mod paned;
 mod panes;
@@ -1452,9 +1453,12 @@ impl App {
 
     /// The selected tree row, where it is one the app may act on. A row inside a dependency tree
     /// lists and opens but is never changed, so it is no target for a rename, a new note or a
-    /// trash (`tree::Row::dependency`).
+    /// trash (`tree::Row::dependency`), and so is a row outside the vault (`tree::Row::outside`).
     fn selected_row(&self) -> Option<tree::Row> {
-        self.tree.get()?.selected().filter(|row| !row.dependency)
+        self.tree
+            .get()?
+            .selected()
+            .filter(|row| !row.dependency && !row.outside)
     }
 
     /// The directory the tree selection points at: the folder itself, or the one a file sits in.

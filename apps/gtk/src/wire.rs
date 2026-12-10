@@ -1530,6 +1530,10 @@ pub fn wire_tree(app: &Rc<App>) {
                 .compute_point(tree.view(), &gtk::graphene::Point::new(x as f32, y as f32))
                 .and_then(|at| tree.row_at(at.x().into(), at.y().into()));
             let anchor = gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+            // The heading over the folders outside the vault is no file and has no menu.
+            if row.as_ref().is_some_and(|row| row.kind == tree::HEADER) {
+                return;
+            }
             if let Some(ops) = app.ops() {
                 let popover = row_menu(ops, tree, &row, anchor);
                 pin_row(&app, &popover, row.as_ref().map(|row| row.rel.as_str()));
@@ -1561,8 +1565,10 @@ pub fn wire_tree(app: &Rc<App>) {
                 return glib::Propagation::Stop;
             }
             // The same rule the pointer path follows: a row in a dependency tree is listed and
-            // opened, never changed, but for the tree's own folder.
-            let fixed = |row: &tree::Row| row.dependency && !tree.dependency_top(row);
+            // opened, never changed, but for the tree's own folder, and one outside the vault
+            // never.
+            let fixed =
+                |row: &tree::Row| row.outside || (row.dependency && !tree.dependency_top(row));
             if key == gdk::Key::Delete && row.as_ref().is_some_and(fixed) {
                 return glib::Propagation::Proceed;
             }
@@ -1653,8 +1659,8 @@ fn marks_under(tree: &tree::Tree, row: Option<&tree::Row>) -> Vec<(String, bool)
     Vec::new()
 }
 
-/// The menu for `row`: a dependency tree's row gets only what reads it, and its top folder what
-/// moves the tree whole; a marked row the marked set's, only Move to… and Move to Trash where the
+/// The menu for `row`: a row outside the vault and a dependency tree's row get only what reads
+/// them, a dependency tree's top folder what moves the tree whole; a marked row the marked set's, only Move to… and Move to Trash where the
 /// set holds such a tree; any other row and the vault root (`None`) the whole menu.
 fn row_menu(
     ops: &Rc<fileops::Ops>,
@@ -1666,6 +1672,12 @@ fn row_menu(
     // pointing at a single file, and forgets the marks the way a plain click does.
     let marked = marks_under(tree, row.as_ref());
     match row {
+        Some(row) if row.outside => {
+            let key = crate::outside::tab_key(&row.rel, ops.vault.is_remote());
+            let root = tree.outside_root_of(&row.rel).as_ref() == Some(&row.rel);
+            let at = (row.rel.as_str(), row.is_dir());
+            fileops::outside_menu(ops, tree.widget(), at, key.as_deref(), root, anchor)
+        }
         Some(row) if row.dependency && marked.is_empty() => {
             let top = tree.dependency_top(row);
             fileops::dependency_menu(ops, tree.widget(), (&row.rel, row.is_dir()), top, anchor)
