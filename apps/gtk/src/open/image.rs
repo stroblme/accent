@@ -198,6 +198,10 @@ impl App {
                     *image.image.borrow_mut() = Some((path, shown.original));
                     app.show_image(&image, None);
                 }
+                // An SVG of HTML alone, which [`look::show`] fails as not supported.
+                Some(Err(e)) if look::svg(&path) && e.matches(gio::IOErrorEnum::NotSupported) => {
+                    app.open_html_svg(&image)
+                }
                 // A file that never showed says why in its tab, as one that never arrived does;
                 // one that did keeps its last contents up.
                 Some(Err(e)) if picture.paintable().is_none() => {
@@ -207,6 +211,25 @@ impl App {
                 None => app.cannot("reload", "the image worker stopped"),
             }
         });
+    }
+
+    /// An SVG of HTML alone, which accent draws nothing of ([`look::html_only`]): its text in a
+    /// text tab in the image tab's place, as a preview where that was one, and a toast says why.
+    fn open_html_svg(self: &Rc<Self>, image: &doc::Viewer) {
+        let (key, page) = (image.key(), image.page.clone());
+        let how = match self.pane_of(&page).and_then(|pane| pane.preview()) {
+            Some(preview) if preview == page => Opened::Preview,
+            _ => Opened::Kept,
+        };
+        self.select_survivor(&page);
+        self.forget_page(&page);
+        self.close_page(&page);
+        self.pending.as_text(&key);
+        self.open_as(&key, how);
+        let name = doc::file_name(&key);
+        self.toast(&format!(
+            "{name} holds HTML, which Accent does not draw, so it opened as text"
+        ));
     }
 
     /// Offer Invert Image Colours over an image alone, checked while it is inverted, and Copy

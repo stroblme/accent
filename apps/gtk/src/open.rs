@@ -122,7 +122,11 @@ impl App {
             self.reveal_page(&page);
             return self.focus_picked(&page, how);
         }
-        let kind = doc::kind_of(&key);
+        let kind = match doc::kind_of(&key) {
+            // An SVG of HTML alone, opened again as the text it is ([`App::open_html_svg`]).
+            Kind::Image if self.pending.wants_text(&key) => Kind::Text,
+            kind => kind,
+        };
         // Only text becomes a `Tab`, so anything else has nothing for a waiting closure to run on.
         if !matches!(kind, Kind::Note | Kind::Text) {
             self.drop_awaiting(&key, "not a text file");

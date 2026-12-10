@@ -106,6 +106,11 @@ impl Pending {
         self.as_text.borrow_mut().remove(key)
     }
 
+    /// Whether Open as Text stands for `key`, left for its read to take.
+    pub fn wants_text(&self, key: &str) -> bool {
+        self.as_text.borrow().contains(key)
+    }
+
     pub fn take_in_accent(&self, key: &str) -> bool {
         self.in_accent.borrow_mut().remove(key)
     }

@@ -261,16 +261,18 @@ fn show_svg(
     scale: i32,
     zoom: f64,
 ) -> Result<Shown, glib::Error> {
+    let (text, _) = gio::File::for_path(path).load_bytes(gio::Cancellable::NONE)?;
+    if html_only(&text) {
+        let why = "it holds HTML, which Accent does not draw";
+        return Err(glib::Error::new(gio::IOErrorEnum::NotSupported, why));
+    }
     let recoloured = look
         .palette(true, inverted)
-        .and_then(|page| svg_filtered(path, page, look.fills(page)))
-        .and_then(|svg| rasterise(&svg, scale, zoom).ok());
+        .and_then(|page| filtered(std::str::from_utf8(&text).ok()?, page, look.fills(page)))
+        .and_then(|svg| rasterise(svg.as_bytes(), scale, zoom).ok());
     let (texture, size) = match recoloured {
         Some(drawn) => drawn,
-        None => {
-            let (text, _) = gio::File::for_path(path).load_bytes(gio::Cancellable::NONE)?;
-            rasterise(&text, scale, zoom)?
-        }
+        None => rasterise(&text, scale, zoom)?,
     };
     Ok(Shown {
         original: None,
@@ -278,6 +280,22 @@ fn show_svg(
         size: Some(size),
         frames: Vec::new(),
     })
+}
+
+/// Whether the SVG `text` is HTML in a `<foreignObject>` and nothing else librsvg draws, which
+/// only a browser engine renders. librsvg skips the HTML, so asking it what ink the document has
+/// tells the two apart: an SVG that draws something besides keeps its picture, and an empty one
+/// without HTML stays an empty picture.
+pub(crate) fn html_only(text: &[u8]) -> bool {
+    use librsvg_rebind::prelude::*;
+    let html = text.windows(14).any(|w| w == b"<foreignObject");
+    let ink = || {
+        let handle = librsvg_rebind::Handle::from_data(text).ok()?;
+        let viewport = librsvg_rebind::Rectangle::new(0.0, 0.0, 100.0, 100.0);
+        let (ink, _) = handle.geometry_for_layer(None, &viewport).ok()?;
+        Some(ink.width() > 0.0 && ink.height() > 0.0)
+    };
+    html && ink() == Some(false)
 }
 
 /// SVG zoom budget: 16 megapixels or 64 MB. Beyond it, enlarge the existing render.
@@ -903,6 +921,22 @@ pub(crate) mod tests {
     const DARK: Page = ([29, 29, 32], [235, 235, 235]);
     const CREAM: Page = ([253, 246, 227], [101, 123, 131]);
     const NIGHT: Page = ([0, 43, 54], [131, 148, 150]);
+
+    /// An SVG whose drawing is HTML alone is told from one that draws besides, and from an empty
+    /// one without HTML.
+    #[test]
+    fn an_svg_of_html_alone_is_known() {
+        let svg = |body: &str| {
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><style>p {{ color: red; }}</style>{body}</svg>"
+            )
+        };
+        let html = "<foreignObject width=\"100%\" height=\"100%\"><body xmlns=\"http://www.w3.org/1999/xhtml\"><p>hi</p><svg><rect width=\"9\" height=\"9\"/></svg></body></foreignObject>";
+        assert!(html_only(svg(html).as_bytes()));
+        let drawn = format!("<rect width=\"8\" height=\"8\"/>{html}");
+        assert!(!html_only(svg(&drawn).as_bytes()));
+        assert!(!html_only(svg("").as_bytes()));
+    }
 
     /// Verify document recolouring, opposite-half inversion and transparent-paper filling.
     /// Only pages differing from the window background fill transparent areas.
