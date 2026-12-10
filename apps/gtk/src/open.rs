@@ -123,8 +123,8 @@ impl App {
             return self.focus_picked(&page, how);
         }
         let kind = match doc::kind_of(&key) {
-            // An SVG of HTML alone, opened again as the text it is ([`App::open_html_svg`]).
-            Kind::Image if self.pending.wants_text(&key) => Kind::Text,
+            // An SVG or a diagram asked for as the text it is ([`App::open_as_text`]).
+            Kind::Image | Kind::Diagram if self.pending.wants_text(&key) => Kind::Text,
             kind => kind,
         };
         // Only text becomes a `Tab`, so anything else has nothing for a waiting closure to run on.
@@ -163,10 +163,41 @@ impl App {
     pub(crate) fn read(self: &Rc<Self>, key: &str, path: &Path, how: Opened) {
         match doc::kind_of(key) {
             Kind::Note => self.open_text(key, path, Flavour::Note(Syntax::Markdown), how),
-            Kind::Diagram => self.open_diagram(key, path, how),
+            Kind::Diagram if !self.pending.wants_text(key) => self.open_diagram(key, path, how),
             // Read as text first, whose bytes say whether it reads as a notebook.
             _ => self.open_text(key, path, flavour_of(key), how),
         }
+    }
+
+    /// Open as Text: the document in front, or the one the tab menu was opened on, shown as the
+    /// text it is drawn from in a text tab in its place, its edits written first.
+    pub(crate) fn open_as_text(self: &Rc<Self>) {
+        let page = (self.menu_page.borrow().clone()).or_else(|| self.tabs().selected_page());
+        let Some(doc) = page.and_then(|page| self.doc_for_page(&page)) else {
+            return;
+        };
+        let saved = match &doc {
+            Doc::Notebook(tab) => self.flush_model(tab),
+            Doc::Diagram(tab) => self.flush_model(tab),
+            _ => Ok(()),
+        };
+        if let Err(e) = saved {
+            return self.cannot("save", e);
+        }
+        self.reopen_as_text(&doc.key(), doc.page());
+    }
+
+    /// Close `page` and open `key` as text in its place, as a preview where that was one.
+    pub(crate) fn reopen_as_text(self: &Rc<Self>, key: &str, page: &adw::TabPage) {
+        let how = match self.pane_of(page).and_then(|pane| pane.preview()) {
+            Some(preview) if preview == *page => Opened::Preview,
+            _ => Opened::Kept,
+        };
+        self.select_survivor(page);
+        self.forget_page(page);
+        self.close_page(page);
+        self.pending.as_text(key);
+        self.open_as(key, how);
     }
 
     /// Read a held tab's file again, after its read failed: its Retry, its file opened again, or
@@ -458,9 +489,13 @@ impl App {
             }
             Err(e) => return self.read_failed(key, e),
         };
-        // An `.xml` that draw.io wrote is a diagram, whatever its name says: known by its bytes.
-        // A search hit in it waits for the diagram instead of the text tab it asked for.
-        if doc::host_file_path(key).is_none() && accent_core::path::holds_diagram(key, &text.text) {
+        // An `.xml` that draw.io wrote is a diagram, whatever its name says: known by its bytes,
+        // unless the reader asked for its text. A search hit in it waits for the diagram instead
+        // of the text tab it asked for.
+        if doc::host_file_path(key).is_none()
+            && !as_text
+            && accent_core::path::holds_diagram(key, &text.text)
+        {
             if let Some(what) = self.pending.retarget(key) {
                 self.cannot(&what, "a diagram, not a text file");
             }
@@ -1645,6 +1680,16 @@ pub(crate) fn text_flavour(key: &str) -> Option<Flavour> {
         Kind::Note => Some(Flavour::Note(Syntax::Markdown)),
         Kind::Text => Some(flavour_of(key)),
         Kind::Image | Kind::Pdf | Kind::Diagram | Kind::Notebook => None,
+    }
+}
+
+/// Whether `doc` is drawn from text it can show instead (Open as Text): a notebook, a diagram or
+/// an SVG.
+pub(crate) fn has_text_form(doc: &Doc) -> bool {
+    match doc {
+        Doc::Notebook(_) | Doc::Diagram(_) => true,
+        Doc::Image(image) => look::svg(Path::new(&image.key())),
+        _ => false,
     }
 }
 

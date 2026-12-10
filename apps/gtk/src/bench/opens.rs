@@ -9,11 +9,12 @@ use super::*;
 /// prints what was said, whether the work ran, how much still waits and what tab the file has.
 /// Then a note looked at, asked for work, opened again and double-clicked, all before its read
 /// lands, and the unreadable one once it is a note: each lands once, kept only where the double
-/// click still stood. Open as Text and Open in Accent's Editor are asked along with each open,
-/// again of the note once it is open, and of a plain `.py` a search hit opens, and `once` says
+/// click still stood. Open as Text and Open in Accent's Editor are asked along with each open
+/// (Open as Text not of the diagram, which it would show as text), again of the note once it is
+/// open, and of a plain `.py` a search hit opens, and `once` says
 /// whether they still stand after it: they go with the open they were asked of, so a notebook
-/// that could not be read when Open as Text asked opens as a notebook next time. Writes its files
-/// into the vault root.
+/// that could not be read when Open as Text asked opens as a notebook next time. Then the command
+/// Open as Text on an SVG and a diagram. Writes its files into the vault root.
 pub(super) fn bench_opens(app: &Rc<App>) {
     let app = app.clone();
     glib::spawn_future_local(async move {
@@ -26,6 +27,11 @@ pub(super) fn bench_opens(app: &Rc<App>) {
             && write("opens-diagram.xml", diagram)
             && write("opens-note.md", b"# Note\n")
             && write("opens-plain.py", b"x = 1\n")
+            && write("opens-flow.drawio", diagram)
+            && write(
+                "opens-figure.svg",
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"/>",
+            )
             && std::fs::create_dir(root.join("opens-unread.ipynb")).is_ok();
         if !wrote {
             println!("bench opens wrote=false");
@@ -42,7 +48,10 @@ pub(super) fn bench_opens(app: &Rc<App>) {
             if case == "unreadable" {
                 app.pending.keep(rel);
             }
-            app.pending.as_text(rel);
+            // Not of the diagram, which it would open as text.
+            if case != "diagram" {
+                app.pending.as_text(rel);
+            }
             app.pending.in_accent(rel);
             let ran = Rc::new(Cell::new(false));
             let runs = ran.clone();
@@ -116,6 +125,20 @@ pub(super) fn bench_opens(app: &Rc<App>) {
         until("opens", "as_text_next", 5000, || read_in(&app, notebook)).await;
         let tab = super::terminal_editor::kind_of(&app, notebook);
         println!("bench opens as_text_next tab={tab}");
+        // Open as Text on an SVG and a diagram in front: a text tab in its place, which the
+        // session remembers.
+        for rel in ["opens-figure.svg", "opens-flow.drawio"] {
+            app.open_path(rel);
+            until("opens", rel, 5000, || read_in(&app, rel)).await;
+            let from = super::terminal_editor::kind_of(&app, rel);
+            let _ = WidgetExt::activate_action(&app.window, "win.open-as-text", None);
+            until("opens", "open_as_text", 5000, || {
+                matches!(app.doc_for(rel), Some(Doc::Text(_)))
+            })
+            .await;
+            let kept = app.current_session().as_text.iter().any(|key| key == rel);
+            println!("bench opens open_as_text {rel} from={from} kept={kept}");
+        }
         let unread = root.join("opens-unread.md");
         let _ = std::fs::remove_dir(&unread).and_then(|()| std::fs::write(&unread, "# Read\n"));
         app.open_preview("opens-unread.md");

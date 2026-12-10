@@ -819,7 +819,7 @@ async fn text_drill(app: &Rc<App>, ipynb: &str) {
     if let Some(doc) = app.doc_for(ipynb) {
         app.reveal_page(doc.page());
     }
-    let _ = WidgetExt::activate_action(&app.window, "win.notebook-open-text", None);
+    let _ = WidgetExt::activate_action(&app.window, "win.open-as-text", None);
     let mut as_text = false;
     for _ in 0..100 {
         glib::timeout_future(Duration::from_millis(20)).await;

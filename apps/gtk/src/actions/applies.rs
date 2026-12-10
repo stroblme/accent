@@ -79,6 +79,8 @@ pub struct Context {
     pub python: bool,
     /// The shell in front can be shared with MCP: `Some(shared)`.
     pub shared: Option<bool>,
+    /// The document is drawn from text it can show instead: Open as Text.
+    pub textual: bool,
     /// The tab is a terminal editor's, and on a note, which Toggle Preview renders.
     pub editor: bool,
     pub editor_note: bool,
@@ -237,6 +239,7 @@ pub fn applies(action: &str, cx: &Context) -> bool {
         "win.terminal-share" => front == Some(Terminal) && cx.shared == Some(false),
         "win.terminal-revoke" => front == Some(Terminal) && cx.shared == Some(true),
         "win.open-in-accent" => cx.editor,
+        "win.open-as-text" => cx.textual,
         "win.pdf-draw" => pdf || diagram,
         a if a.starts_with("win.pdf-") => pdf,
         a if a.starts_with("win.diagram-") => diagram,

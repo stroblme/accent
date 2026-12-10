@@ -216,16 +216,8 @@ impl App {
     /// An SVG of HTML alone, which accent draws nothing of ([`look::html_only`]): its text in a
     /// text tab in the image tab's place, as a preview where that was one, and a toast says why.
     fn open_html_svg(self: &Rc<Self>, image: &doc::Viewer) {
-        let (key, page) = (image.key(), image.page.clone());
-        let how = match self.pane_of(&page).and_then(|pane| pane.preview()) {
-            Some(preview) if preview == page => Opened::Preview,
-            _ => Opened::Kept,
-        };
-        self.select_survivor(&page);
-        self.forget_page(&page);
-        self.close_page(&page);
-        self.pending.as_text(&key);
-        self.open_as(&key, how);
+        let key = image.key();
+        self.reopen_as_text(&key, &image.page);
         let name = doc::file_name(&key);
         self.toast(&format!(
             "{name} holds HTML, which Accent does not draw, so it opened as text"

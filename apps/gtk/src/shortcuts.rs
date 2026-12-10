@@ -126,7 +126,7 @@ fn section(action: &str) -> Option<&'static str> {
         "fullscreen" | "preferences" | "shortcuts" | "menu" | "about" => "Window",
         "copy-name" | "copy-relative-path" | "copy-absolute-path" | "show-in-files"
         | "reveal-in-sidebar" | "move-to-new-window" | "pin-tab" | "unpin-tab"
-        | "open-in-accent" => "Tab menu",
+        | "open-in-accent" | "open-as-text" => "Tab menu",
         "next-tab" | "previous-tab" | "close-pane-tabs" => "Tabs and panes",
         _ if starts(&["split-", "move-tab-", "divider-"]) => "Tabs and panes",
         _ => return None,

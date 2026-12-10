@@ -171,8 +171,8 @@ pub struct Session {
     /// The keys of the pinned tabs. Which pane each is in, and where, is the layout's: a pinned
     /// tab is always ahead of the others in its pane's `tabs`.
     pub pinned: Vec<String>,
-    /// The open tabs that show the text of a file its name opens as something else, an SVG of
-    /// HTML alone, so they come back as text.
+    /// The open tabs that show the text of a file its name opens as something else (Open as
+    /// Text, or an SVG of HTML alone), so they come back as text.
     pub as_text: Vec<String>,
     /// The diagrams whose pictures on the web may be downloaded, by vault-relative path: the
     /// reader said Load on the diagram's banner. Kept here, never in the diagram.

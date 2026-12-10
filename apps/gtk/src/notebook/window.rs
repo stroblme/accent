@@ -227,24 +227,9 @@ impl App {
             "notebook-shut-down" => self.shut_down_kernel(&tab),
             "notebook-clear-outputs" => tab.clear_outputs(false),
             "notebook-clear-all-outputs" => tab.clear_outputs(true),
-            "notebook-open-text" => self.open_notebook_as_text(&tab),
             _ => return false,
         }
         true
-    }
-
-    /// Open as Text: the notebook's edits written, its tab closed, and the file opened as text.
-    fn open_notebook_as_text(self: &Rc<Self>, tab: &Rc<NotebookTab>) {
-        if let Err(e) = self.flush_model(tab) {
-            return self.cannot("save", e);
-        }
-        let key = tab.key();
-        let page = tab.page.clone();
-        self.select_survivor(&page);
-        self.forget_page(&page);
-        self.close_page(&page);
-        self.pending.as_text(&key);
-        self.open_path(&key);
     }
 }
 

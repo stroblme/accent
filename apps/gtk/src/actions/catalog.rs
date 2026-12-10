@@ -424,7 +424,7 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.notebook-shut-down", "Shut Down Kernel", &[]),
     ("win.notebook-clear-outputs", "Clear Outputs", &[]),
     ("win.notebook-clear-all-outputs", "Clear All Outputs", &[]),
-    ("win.notebook-open-text", "Open as Text", &[]),
+    ("win.open-as-text", "Open as Text", &[]),
     ("win.open-in-accent", "Open in Accent's Editor", &[]),
     ("win.python-environment", "Select Python Environment", &[]),
     ("win.view-mode", "Toggle Preview", &["<Primary>m"]),
@@ -603,7 +603,7 @@ mod tests {
         };
         let pinned = TabMenu {
             pinned: true,
-            view: Some("win.notebook-open-text"),
+            view: Some("win.open-as-text"),
             ..TabMenu::default()
         };
         for tab in [loose, pinned] {

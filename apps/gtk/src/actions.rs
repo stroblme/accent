@@ -108,6 +108,7 @@ impl App {
                 .as_ref()
                 .and_then(Doc::terminal)
                 .and_then(|t| t.share_state()),
+            textual: doc.as_ref().is_some_and(open::has_text_form),
             editor: (doc.as_ref().and_then(Doc::terminal)).is_some_and(|t| t.edits().is_some()),
             editor_note: matches!(
                 doc.as_ref().and_then(rendered::Note::of),
@@ -273,6 +274,7 @@ impl App {
                 }
             },
             "open-in-accent" => self.editor_tab_in_accent(),
+            "open-as-text" => self.open_as_text(),
             "close-tab" => {
                 if let Some(page) = self.tabs().selected_page() {
                     self.tabs().close_page(&page);
@@ -1400,7 +1402,7 @@ pub struct TabMenu {
     pub movable: bool,
     /// Unpin Tab rather than Pin Tab.
     pub pinned: bool,
-    /// A view of the document's own, as a notebook's Open as Text.
+    /// A view of the document's own, as Open as Text.
     pub view: Option<&'static str>,
     pub file: TabFile,
 }

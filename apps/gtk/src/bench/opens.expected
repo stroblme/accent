@@ -7,4 +7,6 @@ bench opens again once=(false, false)
 bench opens hit tab=text once=(false, false)
 bench opens as_text said=[] once=(false, false)
 bench opens as_text_next tab=notebook
+bench opens open_as_text opens-figure.svg from=image kept=true
+bench opens open_as_text opens-flow.drawio from=diagram kept=true
 bench opens readable tabs=1 preview=Some(false)

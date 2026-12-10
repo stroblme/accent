@@ -39,7 +39,7 @@ pub struct Pending {
     reveals: RefCell<HashMap<String, Reveal>>,
     /// Double clicks in the Files tree whose second press came before the tab did.
     keeps: RefCell<HashSet<String>>,
-    /// Notebooks the reader asked to open as text (Open as Text).
+    /// Files the reader asked to open as text (Open as Text).
     as_text: RefCell<HashSet<String>>,
     /// Files to open in accent's own editor once rather than the terminal editor picked (Open in
     /// Accent's Editor, or an editor the shell did not find).
