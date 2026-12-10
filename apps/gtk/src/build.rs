@@ -1500,6 +1500,9 @@ fn install_chrome_css() {
         // stops 6 px short of the pane's sides, so it never runs into the sidebar's line or a
         // split's divider. A scroller's line is an inset shadow, which a transparent border moves
         // in; a popover's lines are the popover's own.
+        // The `magnifier` rule: GTK's text views and entries clip their touch loupe to its own
+        // corners, which libadwaita leaves square inside the popover's 15 px ones (ISSUES.md,
+        // libadwaita), so they get its radius less its 8 px padding until libadwaita sets one.
         provider.load_from_string(&format!(
             "{fade}.chrome-hidden {{ opacity: 0; }} \
              .chrome-away {{ opacity: {away}; }} \
@@ -1627,6 +1630,7 @@ fn install_chrome_css() {
              textview border gutter {{ background-color: var(--view-bg-color); }} \
              popover.accent-hover {{ font: inherit; }} \
              popover.accent-hover > contents {{ padding: {hover_y}px {hover_x}px; }} \
+             popover.magnifier > contents > magnifier {{ border-radius: 7px; }} \
              popover.accent-completion > contents {{ padding: {inset}px; min-width: 240px; }} \
              popover.accent-completion listview {{ background: none; }} \
              popover.accent-completion listview > row {{ margin: 0; min-height: {text}px; \
