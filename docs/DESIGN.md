@@ -2776,9 +2776,11 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   Leaving gives the keyboard back to the document in front.
 - `L` puts a laser pointer over whatever is presented and takes it away again, as leaving presentation does, Xournal++'s laser highlighter (user decision 2026-11-18).
   A press and drag draws a translucent red stroke 12 px wide over the pane and never on the document, which meanwhile neither selects, follows a link nor moves its page, though the wheel and the keys still read it.
+  The stroke is drawn smooth as it goes, since it mostly circles or underlines something: points closer than half its width to the last one kept are dropped as the hand's tremor, and the rest have their corners cut twice (Chaikin), so the freehand shape stays and is never snapped to a figure.
   The press still gives what is presented the keyboard, as a click on it does, from wherever the find bar, a menu or the sidebar left it.
   The pointer meanwhile is the dot a press leaves, as wide and as red as a stroke, in place of whatever cursor the document would show (user decision 2026-11-25).
   It goes once the pointer has rested three seconds, as PowerPoint's Automatic pointer does, and comes back with the next move or press, a key being neither.
+  Moved without a press, the dot draws a comet's tail behind it as Google Slides' laser does, the way it went over the last 150 ms tapering to nothing, so a fast move leaves a long tail and a still pointer none, and a press draws no tail.
   The strokes stay half a second after the last one ends before they fade out together, unless a press brings them all back first.
   Where the keyboard types the letter, in a presented shell or source file, the find bar or a dialog, `L` types it and the palette's Laser Pointer or the status bar's toggle puts the pointer up instead.
 - It does not resize the window: fullscreen stays `F11`'s, so the two compose.
@@ -2947,6 +2949,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - The graph's pictures crossfade over 150 ms, eased out as the rest, since the pointer brings a new one at every node it crosses (Graph, user decision 2026-11-22).
 - Focus mode fades as the chrome's CSS transition does, over 250 ms of `ease`, its line fade and a notebook's outputs eased the same (Chrome auto-hide); Reveal in Sidebar's outline holds a second and fades over two.
 - The laser pointer's strokes keep Xournal++'s timing instead, holding half a second and fading over another half at an even pace, and with animations off they go at the end of the hold (Views).
+  Its dot's tail is redrawn each frame only while it shows, and with animations off there is none.
 - `gtk-enable-animations` off stops all of it, read as each motion starts, so a change to it holds at once: libadwaita's and GTK's animations skip to their end, GTK runs no stylesheet transition, and our own ramps check it themselves; the outline then holds the three seconds and goes at once.
   The other timings we own are debounces, which keep the main loop free.
 - A mouse wheel's notch eases over 200 ms, ease-out cubic, as GTK eases a page key or a scrollbar press (`widgets::smooth_wheel`): GTK moves a notch's whole step at once, which reads as a stutter over text.
@@ -2992,6 +2995,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 | Reveal in Sidebar's outline holds, then fades | 1 s, then 2 s | `tree/mod.rs::FLASH_HOLD`, `FLASH_FADE_MS` |
 | The laser pointer's strokes hold, then fade | 500 ms, then 510 ms | `laser.rs::HOLD`, `FADE_MS` |
 | The laser pointer's dot once the pointer rests | 3 s | `laser.rs::IDLE` |
+| The laser pointer's tail reaches back | 150 ms | `laser.rs::TRAIL` |
 
 ## Material 3 mapping
 

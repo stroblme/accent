@@ -348,7 +348,8 @@ const LINKED: &str = r#"<mxfile host="accent">
 /// and `laser.py` into a scratch vault, then presents the diagram, the PDF and the note in turn
 /// and puts the laser pointer up over each with a real `L` (DESIGN.md, Views). A drag across the middle prints the strokes while the
 /// button is down (`<kind> drawing`), just after it is let go (`held`), into the fade (`fading`),
-/// as a press there brings them back (`again`) and once they are gone (`gone`), then whether what
+/// as a press there brings them back (`again`) and once they are gone (`gone`), the tail a sweep
+/// without a press leaves ([`trail`]), then whether what
 /// is presented stayed as it was (`kept`) and that `L` takes the pointer away (`off`), and the
 /// cursor at the pointer as `L` puts it up, after the drag and once it is away (`cursor`), over
 /// the PDF gone once the pointer rests, through keys too, and back with a move (`idle`); the
@@ -776,6 +777,7 @@ async fn stroke(app: &Rc<App>, kind: &str) {
     super::git::xtest_now(&path).await;
     glib::timeout_future(Duration::from_millis(100)).await;
     moment(app, kind, "drawing", Some(plain)).await;
+    let drawing = app.laser.get().map_or(0, |laser| laser.trail().1);
     // The release, the 510 ms fade that begins 500 ms after it, and a press into the fade, the
     // moments between read off the laser as it hears them. The fade is held where it was seen
     // to begin, so the press lands in it however long the press takes to come under load.
@@ -804,6 +806,7 @@ async fn stroke(app: &Rc<App>, kind: &str) {
     };
     until("laser", "gone", 10_000, gone).await;
     moment(app, kind, "gone", Some(plain)).await;
+    trail(app, kind, drawing, x, y).await;
     let after = presented(app);
     println!("bench laser {kind} kept={} {after}", after == before);
     let moved = shown_cursor(app);
@@ -825,6 +828,70 @@ async fn stroke(app: &Rc<App>, kind: &str) {
         super::git::xtest(&format!("move {x} {y}; down; up")).await;
         println!("bench laser {kind} clicked {}", presented(app));
     }
+}
+
+/// The pointer swept across the middle without a press, the tail behind it timed, then left
+/// still: whether a press drew a tail (`drawing=`, the points it held at `drawing`), whether the
+/// sweep left one and whether its tick stopped once the pointer was still. The detail line has
+/// the tail's layer drawn alone and the window's frame intervals during the sweep. With
+/// `ACCENT_BENCH_SHOTS` set, the window with the tail goes to `laser-<kind>-trail.png` there.
+async fn trail(app: &Rc<App>, kind: &str, drawing: usize, x: f64, y: f64) {
+    let Some(laser) = app.laser.get() else {
+        return println!("bench laser {kind} trail none");
+    };
+    laser.trail();
+    let frames: Rc<RefCell<Vec<i64>>> = Rc::default();
+    let tick = app.window.add_tick_callback({
+        let frames = frames.clone();
+        move |_, clock| {
+            frames.borrow_mut().push(clock.frame_time());
+            glib::ControlFlow::Continue
+        }
+    });
+    let steps: Vec<String> = (0..=24)
+        .map(|i| format!("move {} {y}; sleep 0.016", x + 150.0 - f64::from(i) * 12.5))
+        .collect();
+    let steps = steps.join("; ");
+    let sweep = glib::spawn_future_local(async move { super::git::xtest_now(&steps).await });
+    let peak = Cell::new(0);
+    let points = || {
+        let (most, now, _) = laser.trail();
+        peak.set(peak.get().max(most));
+        now
+    };
+    let shown = until_every("laser", "trail", 5_000, 5, First::Look, || points() > 1).await;
+    // Timed and shown once the tail is some frames long, if the sweep gets that far in time.
+    for _ in 0..40 {
+        if points() >= 6 {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(5)).await;
+    }
+    let paint = app.window.renderer().and_then(|r| laser.paint_trail(&r));
+    if let Ok(dir) = std::env::var("ACCENT_BENCH_SHOTS") {
+        let shot = Path::new(&dir).join(format!("laser-{kind}-trail.png"));
+        super::minimap::window_png(&app.window, &shot);
+    }
+    let _ = sweep.await;
+    let peak = peak.get().max(laser.trail().0);
+    let stopped = until("laser", "still", 3_000, || !laser.trail().2).await;
+    tick.remove();
+    let frames = frames.borrow();
+    let mut gaps: Vec<i64> = frames.windows(2).map(|w| w[1] - w[0]).collect();
+    gaps.sort_unstable();
+    let ms = |us: Option<&i64>| us.map_or(0.0, |us| *us as f64 / 1000.0);
+    println!(
+        "bench laser {kind} trail drawing={drawing} moved={} stopped={}",
+        shown.is_some(),
+        stopped.is_some()
+    );
+    println!(
+        "bench laser detail {kind} trail peak={peak} paint_us={paint:?} frames={} \
+         frame_ms_median={:.1} frame_ms_max={:.1}",
+        frames.len(),
+        ms(gaps.get(gaps.len() / 2)),
+        ms(gaps.last())
+    );
 }
 
 /// What GTK shows at the pointer, the cursor of the deepest widget under it that sets one: `dot`

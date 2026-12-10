@@ -4,8 +4,10 @@
 //! in its own coordinates, so no document view knows of them and a scroll leaves them where they
 //! were drawn. The pointer meanwhile is the dot a press leaves, which the laser keeps on whatever
 //! lies under it, so no view knows of that either, and which goes while the pointer rests.
+//! Moved without a press, the dot trails a comet's tail, its way over the last [`TRAIL`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -27,6 +29,11 @@ const FADE_MS: u32 = 510;
 /// How long the pointer rests before its dot goes, as PowerPoint's Automatic pointer hides after
 /// three seconds without a move. A key is no move, so paging leaves it gone.
 pub(crate) const IDLE: Duration = Duration::from_secs(3);
+/// How far back the tail behind a moving dot reaches, so a fast move leaves a long tail, a slow
+/// one a short tail and a still pointer none.
+const TRAIL: Duration = Duration::from_millis(150);
+/// How far apart a stroke's points are kept as it is drawn: a hand's tremor within it is dropped.
+const STEP: f32 = WIDTH / 2.0;
 
 /// The strokes and what draws them: the presses on the document area they lie over, and the
 /// moves there that show its dot.
@@ -56,7 +63,16 @@ impl Laser {
         let painter: Painter = glib::Object::builder()
             .property("can-target", false)
             .build();
-        let target = adw::PropertyAnimationTarget::new(&painter, "opacity");
+        painter.imp().strength.set(1.0);
+        // The strokes' strength alone, so a tail drawn meanwhile keeps its own.
+        let target = adw::CallbackAnimationTarget::new(glib::clone!(
+            #[weak]
+            painter,
+            move |strength| {
+                painter.imp().strength.set(strength);
+                painter.queue_draw();
+            }
+        ));
         let fade = adw::TimedAnimation::new(&painter, 1.0, 0.0, FADE_MS, target);
         fade.set_easing(adw::Easing::Linear);
         // Played out, or skipped to its end with animations off: the strokes are gone, and the
@@ -66,7 +82,7 @@ impl Laser {
             painter,
             move |_| {
                 painter.imp().strokes.take();
-                painter.set_opacity(1.0);
+                painter.imp().strength.set(1.0);
                 painter.queue_draw();
             }
         ));
@@ -95,6 +111,10 @@ impl Laser {
             if let (Some(laser), Some(area)) = (weak.upgrade(), motion.widget()) {
                 laser.stir();
                 laser.cover(&area, x, y);
+                // A press draws a stroke and leaves no tail.
+                if !laser.drag.is_active() {
+                    laser.painter.trail(x, y);
+                }
             }
         });
         let weak = Rc::downgrade(&laser);
@@ -164,6 +184,7 @@ impl Laser {
         self.hold.cancel();
         self.fade.reset();
         self.painter.imp().strokes.take();
+        self.painter.drop_trail();
     }
 
     /// Show the dot on each widget from the one at `(x, y)` up to `area`, the area too. GTK shows
@@ -236,7 +257,8 @@ impl Laser {
     fn begin(&self, x: f64, y: f64) {
         self.hold.cancel();
         self.fade.reset();
-        let point = graphene::Point::new(x as f32, y as f32);
+        self.painter.drop_trail();
+        let point = [x as f32, y as f32];
         self.painter.imp().strokes.borrow_mut().push(vec![point]);
         self.painter.queue_draw();
     }
@@ -257,7 +279,27 @@ impl Laser {
     /// How strong the strokes are drawn, for a drill: 1 until they fade.
     #[cfg(feature = "bench")]
     pub fn strength(&self) -> f64 {
-        self.painter.opacity()
+        self.painter.imp().strength.get()
+    }
+
+    /// The most points the tail has held since this was last asked, how many it holds now and
+    /// whether its tick still runs, for a drill.
+    #[cfg(feature = "bench")]
+    pub fn trail(&self) -> (usize, usize, bool) {
+        let imp = self.painter.imp();
+        let ticking = imp.tick.borrow().is_some();
+        (imp.peak.take(), imp.trail.borrow().len(), ticking)
+    }
+
+    /// The tail's layer drawn on its own, in microseconds, for a drill timing what it costs.
+    #[cfg(feature = "bench")]
+    pub fn paint_trail(&self, renderer: &gsk::Renderer) -> Option<u128> {
+        let snapshot = gtk::Snapshot::new();
+        self.painter.imp().snapshot_trail(&snapshot);
+        let node = snapshot.to_node()?;
+        let start = std::time::Instant::now();
+        renderer.render_texture(&node, None);
+        Some(start.elapsed().as_micros())
     }
 
     /// Hold the fade where it is, for a drill that presses into it at its own pace.
@@ -343,12 +385,99 @@ pub fn is_key(key: gdk::Key, state: gdk::ModifierType) -> bool {
         )
 }
 
+/// `points` with a hand's tremor taken out and their corners rounded, the freehand shape kept:
+/// each point closer than [`STEP`] to the last kept is dropped, the last of all kept so the
+/// stroke still ends under the pointer, and the rest cut at their corners twice (Chaikin).
+fn smooth(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let Some((&first, rest)) = points.split_first() else {
+        return Vec::new();
+    };
+    let mut kept = vec![first];
+    for &[x, y] in rest {
+        let [kx, ky] = kept[kept.len() - 1];
+        if (x - kx).hypot(y - ky) >= STEP {
+            kept.push([x, y]);
+        }
+    }
+    if let Some(&last) = points.last().filter(|last| kept.last() != Some(last)) {
+        kept.push(last);
+    }
+    chaikin(&chaikin(&kept))
+}
+
+/// One pass of Chaikin's corner cutting, its ends kept: each segment gives the points a quarter
+/// and three quarters along it. The tail cuts its widths along with its corners.
+fn chaikin<const N: usize>(points: &[[f32; N]]) -> Vec<[f32; N]> {
+    let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+        return Vec::new();
+    };
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let mix =
+        |a: &[f32; N], b: &[f32; N], t: f32| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t);
+    let last_pair = points.len() - 2;
+    let mut cut = vec![first];
+    for (i, pair) in points.windows(2).enumerate() {
+        if i > 0 {
+            cut.push(mix(&pair[0], &pair[1], 0.25));
+        }
+        if i < last_pair {
+            cut.push(mix(&pair[0], &pair[1], 0.75));
+        }
+    }
+    cut.push(last);
+    cut
+}
+
 impl Painter {
     /// The stroke being drawn on to `(x, y)`.
     fn extend(&self, x: f64, y: f64) {
         if let Some(stroke) = self.imp().strokes.borrow_mut().last_mut() {
-            stroke.push(graphene::Point::new(x as f32, y as f32));
+            stroke.push([x as f32, y as f32]);
         }
+        self.queue_draw();
+    }
+
+    /// The dot moved to `(x, y)` without a press: the tail takes it in and is drawn each frame
+    /// until it has shrunk to nothing. With animations off there is no tail.
+    fn trail(&self, x: f64, y: f64) {
+        if !self.settings().is_gtk_enable_animations() {
+            return;
+        }
+        let imp = self.imp();
+        imp.trail
+            .borrow_mut()
+            .push_back(([x as f32, y as f32], glib::monotonic_time()));
+        #[cfg(feature = "bench")]
+        imp.peak.set(imp.peak.get().max(imp.trail.borrow().len()));
+        if imp.tick.borrow().is_some() {
+            return;
+        }
+        let tick = self.add_tick_callback(|painter, _| {
+            let imp = painter.imp();
+            let since = glib::monotonic_time() - TRAIL.as_micros() as i64;
+            let mut trail = imp.trail.borrow_mut();
+            while trail.front().is_some_and(|(_, at)| *at < since) {
+                trail.pop_front();
+            }
+            painter.queue_draw();
+            if trail.is_empty() {
+                imp.tick.take();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+        imp.tick.replace(Some(tick));
+    }
+
+    /// The tail gone at once, as a press begins a stroke or the laser goes.
+    fn drop_trail(&self) {
+        let imp = self.imp();
+        if let Some(tick) = imp.tick.take() {
+            tick.remove();
+        }
+        imp.trail.borrow_mut().clear();
         self.queue_draw();
     }
 }
@@ -359,7 +488,60 @@ mod imp {
     #[derive(Default)]
     pub struct Painter {
         /// Each stroke, the points it went through in the widget's coordinates.
-        pub strokes: RefCell<Vec<Vec<graphene::Point>>>,
+        pub strokes: RefCell<Vec<Vec<[f32; 2]>>>,
+        /// How strong the strokes are drawn, 1 until they fade.
+        pub strength: Cell<f64>,
+        /// The tail, the points the moving dot went through and when, oldest first.
+        pub trail: RefCell<VecDeque<([f32; 2], i64)>>,
+        /// The tick drawing the tail while it shows.
+        pub tick: RefCell<Option<gtk::TickCallbackId>>,
+        /// The most points the tail has held, for a drill.
+        #[cfg(feature = "bench")]
+        pub peak: Cell<usize>,
+    }
+
+    impl Painter {
+        /// The tail, one outline tapering from the dot's width at its head to nothing at its
+        /// oldest point, so it is no stronger where it crosses itself.
+        pub(super) fn snapshot_trail(&self, snapshot: &gtk::Snapshot) {
+            let now = glib::monotonic_time();
+            let span = TRAIL.as_micros() as f32;
+            let points: Vec<[f32; 3]> = self
+                .trail
+                .borrow()
+                .iter()
+                .map(|&([x, y], at)| {
+                    let age = ((now - at) as f32 / span).clamp(0.0, 1.0);
+                    [x, y, WIDTH * (1.0 - age) / 2.0]
+                })
+                .collect();
+            let points = chaikin(&chaikin(&points));
+            if points.len() < 2 {
+                return;
+            }
+            // Each point's offset to either side, across the way it goes there.
+            let side = |i: usize| {
+                let [ax, ay, _] = points[i.saturating_sub(1)];
+                let [bx, by, _] = points[(i + 1).min(points.len() - 1)];
+                let (dx, dy) = (bx - ax, by - ay);
+                let length = dx.hypot(dy).max(f32::EPSILON);
+                let half = points[i][2];
+                (-dy / length * half, dx / length * half)
+            };
+            let path = gsk::PathBuilder::new();
+            let [x, y, _] = points[0];
+            path.move_to(x, y);
+            for (i, &[x, y, _]) in points.iter().enumerate() {
+                let (sx, sy) = side(i);
+                path.line_to(x + sx, y + sy);
+            }
+            for (i, &[x, y, _]) in points.iter().enumerate().rev() {
+                let (sx, sy) = side(i);
+                path.line_to(x - sx, y - sy);
+            }
+            path.close();
+            snapshot.append_fill(&path.to_path(), gsk::FillRule::Winding, &COLOUR);
+        }
     }
 
     #[glib::object_subclass]
@@ -378,22 +560,31 @@ mod imp {
             let stroke = gsk::Stroke::new(WIDTH);
             stroke.set_line_cap(gsk::LineCap::Round);
             stroke.set_line_join(gsk::LineJoin::Round);
+            let strength = self.strength.get();
+            if strength < 1.0 {
+                snapshot.push_opacity(strength);
+            }
             for points in self.strokes.borrow().iter() {
-                let Some((first, rest)) = points.split_first() else {
+                let points = smooth(points);
+                let Some((&[x, y], rest)) = points.split_first() else {
                     continue;
                 };
                 let path = gsk::PathBuilder::new();
                 if rest.is_empty() {
-                    path.add_circle(first, WIDTH / 2.0);
+                    path.add_circle(&graphene::Point::new(x, y), WIDTH / 2.0);
                     snapshot.append_fill(&path.to_path(), gsk::FillRule::Winding, &COLOUR);
                     continue;
                 }
-                path.move_to(first.x(), first.y());
-                for point in rest {
-                    path.line_to(point.x(), point.y());
+                path.move_to(x, y);
+                for &[x, y] in rest {
+                    path.line_to(x, y);
                 }
                 snapshot.append_stroke(&path.to_path(), &stroke, &COLOUR);
             }
+            if strength < 1.0 {
+                snapshot.pop();
+            }
+            self.snapshot_trail(snapshot);
         }
     }
 }
@@ -403,4 +594,41 @@ glib::wrapper! {
     pub struct Painter(ObjectSubclass<imp::Painter>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tremor is taken out of a stroke, its ends and its shape kept, and a press without a move
+    /// stays a dot.
+    #[test]
+    fn smooth_takes_out_tremor() {
+        assert!(smooth(&[]).is_empty());
+        assert_eq!(smooth(&[[3.0, 4.0]]), vec![[3.0, 4.0]]);
+        assert_eq!(
+            smooth(&[[0.0, 0.0], [1.0, 0.0]]),
+            vec![[0.0, 0.0], [1.0, 0.0]]
+        );
+        // An underline 2 px either side of y = 0, a point every pixel.
+        let jitter = |i: usize| ((i * 7919) % 13) as f32 / 3.0 - 2.0;
+        let line: Vec<[f32; 2]> = (0..200).map(|i| [i as f32, jitter(i)]).collect();
+        let smoothed = smooth(&line);
+        assert_eq!(smoothed.first(), line.first());
+        assert_eq!(smoothed.last(), line.last());
+        let wander = |points: &[[f32; 2]]| -> f32 {
+            points.windows(2).map(|w| (w[1][1] - w[0][1]).abs()).sum()
+        };
+        assert!(wander(&smoothed) < wander(&line) / 4.0);
+        // A circle of radius 50 drawn with the same tremor stays one.
+        let circle: Vec<[f32; 2]> = (0..=300)
+            .map(|i| {
+                let (angle, r) = (i as f32 / 300.0 * std::f32::consts::TAU, 50.0 + jitter(i));
+                [r * angle.cos(), r * angle.sin()]
+            })
+            .collect();
+        for [x, y] in smooth(&circle) {
+            assert!((46.0..=52.0).contains(&x.hypot(y)), "{x} {y}");
+        }
+    }
 }

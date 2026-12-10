@@ -1134,7 +1134,7 @@ drill_wheel() {
 # Presentation's laser pointer over a presented diagram, PDF and note, put up and away by a real
 # `L`: a drag's stroke held, fading, brought back by a press and gone, the document under it
 # neither turning its page nor selecting, the pointer the laser's dot until it goes or the pointer
-# rests, which keys leave as it is, and `l` typed into the find bar and a code tab there, where
+# rests, which keys leave as it is, a tail behind the moving dot but none behind a press, and `l` typed into the find bar and a code tab there, where
 # the palette's Laser Pointer puts it up and its dot outlasts a key typed (DESIGN.md, Views).
 drill_laser() {
 	test -e "$pdfium" || { echo "SKIPPED the laser drill: no libpdfium"; return 0; }
@@ -1147,6 +1147,7 @@ drill_laser() {
 			"bench laser $kind fading strokes=1 strength=fading" \
 			"bench laser $kind again strokes=2 strength=full marked=true" \
 			"bench laser $kind gone strokes=0 strength=none marked=false" \
+			"bench laser $kind trail drawing=0 moved=true stopped=true" \
 			"bench laser $kind off on=false"
 	done
 	has "$dir/laser" \
