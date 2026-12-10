@@ -417,6 +417,12 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     /** Set and cleared on the main thread, which is where whatever was read for it is published. */
     @Volatile private var vault: Vault? = null
 
+    /**
+     * The root [vault] was opened by, as Vaults lists it: a symlinked vault's link, where the
+     * state holds the folder it leads to.
+     */
+    private var openedAs: String? = null
+
     /** The exit [leave] is holding while the reader answers, if there is one. */
     private var held: (suspend () -> Unit)? = null
 
@@ -474,9 +480,10 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Open [root] asynchronously, leaving the picker immediately and discarding superseded results.
+     * Open [root] asynchronously, leaving the picker immediately and discarding superseded results,
+     * and then [rel] in it if one is given, as a recent file asks.
      */
-    fun open(root: String) {
+    fun open(root: String, rel: String? = null) {
         shown.next()
         _state.value = VaultState(root = root, opening = true)
         _names.value = null
@@ -491,11 +498,13 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                 .onSuccess { v ->
                     release(vault)
                     vault = v
-                    recents.touch(Recents.Kind.Opened, root)
+                    recents.touch(Recents.Kind.Vaults, root)
+                    openedAs = root
                     val at = v.root()
                     _state.update { VaultState(root = at, indexing = true, order = orders.of(at)) }
                     listen()
                     refresh()
+                    rel?.let { openFile(it) }
                 }
                 .onFailure {
                     // Back to the picker, which says why.
@@ -824,6 +833,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         val swap: suspend () -> Unit = {
             if (current()) {
                 recents.touch(Recents.Kind.Notes, rel)
+                openedAs?.let { recents.touch(Recents.Kind.Files, vaultFile(it, rel)) }
                 // The buffer and the state in one step, so nothing composes a note's name over
                 // another note's text.
                 if (doc is Open) loadBuffer(doc.text)

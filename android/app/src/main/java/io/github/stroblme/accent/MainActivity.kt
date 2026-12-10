@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
     private fun keep(uri: Uri) {
         val flags = grants
         lifecycleScope.launch(Dispatchers.IO) {
-            reopenable(applicationContext, uri, flags)?.let { model.recents.touch(Recents.Kind.Opened, it) }
+            reopenable(applicationContext, uri, flags)?.let { model.recents.touch(Recents.Kind.Files, it) }
         }
     }
 

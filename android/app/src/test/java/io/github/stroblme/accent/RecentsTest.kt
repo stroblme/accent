@@ -18,15 +18,19 @@ class RecentsTest {
         assertEquals(listOf("new.md", "a.md"), fronted(listOf("a.md", "b.md"), listOf("new.md"), 2))
     }
 
-    /** The welcome screen's Recent: vaults and files in one list, last used first, to one cap. */
+    /** The welcome screen's Recent files: a vault's files and other apps' in one list, by use. */
     @Test
-    fun `vaults and files share one list in the order they were used`() {
-        val vault = "/storage/emulated/0/Notes"
+    fun `files of vaults and of other apps share one list in the order they were used`() {
+        val note = vaultFile("/storage/emulated/0/Notes", "days/2026-12-10.md")
         val file = "file:///storage/emulated/0/Download/paper.pdf"
         val kept = "content://com.google.android.apps.docs.storage/document/acc%3D1%3Bdoc%3D2"
-        val opened = fronted(fronted(listOf(vault), listOf(file), 10), listOf(kept), 10)
-        assertEquals(listOf(kept, file, vault), opened)
-        assertEquals(listOf(vault, kept), fronted(opened, listOf(vault), 2))
+        val opened = fronted(fronted(listOf(note), listOf(file), 10), listOf(kept), 10)
+        assertEquals(listOf(kept, file, note), opened)
+        assertEquals(
+            listOf("/storage/emulated/0/Notes" to "days/2026-12-10.md", null, null),
+            listOf(note, file, kept).map(::vaultFileOf),
+        )
+        val vault = "/storage/emulated/0/Notes"
         assertEquals(listOf(true, false, false), listOf(vault, file, kept).map(::isVault))
     }
 }

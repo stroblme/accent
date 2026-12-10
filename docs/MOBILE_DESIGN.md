@@ -15,12 +15,15 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 
 ### Vault picker
 
-- A centred column: the name, one line of explanation, the permission if it is missing, one button, then Recent as plain rows.
-  Recent lists the vaults and the PDFs opened from other apps together, last used first, each with a folder or a file before its name and the vault's path, or the folder the file is in, below it.
-  A file is listed only when it can be opened again, by its own path where all-files access reaches it and otherwise by a grant the sending app let Accent keep.
+- A centred column: the name, one line of explanation, the permission if it is missing, one button, then Vaults as plain rows and Recent files under them as one row that scrolls sideways.
+  Vaults lists the vaults last used first, each with a folder before its name and its path below it.
+  Recent files lists the ten files opened last, in any vault or sent by another app, each by its name with its vault's name below it, or the folder it is in, so a file opens without its vault being opened first.
+  They are plain text in the vault rows' style without a card or an icon, because a flat page has no tiles.
+  A file from another app is listed only when it can be opened again, by its own path where all-files access reaches it and otherwise by a grant the sending app let Accent keep.
   A link of the sending app's own that offers neither is listed by a path spelled out inside it, once the file there has the name and size the app gives for it, and never by a name alone.
-  A tap on a file opens it as one sent by another app, with Back returning to Recent.
-  When it cannot be opened the `Snackbar` says why, and the row goes only once the file is gone from its path or its grant was taken back, so a provider that is offline keeps it.
+  A file whose path is gone, or whose grant was taken back, is left out when the screen is built.
+  A tap on a vault's file opens the vault and then the file, with Back returning to the vault's own screen, and a tap on another app's file opens it as one sent by that app, with Back returning here.
+  When it cannot be opened the `Snackbar` says why, and the entry goes only once the file is gone from its path or its grant was taken back, so a provider that is offline keeps it.
 - A pick leaves it on the next frame, for the vault's own screen reading "Opening vault…" over the indeterminate bar while the core is still opening the index; a folder that cannot be opened comes back here and says why in a `Snackbar`.
   A picker that stays put after a tap reads as a tap that was lost.
 
@@ -230,6 +233,7 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
 - **A PDF from another app is read from a copy** in `cacheDir/pdf`, deleted as soon as the core has it open, so the document never sits in memory whole and the session reads its own file until it closes.
   The provider's descriptor is not read directly, because a pipe has no offsets to read at and the write-back truncates the file pdfium would be reading.
 - **Recents are Android-local** (`Recents.kt`, `SharedPreferences`); vault and file, note and command history is kept separately from desktop window sessions.
+  Recent files keeps each vault's file by the vault's root and its path in it, since the switcher's notes are kept by their paths alone and cannot say which vault they are in.
   A file a resume's rescan finds new, a sync's or a download's, counts as used in Files as on the desktop (`Event::FilesUsed`), and since one rescan is one burst, more than ten found together count as none.
 - **The rendered view is a `WebView`** over the core's `to_html` for the note's syntax (`note::Syntax`, an `.org` file's org, its styling spans too), with the desktop's `accent://` scheme and generated CSS — it is the only thing on the platform that draws MathML.
 - **Mermaid**: serve the shared bootstrap (`vendor/mermaid/bootstrap.js`) and library at `accent://app/`, enabling JavaScript only for notes with Mermaid fences.
