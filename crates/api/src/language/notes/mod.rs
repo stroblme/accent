@@ -27,7 +27,7 @@ mod pure;
 #[cfg(test)]
 mod tests;
 
-use pure::{Outline, checked_target, target_of};
+use pure::{Outline, checked_target, escapes, outside_path, target_of};
 pub(crate) use pure::{folds_of, placed, symbols_of};
 
 /// Rows the popup offers before the user has to type more.
@@ -148,6 +148,8 @@ impl Notes {
             .links
             .iter()
             .filter_map(|l| Some((l, checked_target(rel, l)?)))
+            // One naming a folder, or a file outside the vault, leads somewhere.
+            .filter(|(l, _)| self.elsewhere(rel, l).is_none())
             .unzip();
         let mut items = Vec::new();
         if !links.is_empty() {
@@ -253,9 +255,16 @@ impl Notes {
             true => rel.to_string(),
             false => {
                 let asked = target_of(rel, link);
+                let elsewhere = self.elsewhere(rel, link);
+                // A markdown path climbing out of the vault names what is there, never the vault
+                // path folding it back in would; any other link names the vault's file first.
+                if let Some(out) = elsewhere.clone().filter(|_| escapes(rel, link)) {
+                    return Ok(vec![out]);
+                }
                 let resolved = self.find(&locked(&self.index), &asked)?;
                 match resolved.or_else(|| self.unwalked(&asked)) {
                     Some(target) => target,
+                    None if let Some(out) = elsewhere => return Ok(vec![out]),
                     // Nothing is there yet: the answer is the file New File would write for it.
                     None => {
                         return Ok(vec![Location {
@@ -305,6 +314,9 @@ impl Notes {
                 continue;
             };
             let path = path::linked_path(&asked);
+            if self.elsewhere(rel, link).is_some() {
+                continue;
+            }
             let found = self.find(&index, &asked)?.or_else(|| self.unwalked(&asked));
             if found.is_some() || out.iter().any(|a| a.new_file.as_ref() == Some(&path)) {
                 continue;
@@ -318,6 +330,30 @@ impl Notes {
             });
         }
         Ok(out)
+    }
+
+    /// What `link` in `rel` names that is no file of the vault: a file or a folder outside it
+    /// ([`outside_path`], from the host's home on a remote vault), or a folder of the vault. A
+    /// folder's path is absolute and ends in `/`, so the window shows it in the Files pane rather
+    /// than opening it.
+    fn elsewhere(&self, rel: &str, link: &markdown::Link) -> Option<Location> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let path = match outside_path(&self.root, home.as_deref(), rel, link) {
+            Some(path) => path,
+            None if link.target.is_empty() || link.kind == LinkKind::External => return None,
+            None => Local::join(&self.root, &target_of(rel, link))
+                .ok()
+                .filter(|path| path.is_dir())?,
+        };
+        let meta = std::fs::metadata(&path).ok()?;
+        let mut shown = path.to_str()?.to_string();
+        if meta.is_dir() {
+            shown.push('/');
+        }
+        Some(Location {
+            path: shown,
+            ..Location::default()
+        })
     }
 
     /// Check disk for a target in an unindexed tree such as ignored `build/`

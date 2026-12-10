@@ -982,3 +982,109 @@ fn a_query_matches_anywhere_and_a_full_list_says_it_is_not_all_of_them() {
     assert_eq!(hits.len(), COMPLETIONS);
     assert!(more, "the popup has to ask again as the word grows");
 }
+
+/// A link climbing out of the vault names the absolute path it reaches, not the vault path
+/// folding its `..` back in would; one from home and an absolute one too, and none that leads
+/// back into the vault.
+#[test]
+fn a_link_out_of_the_vault_names_its_absolute_path() {
+    let link = |kind, target: &str| markdown::Link {
+        range: 0..0,
+        kind,
+        target: target.to_string(),
+        anchor: None,
+        alias: None,
+    };
+    let (root, home) = (Path::new("/v"), Some(Path::new("/home/me")));
+    let out = |rel, kind, target| {
+        outside_path(root, home, rel, &link(kind, target)).map(|p| p.display().to_string())
+    };
+    assert_eq!(
+        out("notes/a.md", LinkKind::Markdown, "../../proj/x.md").as_deref(),
+        Some("/proj/x.md")
+    );
+    assert_eq!(out("a.md", LinkKind::Markdown, "../v/b.md"), None);
+    assert_eq!(out("a.md", LinkKind::Markdown, "b.md"), None);
+    assert_eq!(
+        out("a.md", LinkKind::Wiki, "~/proj").as_deref(),
+        Some("/home/me/proj")
+    );
+    assert_eq!(
+        out("a.md", LinkKind::Wiki, "/srv/data").as_deref(),
+        Some("/srv/data")
+    );
+    assert_eq!(out("a.md", LinkKind::Wiki, "Note"), None);
+    assert_eq!(out("a.md", LinkKind::External, "/x"), None);
+}
+
+/// Go to Definition on a link to a folder outside the vault answers its path with a `/` after
+/// it, which the window shows in the Files pane; the vault's own file still wins a wikilink.
+#[test]
+fn a_link_to_a_folder_outside_the_vault_is_followed() {
+    let vault = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = outside.path().canonicalize().unwrap();
+    let dir = dir.to_str().unwrap();
+    let note = format!("[x]({dir}) and [[{dir}]]\n");
+    std::fs::write(vault.path().join("a.md"), &note).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let db = cache.path().join("i.db");
+    Index::open(&db)
+        .unwrap()
+        .reconcile(vault.path(), |_| {})
+        .unwrap();
+    let notes = Notes::open_at(
+        vault.path().to_path_buf(),
+        &db,
+        std::sync::mpsc::channel().0,
+        Arc::new(Ignored::new(vault.path().to_path_buf())),
+        Arc::default(),
+    )
+    .unwrap();
+    let at = |character| Pos { line: 0, character };
+    let found = notes.definition("a.md", at(1)).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, format!("{dir}/"));
+    assert!(!found[0].missing);
+    let wiki = note.find("[[").unwrap() as u32 + 3;
+    assert_eq!(
+        notes.definition("a.md", at(wiki)).unwrap()[0].path,
+        format!("{dir}/")
+    );
+    // Nor is it a link to a note nobody wrote.
+    assert!(notes.diagnose("a.md", &note).unwrap().is_empty());
+}
+
+/// A link to a folder of the vault answers the folder, which the Files pane reveals, and never
+/// the note New File would write for it.
+#[test]
+fn a_link_to_a_folder_of_the_vault_is_followed() {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir(vault.path().join("sub")).unwrap();
+    std::fs::write(vault.path().join("a.md"), "[[sub]] [x](sub/)\n").unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let db = cache.path().join("i.db");
+    Index::open(&db)
+        .unwrap()
+        .reconcile(vault.path(), |_| {})
+        .unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let notes = Notes::open_at(
+        root.clone(),
+        &db,
+        std::sync::mpsc::channel().0,
+        Arc::new(Ignored::new(root.clone())),
+        Arc::default(),
+    )
+    .unwrap();
+    let sub = format!("{}/", root.join("sub").display());
+    for character in [3, 10] {
+        let found = notes
+            .definition("a.md", Pos { line: 0, character })
+            .unwrap();
+        assert_eq!(
+            (found[0].path.as_str(), found[0].missing),
+            (sub.as_str(), false)
+        );
+    }
+}

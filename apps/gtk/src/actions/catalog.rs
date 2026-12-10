@@ -29,6 +29,7 @@ pub const ACTIONS: &[(&str, &str, &[&str])] = &[
     ("win.new-folder", "New Folder…", &["<Primary><Shift>n"]),
     ("win.new-drawing", "New Drawing…", &[]),
     ("win.upload", "Upload Files…", &[]),
+    ("win.add-folder", "Add Folder to Sidebar…", &[]),
     // No chords: `Ctrl+P`, the HIG's Print, is the palette (DESIGN.md, Deviations).
     ("win.print", "Print…", &[]),
     ("win.open-in-browser", "Open in Browser", &[]),

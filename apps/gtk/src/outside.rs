@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 use crate::App;
 use crate::doc::{self, Kind};
@@ -20,6 +20,20 @@ pub fn tab_key(rel: &str, remote: bool) -> Option<String> {
             .then(|| doc::host_file_key(rel))
             .flatten(),
     }
+}
+
+/// The folder a place names, where it is one outside the vault: a path ending in `/`, as Go to
+/// Definition answers a note's link to a folder, or a `file:` URL of a folder on this machine,
+/// which on a remote vault names nothing of the host's.
+pub fn linked_folder(place: &str, remote: bool) -> Option<String> {
+    if let Some(dir) = place.strip_suffix('/').filter(|dir| dir.starts_with('/')) {
+        return Some(dir.to_string());
+    }
+    if remote || !place.starts_with("file:") {
+        return None;
+    }
+    let (path, _) = glib::filename_from_uri(place).ok()?;
+    path.is_dir().then(|| path.to_str().map(str::to_string))?
 }
 
 impl App {
@@ -105,6 +119,22 @@ impl App {
             shell.open_vault(&gtk_app, PathBuf::from(path), None);
         }
     }
+
+    /// Add Folder to Sidebar…: this machine's folder chooser, its pick listed outside the vault.
+    pub(crate) fn choose_outside_folder(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::builder()
+            .title("Add Folder to Sidebar")
+            .build();
+        let weak = Rc::downgrade(self);
+        dialog.select_folder(Some(&self.window), gio::Cancellable::NONE, move |picked| {
+            let (Some(app), Ok(folder)) = (weak.upgrade(), picked) else {
+                return;
+            };
+            if let Some(path) = folder.path().as_deref().and_then(Path::to_str) {
+                app.open_outside_folder(path);
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -120,5 +150,25 @@ mod tests {
             Some("host-file:/x/a.md")
         );
         assert_eq!(tab_key("/x/a.pdf", true), None);
+    }
+
+    #[test]
+    fn a_file_url_to_a_folder_is_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        let url = glib::filename_to_uri(dir.path(), None).unwrap();
+        assert_eq!(linked_folder(&url, false).as_deref(), Some(path));
+        // A host's vault: the URL names nothing there.
+        assert_eq!(linked_folder(&url, true), None);
+        let file = dir.path().join("a.md");
+        std::fs::write(&file, "a").unwrap();
+        let url = glib::filename_to_uri(&file, None).unwrap();
+        assert_eq!(linked_folder(&url, false), None);
+        assert_eq!(
+            linked_folder("/srv/data/", true).as_deref(),
+            Some("/srv/data")
+        );
+        assert_eq!(linked_folder("notes/a.md", false), None);
+        assert_eq!(linked_folder("https://example.org/", false), None);
     }
 }

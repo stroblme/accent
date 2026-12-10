@@ -327,6 +327,12 @@ impl App {
     /// Open a location and put the caret on it: a URL in the browser, a path in a tab, and a file
     /// nothing is at yet in New File, with the path typed in.
     pub fn open_at(self: &Rc<Self>, loc: &Location) {
+        // A folder outside the vault, named by a note's link: shown in the Files pane.
+        if let Some(dir) =
+            crate::outside::linked_folder(&loc.path, self.vault().is_some_and(|v| v.is_remote()))
+        {
+            return self.open_outside_folder(&dir);
+        }
         if loc.is_url() {
             return self.launch(&loc.path);
         }
@@ -363,8 +369,14 @@ impl App {
     /// Open the file a link in a shell's output names, at its line and column: as the vault's
     /// file where it is in the vault, else as a file from outside it on this machine, as Open
     /// File opens one, or on a remote vault's host, read there as a language server's dependency
-    /// is.
+    /// is. A folder is shown in the Files pane, or opened as a vault where the window has none.
     pub fn open_terminal_link(self: &Rc<Self>, link: terminal::FileLink) {
+        if link.dir {
+            if let Some(path) = link.path.to_str() {
+                self.open_outside_folder(path);
+            }
+            return;
+        }
         let vault = self.vault().filter(|v| v.is_remote() == link.host);
         let rel = vault.and_then(|v| link.path.strip_prefix(v.root()).ok());
         let key = match rel.and_then(Path::to_str) {

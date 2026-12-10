@@ -62,6 +62,8 @@ pub struct FileLink {
     pub line: Option<u32>,
     pub column: Option<u32>,
     pub host: bool,
+    /// A folder, which the window shows in its Files pane rather than opening.
+    pub dir: bool,
 }
 
 /// What opens a file a link names, the window's.
@@ -86,14 +88,21 @@ pub(super) struct Files {
     hovered: RefCell<Option<String>>,
     /// VTE's tag for the one path lit.
     lit: Cell<Option<i32>>,
-    /// A host's answers, by the path asked, and when each came: the file's absolute path there,
-    /// or `None` for a folder or nothing.
-    known: RefCell<HashMap<PathBuf, (Option<PathBuf>, Instant)>>,
+    /// A host's answers, by the path asked, and when each came: the file's or the folder's
+    /// absolute path there and whether it is a folder, or `None` for nothing.
+    known: RefCell<HashMap<PathBuf, (Option<Found>, Instant)>>,
+    /// Whether the window has a Files pane, where a folder is shown, rather than opening a
+    /// folder as a vault of its own.
+    sidebar: Cell<bool>,
     /// When the holder was last asked where the shell is.
     asked: Cell<Option<Instant>>,
     /// The file the context menu was opened over, which its Open Link opens.
     menu: RefCell<Option<FileLink>>,
 }
+
+/// What a host answered about a path: the file's or the folder's absolute path there, and
+/// whether it is a folder.
+type Found = (PathBuf, bool);
 
 /// What the pointer was over when the context menu opened.
 enum Target {
@@ -118,7 +127,7 @@ pub(super) fn install_links(term: &Rc<Term>) {
     view.insert_action_group(GROUP, Some(&link_actions(term)));
 
     let menu = gio::Menu::new();
-    fill_menu(&menu, None, term.share_state());
+    fill_menu(&menu, None, term.share_state(), false);
     view.set_context_menu_model(Some(&menu));
 
     // Capture phase, so the model is rebuilt before VTE reads it to pop the menu up.
@@ -129,10 +138,11 @@ pub(super) fn install_links(term: &Rc<Term>) {
     secondary.connect_pressed(move |_, _, x, y| {
         let Some(term) = weak.upgrade() else { return };
         let target = target_at(&term, x, y);
-        fill_menu(&menu, target.as_ref(), term.share_state());
+        let sidebar = term.files.sidebar.get();
+        fill_menu(&menu, target.as_ref(), term.share_state(), sidebar);
         if term.share_vault.is_some() {
             let menu = menu.clone();
-            term.ask(move |term| fill_menu(&menu, target.as_ref(), term.share_state()));
+            term.ask(move |term| fill_menu(&menu, target.as_ref(), term.share_state(), sidebar));
         }
     });
     view.add_controller(secondary);
@@ -208,12 +218,13 @@ pub fn on_file_link(
         Shell::Console => None,
     };
     *term.files.to.borrow_mut() = disk.map(|disk| (disk, Rc::new(open) as Open));
+    term.files.sidebar.set(vault.is_some());
 }
 
 /// What the menu holds: the clipboard, then the tab, then the link under the pointer when there
 /// is one. No Select All — VTE binds nothing for it — and no Split, which is a tab gesture the
 /// tab strip already offers.
-fn fill_menu(menu: &gio::Menu, target: Option<&Target>, shared: Option<bool>) {
+fn fill_menu(menu: &gio::Menu, target: Option<&Target>, shared: Option<bool>, sidebar: bool) {
     menu.remove_all();
     let clipboard = gio::Menu::new();
     for action in ["win.terminal-copy", "win.terminal-paste"] {
@@ -249,7 +260,12 @@ fn fill_menu(menu: &gio::Menu, target: Option<&Target>, shared: Option<bool>) {
         "{GROUP}.{}",
         if open.is_some() { "open" } else { "open-file" }
     );
-    let item = gio::MenuItem::new(Some("Open Link"), None);
+    let label = match target {
+        Some(Target::File(file)) if file.dir && sidebar => "Show Folder in Sidebar",
+        Some(Target::File(file)) if file.dir => "Open Folder as Vault",
+        _ => "Open Link",
+    };
+    let item = gio::MenuItem::new(Some(label), None);
     item.set_action_and_target_value(Some(&action), open.as_ref());
     links.append_item(&item);
     let item = gio::MenuItem::new(Some("Copy Link Address"), None);
@@ -458,21 +474,40 @@ fn file_link(term: &Term, text: &str) -> Option<FileLink> {
         line,
         column,
         host,
+        dir: false,
     })
 }
 
-/// `file` where it is there, or `Some(None)` where it is not, if that is known without asking a
-/// host; a host's file has the path the host answered with.
+/// `file` where it or a folder is there, or `Some(None)` where nothing is, if that is known
+/// without asking a host; a host's file or folder has the path the host answered with.
 fn known(term: &Term, file: FileLink) -> Option<Option<FileLink>> {
     match &term.files.to.borrow().as_ref()?.0 {
-        Disk::Local => Some(file.path.is_file().then_some(file)),
+        Disk::Local => Some(local_link(file)),
         Disk::Vault(_) => {
             let answers = term.files.known.borrow();
             let (there, _) = answers
                 .get(&file.path)
                 .filter(|(_, when)| when.elapsed() < FRESH)?;
-            Some(there.clone().map(|path| FileLink { path, ..file }))
+            Some(
+                there
+                    .clone()
+                    .map(|(path, dir)| FileLink { path, dir, ..file }),
+            )
         }
+    }
+}
+
+/// `file` on this machine where a file or a folder is at its path, a folder's line dropped.
+fn local_link(file: FileLink) -> Option<FileLink> {
+    match std::fs::metadata(&file.path) {
+        Ok(meta) if meta.is_file() => Some(file),
+        Ok(meta) if meta.is_dir() => Some(FileLink {
+            dir: true,
+            line: None,
+            column: None,
+            ..file
+        }),
+        _ => None,
     }
 }
 
@@ -525,16 +560,20 @@ fn look(term: &Rc<Term>, text: &str, found: impl FnOnce(FileLink) + 'static) {
     let weak = Rc::downgrade(term);
     glib::spawn_future_local(async move {
         let root = vault.root().to_path_buf();
+        // A file, else a folder, which the window may show.
         let there = crate::work::off_thread("look for a terminal's file", move || {
-            vault.shell_file(&asked)
+            match vault.shell_file(&asked)? {
+                Some(file) => Ok(Some((file, false))),
+                None => Ok(vault.outside_folder(&asked)?.map(|dir| (dir, true))),
+            }
         })
         .await
-        .and_then(Result::ok)
+        .and_then(|found: accent_api::Result<_>| found.ok())
         .flatten()
-        .map(PathBuf::from)
+        .map(|(path, dir)| (PathBuf::from(path), dir))
         // From outside the vault only text opens, as a language server's dependency does there.
-        .filter(|path| {
-            path.starts_with(&root)
+        .filter(|(path, dir)| {
+            *dir || path.starts_with(&root)
                 || matches!(
                     crate::doc::kind_of(&path.to_string_lossy()),
                     crate::doc::Kind::Note | crate::doc::Kind::Text
@@ -546,8 +585,8 @@ fn look(term: &Rc<Term>, text: &str, found: impl FnOnce(FileLink) + 'static) {
             .known
             .borrow_mut()
             .insert(file.path.clone(), answer);
-        if let Some(path) = there {
-            found(FileLink { path, ..file });
+        if let Some((path, dir)) = there {
+            found(FileLink { path, dir, ..file });
         }
     });
 }
@@ -679,18 +718,46 @@ mod tests {
                 .filter_map(|action| action.str().map(str::to_string))
                 .collect::<Vec<_>>()
         };
-        fill_menu(&menu, None, None);
+        fill_menu(&menu, None, None, false);
         assert_eq!(actions(&menu), ["win.terminal", "win.close-tab"]);
-        fill_menu(&menu, None, Some(false));
+        fill_menu(&menu, None, Some(false), false);
         assert_eq!(
             actions(&menu),
             ["win.terminal", "win.terminal-share", "win.close-tab"]
         );
-        fill_menu(&menu, None, Some(true));
+        fill_menu(&menu, None, Some(true), false);
         assert_eq!(
             actions(&menu),
             ["win.terminal", "win.terminal-revoke", "win.close-tab"]
         );
+    }
+
+    /// A folder lights up as a file does, and offers what the window does with one.
+    #[test]
+    fn a_folder_is_a_link_too() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.md"), "a").unwrap();
+        let link = |path: PathBuf| FileLink {
+            path,
+            line: Some(3),
+            column: None,
+            host: false,
+            dir: false,
+        };
+        let file = local_link(link(dir.path().join("a.md"))).unwrap();
+        assert!(!file.dir && file.line == Some(3));
+        let folder = local_link(link(dir.path().to_path_buf())).unwrap();
+        assert!(folder.dir && folder.line.is_none());
+        assert_eq!(local_link(link(dir.path().join("gone"))), None);
+        let label = |sidebar| {
+            let menu = gio::Menu::new();
+            fill_menu(&menu, Some(&Target::File(folder.clone())), None, sidebar);
+            let links = menu.item_link(2, "section").unwrap();
+            let label = links.item_attribute_value(0, "label", None).unwrap();
+            label.str().unwrap().to_string()
+        };
+        assert_eq!(label(true), "Show Folder in Sidebar");
+        assert_eq!(label(false), "Open Folder as Vault");
     }
 
     /// The shell's output is untrusted, so this is the one that has to be a list.

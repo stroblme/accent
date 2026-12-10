@@ -212,6 +212,7 @@ impl App {
                 }
             }
             "terminal" => self.open_terminal(),
+            "add-folder" => self.choose_outside_folder(),
             "terminal-remote" => self.choose_remote_terminal(),
             "terminal-local" => self.open_terminal_at(Some(glib::home_dir())),
             // Nothing to do over any other tab: the editor and the PDF have their own copy.
@@ -797,10 +798,11 @@ impl App {
         git.mark_resolved(&tab.rel(), !tab.save.modified.get(), left);
     }
 
-    /// The active text tab, where it is a file: what Rename and Move to Trash take with no row
-    /// selected.
+    /// The active text tab, where it is a file of the vault: what Rename and Move to Trash take
+    /// with no row selected, a file from outside the vault never being changed by either.
     fn file_tab(&self) -> Option<Rc<Tab>> {
-        self.active().filter(|tab| !tab.is_scratch())
+        self.active()
+            .filter(|tab| !tab.is_scratch() && !doc::is_loose_key(&tab.rel()))
     }
 
     /// Run `f` on the active text tab. Over anything else the action is a no-op, which is what

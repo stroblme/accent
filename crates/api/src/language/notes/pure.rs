@@ -269,6 +269,48 @@ pub(super) fn checked_target(rel: &str, link: &markdown::Link) -> Option<String>
     (judged && !link.target.is_empty()).then(|| target_of(rel, link))
 }
 
+/// The absolute path a link in the note `rel` names outside the vault at `root`, `home` being
+/// where `~/` starts: a markdown path climbing out of the vault with `..`, an absolute path or
+/// one from home. `None` for any other link, and for one that leads back into the vault.
+pub(super) fn outside_path(
+    root: &std::path::Path,
+    home: Option<&std::path::Path>,
+    rel: &str,
+    link: &markdown::Link,
+) -> Option<std::path::PathBuf> {
+    use std::path::{Component, PathBuf};
+    let target = link.target.as_str();
+    let named = match target.strip_prefix("~/") {
+        Some(rest) => home?.join(rest),
+        None if link.kind == LinkKind::External => return None,
+        None if target.starts_with('/') => PathBuf::from(target),
+        None if link.kind == LinkKind::Markdown && !path::stays_inside(parent_dir(rel), target) => {
+            root.join(parent_dir(rel)).join(target)
+        }
+        None => return None,
+    };
+    // `..` read as written: the folders it climbs out of need not be there.
+    let mut out = PathBuf::new();
+    for part in named.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            part => out.push(part),
+        }
+    }
+    (!out.starts_with(root)).then_some(out)
+}
+
+/// Whether `link` in the note `rel` is a markdown path climbing out of the vault, which
+/// [`target_of`] would fold back into it.
+pub(super) fn escapes(rel: &str, link: &markdown::Link) -> bool {
+    link.kind == LinkKind::Markdown
+        && !link.target.starts_with('/')
+        && !path::stays_inside(parent_dir(rel), &link.target)
+}
+
 /// The two ways a `[[…]]` link names `rel`: by its bare name — a note's stem, any other file's
 /// whole name — and by its path, which drops a note's extension too.
 pub(crate) fn link_names(rel: &str) -> (String, String) {

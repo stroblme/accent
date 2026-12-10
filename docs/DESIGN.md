@@ -1048,7 +1048,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A path lights up as a URL does only once its file is found, since VTE lights every match of a pattern it holds, so the pattern is asked under the pointer alone and a path whose file is there is handed to VTE as one of its own.
   `Ctrl`+click opens it at its line and column, in the vault as Go to Definition opens a place and from outside it as Open File opens a file, and Copy Link Address copies its absolute path.
   On a remote vault's host the path is the host's, looked up with one call through the vault as the pointer comes onto it and kept for 5 s, so the pointer moving along it asks nothing more.
-  The host reads a `~/` path from its own home, which the window does not know, and answers with a file alone, so a folder lights nothing.
+  The host reads a `~/` path from its own home, which the window does not know.
+  A folder lights up too, and `Ctrl`+click or Show Folder in Sidebar on the menu shows it in the Files pane (Files), while a window with no vault opens it as a vault instead (Open Folder as Vault).
   A host's text file outside the vault opens read-only from the host as a language server's dependency does (Language servers), and any other file there lights nothing.
   A shell on any other host lights nothing, since the window has no way to look up its files.
   VTE lights an OSC 8 link whatever it names, so there the file is looked for on the click.
@@ -2420,7 +2421,7 @@ The `Ctrl` chords for application and document commands use GTK's `<Primary>` mo
 
 ### Files
 
-- Save `Ctrl+S`, Save As… `Ctrl+Shift+S`, Print…, Open in Browser, Export as PDF…, Export as HTML…, Export as PNG… and Export as SVG… (unbound), New File `Ctrl+N`, New Folder `Ctrl+Shift+N`, Upload Files (unbound), Close Tab `Ctrl+W`, Open File `Ctrl+O`, Open Local `Ctrl+Shift+O`, Open Remote (unbound), Open Recent `Ctrl+R`, New Window (unbound), Reload Window (unbound), Close Vault (unbound), Quit `Ctrl+Q`.
+- Save `Ctrl+S`, Save As… `Ctrl+Shift+S`, Print…, Open in Browser, Export as PDF…, Export as HTML…, Export as PNG… and Export as SVG… (unbound), New File `Ctrl+N`, New Folder `Ctrl+Shift+N`, Upload Files (unbound), Add Folder to Sidebar… (unbound), Close Tab `Ctrl+W`, Open File `Ctrl+O`, Open Local `Ctrl+Shift+O`, Open Remote (unbound), Open Recent `Ctrl+R`, New Window (unbound), Reload Window (unbound), Close Vault (unbound), Quit `Ctrl+Q`.
 - Open in New Window, Open Folder in Terminal, Cut File, Copy File, Move File to…, Paste Files, Download File… (a remote vault's), Leave Folder Out of Search and Reload Folder are the Files tree's own commands, all unbound (user decision 2026-11-03).
   Each acts on the selected row, else on the vault file in front, as Rename does, and Paste, the terminal, Leave Out of Search and Reload on the folder that is, or that the file is in.
 - Print… and the exports act on the tab the menu was opened on, else the tab in front (Preview, Notebook, PDF, Diagram); over any tab but a note, a notebook, a PDF or a diagram they do nothing, as Save As… does, and one a tab has no such file for (PNG and SVG for a note or a notebook, HTML for a PDF or a diagram, PNG and SVG for a PDF) does nothing over it.

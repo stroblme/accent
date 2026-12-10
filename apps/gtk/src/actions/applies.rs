@@ -177,6 +177,8 @@ pub fn applies(action: &str, cx: &Context) -> bool {
         // Neither is a host's: it has no trash, and a window with no vault opens a file by its
         // path on this machine.
         "win.trash" | "win.open-in-new-window" => vault && !remote,
+        // This machine's folder chooser, whose pick names no folder on a host.
+        "win.add-folder" => vault && !remote,
         "win.save" => text || diagram || notebook || cx.shells,
         "win.save-as" => {
             cx.file == Some(File::Vault)
