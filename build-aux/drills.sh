@@ -565,6 +565,14 @@ drill_compare_loading() {
 		{ cat "$dir/compare-loading"; return 1; }
 }
 
+# A view let go of while a window still has it as its focus, as a window keeps one that left it
+# until its next frame: told it lost the keyboard after that, it has to be whole still (a GTK
+# critical otherwise, which `compare_loading` met on a slow runner).
+drill_compare_released() {
+	launch 30 ACCENT_BENCH_COMPARE=released >"$dir/compare-released"
+	has "$dir/compare-released" 'bench compare_released focused=true released=true'
+}
+
 drill_preview() {
 	launch 60 ACCENT_BENCH_PREVIEW=render >"$dir/preview"
 	expect preview preview

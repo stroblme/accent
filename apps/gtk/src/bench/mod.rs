@@ -101,8 +101,8 @@ use compare::{
     bench_compare_drawing, bench_compare_folds, bench_compare_gap, bench_compare_gutter,
     bench_compare_large, bench_compare_left, bench_compare_lines, bench_compare_merge,
     bench_compare_pads, bench_compare_page, bench_compare_pick, bench_compare_press,
-    bench_compare_reader, bench_compare_row, bench_compare_runaway, bench_compare_session,
-    bench_compare_stale, bench_compare_typing, bench_compare_unfold,
+    bench_compare_reader, bench_compare_released, bench_compare_row, bench_compare_runaway,
+    bench_compare_session, bench_compare_stale, bench_compare_typing, bench_compare_unfold,
 };
 use diagnostics::bench_diagnostics;
 use diagram::bench_diagram;
@@ -243,7 +243,8 @@ use user_commands::bench_commands;
 ///   (line staging), `row:<repo_rel>`, `row:stale:<repo_rel>`,
 ///   `row:staged:<repo_rel>`, `row:commit:<repo_rel>` (Changes/Staged/history
 ///   rows, a history file shown alone by Show Changes), `pick:<repo_rel>`
-///   (repository-pick race), `clicks` (row activation),
+///   (repository-pick race), `clicks` (row activation), `released` (a view let go of while
+///   still a window's focus),
 ///   `stale:<rel>` (buffer/disk mismatch), `diag:<rel_text_file>` (hidden
 ///   diagnostics), `gutter:<rel_text_file>` (hold for screenshot),
 ///   `conflict:<rel_text_file>` (sync banner), `left:<rel>` (leave comparison),
@@ -802,6 +803,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if rel == "clicks" {
                 return bench_compare_clicks(&app);
+            }
+            if rel == "released" {
+                return bench_compare_released(&app);
             }
             if let Some(rel) = rel.strip_prefix("stale:") {
                 return bench_compare_stale(&app, rel);

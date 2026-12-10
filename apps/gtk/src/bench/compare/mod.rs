@@ -25,6 +25,30 @@ pub(super) use git::{
 pub(super) use large::bench_compare_large;
 pub(super) use merge::bench_compare_merge;
 
+/// `released`: a view with line numbers let go of ([`crate::editor::release`]) while a window
+/// still has it as its focus, as a window keeps a view that left it until its next frame. This
+/// window is never shown, so it has no next frame and the release always comes first, which a
+/// restored comparison met only when its idle beat the frame (`compare_loading` on a slow
+/// runner). Then the window lets go of its focus, which tells the view it lost the keyboard: a
+/// view disposed with its gutters by then is a GTK critical, fatal in a drill.
+pub(super) fn bench_compare_released(app: &Rc<App>) {
+    let window = gtk::Window::new();
+    let view = sourceview5::View::new();
+    view.set_show_line_numbers(true);
+    window.set_child(Some(&gtk::ScrolledWindow::builder().child(&view).build()));
+    let focused = view.grab_focus();
+    window.set_child(None::<&gtk::Widget>);
+    crate::editor::release(&view);
+    let app = app.clone();
+    glib::timeout_add_local_once(Duration::from_millis(300), move || {
+        let released = view.parent().is_none();
+        GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+        println!("bench compare_released focused={focused} released={released}");
+        window.destroy();
+        bench_quit(&app);
+    });
+}
+
 /// What the newest toast over the window reads, whatever it says: [`bench_said`] looks for a
 /// failure.
 pub(super) fn bench_toast(app: &Rc<App>) -> Option<String> {

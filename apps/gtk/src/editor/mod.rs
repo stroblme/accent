@@ -1456,7 +1456,8 @@ fn select_word(buffer: &gtk::TextBuffer) -> bool {
 ///
 /// GtkSourceView 5.20 retains its last painted view through GtkSourceGutterLines; a closed
 /// view never paints again. Unparent scrolled children before disposal, leaving attached
-/// views and other parent types untouched until safe.
+/// views and other parent types untouched until safe. A window still holding the view as its
+/// focus lets go of it first.
 pub(crate) fn release(view: &sourceview5::View) {
     let view = view.clone();
     glib::idle_add_local_once(move || {
@@ -1472,7 +1473,21 @@ pub(crate) fn release(view: &sourceview5::View) {
                 return;
             }
         }
-        // SAFETY: nothing of ours holds the view any more, and it is in no window and no parent.
+        // A window keeps the view that had its keyboard as its focus until its next frame, even
+        // after the view has left it, and only then tells the view the keyboard went. Disposed by
+        // then, the view queues a draw of gutters that went with it (a GTK critical), so it is
+        // told now, while it is whole.
+        let shown = view.upcast_ref::<gtk::Widget>();
+        for window in gtk::Window::list_toplevels() {
+            if let Ok(window) = window.downcast::<gtk::Window>()
+                && GtkWindowExt::focus(&window)
+                    .is_some_and(|focus| focus == *shown || focus.is_ancestor(shown))
+            {
+                GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+            }
+        }
+        // SAFETY: nothing of ours holds the view any more, and it is in no window, no window's
+        // focus and no parent.
         unsafe { view.run_dispose() };
     });
 }
