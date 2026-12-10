@@ -88,6 +88,7 @@ python3 = ["python3", "-m", "debugpy.adapter"]
 templates_dir = "Templates"
 new_file_dir = "Inbox"
 attachment_folder = "./attachments"
+agent_dirs = ["Projects/Public", "Reading"]
 
 [vaults."/home/me/Notes".lsp.servers]
 python3 = ["pylsp"]
@@ -519,6 +520,10 @@ pub struct VaultConfig {
     pub lsp: LspConfig,
     #[serde(skip_serializing_if = "DebugConfig::is_empty")]
     pub debug: DebugConfig,
+    /// The folders an agent over MCP or in `accent-cli sandbox` is shown, nothing else of the
+    /// vault ([`crate::scope::Scope`]); `None` shows it all, an empty list nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_dirs: Option<Vec<String>>,
 }
 
 /// Which language server answers for a language, where the built-in choice is not the one
@@ -566,6 +571,7 @@ impl Default for VaultConfig {
             attachment_folder: String::new(),
             lsp: LspConfig::default(),
             debug: DebugConfig::default(),
+            agent_dirs: None,
         }
     }
 }

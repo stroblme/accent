@@ -304,6 +304,14 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Return partial index or language-server answers with an explicit reason when a cold walk, missing server or timeout prevents a full answer.
   Keep reads under 1 MiB, pass etags as strings, and confine every given or returned path to the real vault root.
   Run MCP beside a remote vault on its host; the Flatpak runs its bundled `accent-cli`.
+- **An agent can be kept to part of a vault** (user decisions 2026-12-10). `agent_dirs = ["Projects/Public", "Reading"]` under a vault's `[vaults."<path>"]` in `config.toml` lists the vault-relative folders an agent sees, and everything else of the vault, a folder made later included, is hidden from it.
+  The list lives outside the vault, so no tool of the agent's writes it, and a remote vault's host reads its own `config.toml`, as its MCP server runs there.
+  Every `accent-cli mcp` on such a vault holds to it, with no flag to opt in, and its instructions name the folders.
+  A path is checked as written before any file is looked at, then where a symlink takes it, so a hidden file answers as a missing one does, whether it is there or not, and the folders on the way to a listed one show nothing but that way.
+  A hidden template is a missing template, and a link from a shown note to a hidden one reads as a link to a missing note.
+  `--allow-jobs` is refused while a scope is set, since a job or a held terminal reads the whole vault, and a `config.toml` that does not parse stops the server instead of serving the vault unscoped.
+  What the scope does not hide is a shown note's text naming a hidden note in a link, and `missing_notes` leaving out a link whose target is hidden.
+  A changed `agent_dirs` takes effect when the MCP server starts again.
 - **MCP draws a diagram page through the app**: `render_diagram` answers a page, by its number counted from 1 or its name, as a PNG beside every page's number, name and size, drawn by the `accent` beside `accent-cli` (`accent --export - --format png --page N`, the diagram on stdin) as Export as PNG… draws it, formulas typeset and pictures from the web left out, its longer side at most 1568 px — `accent-cli` has no toolkit to draw text with (user decision 2026-10-16).
   Where there is no app or no display, a remote vault's host above all, the tool says so, and a draw is given 15 s.
 - **Licence**: GPL-3.0-or-later — no commercial intent, GNOME's own licence, free to borrow from Papers and Apostrophe, and compatible with pdfium's BSD.

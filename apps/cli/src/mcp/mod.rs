@@ -1,6 +1,6 @@
 //! Serve vault tools over stdio MCP using the app's façade, config and shared index, including
 //! while the app is closed. Restrict reads and results to the real vault root, excluding
-//! external symlink targets (DESIGN.md, MCP).
+//! external symlink targets, and to the folders `agent_dirs` lists for the vault (DESIGN.md, MCP).
 
 use std::collections::HashMap;
 use std::path::{Component, Path};
@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use accent_api::{Etag, Event, Read, Vault};
 use accent_core::config::Config;
+use accent_core::scope::Scope;
 use accent_core::template;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, ServiceExt, tool_handler};
@@ -41,6 +42,15 @@ const INSTRUCTIONS: &str = "The notes of one accent vault: markdown files linked
 /// Serve the vault at `root`, its index at `db`, until stdin closes; `read_only` leaves out the
 /// tools that write.
 pub fn run(root: &Path, db: &Path, read_only: bool, allow_jobs: bool) -> Result<()> {
+    // Before `Config::load`, which reads a broken file as no config at all.
+    let scope = Scope::load(root)?;
+    if scope.is_some() && allow_jobs {
+        bail!(
+            "--allow-jobs is refused while agent_dirs limits what an agent sees of {}: a job \
+             or a terminal reads the whole vault",
+            root.display()
+        );
+    }
     let cfg = Config::load().local_vault(root);
     let (vault, events) = Vault::open_at(root, db, cfg)?;
     let ready = Arc::new(Ready::default());
@@ -72,6 +82,7 @@ pub fn run(root: &Path, db: &Path, read_only: bool, allow_jobs: bool) -> Result<
     }
     let shared = Arc::new(Shared {
         vault,
+        scope,
         ready,
         search: Mutex::new(()),
     });
@@ -139,6 +150,8 @@ impl Ready {
 /// State shared by tool calls on the blocking pool.
 struct Shared {
     vault: Vault,
+    /// The folders `agent_dirs` shows, `None` for the whole vault.
+    scope: Option<Scope>,
     ready: Arc<Ready>,
     /// Serialize agent searches because the vault cancels a preceding search.
     search: Mutex<()>,
@@ -148,14 +161,16 @@ impl Shared {
     /// `rel` if it names a place inside the vault's real root, or why not: no absolute path, no
     /// `..`, nothing in `.git`, and nothing a symlink takes outside the root or into `.git`. A
     /// file not there yet is held to the real place of its nearest existing entry, and a link to
-    /// nothing, which has none, is refused.
+    /// nothing, which has none, is refused. A scope holds both `rel` and its real place to its
+    /// folders and the folders on the way to them, `rel` before the files are looked at, so a
+    /// hidden file is refused alike whether it is there or not.
     fn inside(&self, rel: &str) -> Result<String, String> {
         let plain = !rel.is_empty()
             && Path::new(rel)
                 .components()
                 .all(|c| matches!(c, Component::Normal(n) if n != ".git"));
         let outside = || format!("{rel}: not a path inside the vault");
-        if !plain {
+        if !plain || !self.scoped(rel) {
             return Err(outside());
         }
         let path = self.vault.resolve(rel).map_err(|_| outside())?;
@@ -165,11 +180,24 @@ impl Shared {
             .and_then(|p| p.canonicalize().ok())
             .ok_or_else(outside)?;
         match real.strip_prefix(self.vault.root()) {
-            Ok(within) if within.components().all(|c| c.as_os_str() != ".git") => {
+            Ok(within)
+                if within.components().all(|c| c.as_os_str() != ".git")
+                    && self.scope.as_ref().is_none_or(|s| {
+                        let within = within.to_string_lossy();
+                        s.shows(&within) || (s.leads_to(&within) && real.is_dir())
+                    }) =>
+            {
                 Ok(rel.to_string())
             }
             _ => Err(outside()),
         }
+    }
+
+    /// Whether the scope, if any, shows `rel` or leads to a folder it shows.
+    fn scoped(&self, rel: &str) -> bool {
+        self.scope
+            .as_ref()
+            .is_none_or(|s| s.shows(rel) || s.leads_to(rel))
     }
 
     /// Check index results with [`inside`](Self::inside) to exclude external symlink targets.
@@ -201,16 +229,22 @@ impl Shared {
         }
     }
 
-    /// Read the first matching template, refusing symlinks outside the vault.
-    fn template(&self, name: &str) -> Result<(), String> {
+    /// The template `name` names, refusing symlinks outside the vault: `name` itself, or under a
+    /// scope the path of the first one it shows, a hidden template being one that is not there.
+    fn template(&self, name: &str) -> Result<String, String> {
         let dir = self.vault.config().templates_dir;
-        match template::candidates(&dir, name)
-            .into_iter()
-            .find(|rel| self.vault.exists(rel))
-        {
-            Some(rel) => self.inside(&rel).map(drop),
-            None => Ok(()),
+        let tried = template::candidates(&dir, name);
+        if self.scope.is_none() {
+            return match tried.into_iter().find(|rel| self.vault.exists(rel)) {
+                Some(rel) => self.inside(&rel).map(|_| name.to_string()),
+                None => Ok(name.to_string()),
+            };
         }
+        tried
+            .iter()
+            .find(|rel| self.shown(rel) && self.vault.exists(rel))
+            .cloned()
+            .ok_or_else(|| format!("the template {name} (looked at {})", tried.join(" and ")))
     }
 
     /// Wait for the index to take in what was just written, so that what the agent asks next
@@ -290,7 +324,14 @@ impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("accent", env!("CARGO_PKG_VERSION")))
-            .with_instructions(INSTRUCTIONS)
+            .with_instructions(match &self.shared.scope {
+                Some(scope) => format!(
+                    "{INSTRUCTIONS} This agent is shown only these folders of the vault, and \
+                     anything else is not there for it: {}.",
+                    scope.dirs().join(", ")
+                ),
+                None => INSTRUCTIONS.to_string(),
+            })
     }
 }
 

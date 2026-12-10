@@ -868,15 +868,15 @@ impl Server {
         Parameters(a): Parameters<TemplateArgs>,
     ) -> Result<CallToolResult, String> {
         self.blocking(move |s| {
-            s.template(&a.template)?;
+            let template = s.template(&a.template)?;
             let (rel, created) = match &a.path {
                 Some(path) => {
                     let rel = s.inside(&linked_path(path))?;
-                    s.vault.create_note(&rel, Some(&a.template)).map_err(fail)?;
+                    s.vault.create_note(&rel, Some(&template)).map_err(fail)?;
                     (rel, true)
                 }
                 None => {
-                    let Some(target) = s.vault.template_target(&a.template).map_err(fail)? else {
+                    let Some(target) = s.vault.template_target(&template).map_err(fail)? else {
                         let templates: Vec<String> = s
                             .vault
                             .templates()
@@ -892,7 +892,7 @@ impl Server {
                     };
                     let rel = s.inside(&target)?;
                     let created = !s.vault.exists(&rel);
-                    s.vault.note_from_template(&a.template).map_err(fail)?;
+                    s.vault.note_from_template(&template).map_err(fail)?;
                     (rel, created)
                 }
             };

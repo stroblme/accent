@@ -1358,3 +1358,188 @@ fn pdf_pages_are_search_rows_once_pdftotext_is_on_the_path() {
     );
     c.close();
 }
+
+/// Scope `scratch`'s vault to `dirs` in its config.toml.
+fn scope(scratch: &Scratch, dirs: &str) {
+    let root = scratch.dir.join("vault").canonicalize().unwrap();
+    std::fs::create_dir_all(scratch.dir.join("config/accent")).unwrap();
+    std::fs::write(
+        scratch.dir.join("config/accent/config.toml"),
+        format!(
+            "[vaults.{:?}]\nagent_dirs = {dirs}\n",
+            root.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+}
+
+/// A tool's answer about `hidden`, with `hidden` written as `as_if`: what a missing path gets.
+fn answer_about(c: &mut Client, tool: &str, args: Value, hidden: &str, as_if: &str) -> String {
+    let (said, error) = c.call(tool, args);
+    format!("{error} {said:?}").replace(hidden, as_if)
+}
+
+#[test]
+fn a_scope_shows_its_folders_alone_and_hides_the_rest_as_missing() {
+    let scratch = Scratch::new("scope");
+    let write = |rel: &str, text: &str| {
+        let path = scratch.dir.join("vault").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Public/p.md",
+        "#pub kumquat [[s]] [[Private/s]] [[Public/Gone]]\n",
+    );
+    write("Private/s.md", "#secret kumquat [[p]] [[Hidden gone]]\n");
+    write("Work/shared/w.md", "kumquat\n");
+    write("Work/hidden.md", "kumquat\n");
+    write("Templates/Shown.md", "secret template\n");
+    std::os::unix::fs::symlink("../Private", scratch.dir.join("vault/Public/alias")).unwrap();
+    scope(&scratch, r#"["Public", "Work/shared"]"#);
+    let mut c = Client::start(&scratch, &[]);
+    let init = c.initialize();
+    let said = init["result"]["instructions"].as_str().unwrap();
+    assert!(
+        said.ends_with(
+            "folders of the vault, and anything else is not there for it: Public, Work/shared."
+        ),
+        "{said}"
+    );
+
+    let paths = |said: &[String]| -> Vec<String> {
+        let rows: Value = serde_json::from_str(&said[0]).unwrap();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["path"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (said, _) = c.call("list_dir", json!({}));
+    assert_eq!(paths(&said), ["Public", "Work"]);
+    let (said, _) = c.call("list_dir", json!({"path": "Work"}));
+    assert_eq!(paths(&said), ["Work/shared"]);
+    let (said, _) = c.call(
+        "search_notes",
+        json!({"query": "kumquat", "include_ignored": true}),
+    );
+    let mut hits = paths(&said);
+    hits.sort();
+    assert_eq!(hits, ["Public/p.md", "Work/shared/w.md"]);
+    let (said, _) = c.call("list_tags", json!({}));
+    assert!(
+        said[0].contains("pub") && !said[0].contains("secret"),
+        "{said:?}"
+    );
+    let (said, _) = c.call("list_backlinks", json!({"path": "Public/p.md"}));
+    assert!(!said[0].contains("Private"), "{said:?}");
+    let (said, _) = c.call("missing_notes", json!({}));
+    assert!(
+        said[0].contains("Gone") && !said[0].contains("Hidden"),
+        "{said:?}"
+    );
+    let (said, _) = c.call("resolve_link", json!({"target": "[[s]]"}));
+    assert_eq!(said[0], r#"{"path":null}"#);
+    let (said, _) = c.call("explore", json!({"query": "kumquat secret"}));
+    // A link to a hidden note reads as one to a missing note.
+    let said = said.concat();
+    assert!(said.contains("Private/s (missing)"), "{said}");
+    assert!(
+        !said.contains("#secret") && !said.contains("Work/hidden"),
+        "{said}"
+    );
+
+    // A hidden file is answered as one that is not there, through a symlink too.
+    for (hidden, as_if) in [
+        ("Private/s.md", "Private/none.md"),
+        ("Work/hidden.md", "Work/none.md"),
+        ("Public/alias/s.md", "Public/alias/none.md"),
+        ("Templates/Shown.md", "Templates/None.md"),
+    ] {
+        for (tool, key) in [
+            ("read_note", "path"),
+            ("list_backlinks", "path"),
+            ("pdf_annotations", "path"),
+        ] {
+            let real = answer_about(&mut c, tool, json!({key: hidden}), hidden, as_if);
+            let none = answer_about(&mut c, tool, json!({key: as_if}), hidden, as_if);
+            assert_eq!(real, none, "{tool} {hidden}");
+            assert!(
+                !real.contains("kumquat") && !real.contains("template"),
+                "{real}"
+            );
+        }
+        // Explore's words find what the visible notes say about the path, and no card of it.
+        let (said, _) = c.call("explore", json!({"query": hidden}));
+        assert!(!said.concat().contains(&format!("`{hidden}`")), "{said:?}");
+        let (said, error) = c.call("write_note", json!({"path": hidden, "content": "x"}));
+        assert!(error, "{said:?}");
+    }
+    let real = answer_about(
+        &mut c,
+        "create_note_from_template",
+        json!({"template": "Shown", "path": "Public/n.md"}),
+        "Shown",
+        "None",
+    );
+    let none = answer_about(
+        &mut c,
+        "create_note_from_template",
+        json!({"template": "None", "path": "Public/n.md"}),
+        "Shown",
+        "None",
+    );
+    assert_eq!(real, none);
+    assert_eq!(
+        scratch.read("Private/s.md"),
+        "#secret kumquat [[p]] [[Hidden gone]]\n"
+    );
+    assert_eq!(scratch.read("Work/hidden.md"), "kumquat\n");
+    assert!(!scratch.exists("vault/Public/n.md") && !scratch.exists("vault/Work/new.md"));
+    let (said, error) = c.call("write_note", json!({"path": "Work/new.md", "content": "x"}));
+    assert!(error, "{said:?}");
+    let (said, error) = c.call(
+        "write_note",
+        json!({"path": "Public/new.md", "content": "x"}),
+    );
+    assert!(!error, "{said:?}");
+    c.close();
+}
+
+#[test]
+fn a_scoped_vault_refuses_jobs_and_a_config_it_cannot_read() {
+    let scratch = Scratch::new("scope-refusals");
+    let refused = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_accent-cli"))
+            .arg("mcp")
+            .arg("--vault")
+            .arg(scratch.dir.join("vault"))
+            .arg("--db")
+            .arg(scratch.dir.join("index.db"))
+            .args(args)
+            .env("XDG_CONFIG_HOME", scratch.dir.join("config"))
+            .env("XDG_CACHE_HOME", scratch.dir.join("cache"))
+            .env("XDG_STATE_HOME", scratch.dir.join("state"))
+            .env("TMPDIR", &scratch.tmp)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (!out.status.success()).then(|| String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    scope(&scratch, r#"["Templates"]"#);
+    let why = refused(&["--allow-jobs"]).expect("jobs were served in a scoped vault");
+    assert!(why.contains("--allow-jobs is refused"), "{why}");
+    std::fs::write(
+        scratch.dir.join("config/accent/config.toml"),
+        "agent_dirs = [",
+    )
+    .unwrap();
+    assert!(
+        refused(&[]).is_some(),
+        "a config that does not parse served the whole vault"
+    );
+    assert!(
+        scratch.exists("config/accent/config.toml"),
+        "the config was moved aside"
+    );
+}

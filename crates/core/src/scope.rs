@@ -1,0 +1,92 @@
+//! The part of a vault a code agent may see: the folders `agent_dirs` lists for the vault in
+//! `config.toml`, and nothing else (DESIGN.md, MCP).
+
+use std::path::{Component, Path};
+
+use crate::config::{Config, config_path};
+use crate::{Error, Result};
+
+/// The vault-relative folders an agent is shown, each with all it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scope {
+    dirs: Vec<String>,
+}
+
+impl Scope {
+    /// The folders of `dirs` that name a place inside a vault: an empty entry, an absolute path,
+    /// `.`, `..` or `.git` shows nothing rather than more.
+    pub fn new(dirs: &[String]) -> Scope {
+        let plain = |d: &&String| {
+            Path::new(d.as_str()).components().next().is_some()
+                && Path::new(d.as_str())
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(n) if n != ".git"))
+        };
+        let dirs = dirs
+            .iter()
+            .filter(plain)
+            .map(|d| d.trim_end_matches('/').to_string())
+            .collect();
+        Scope { dirs }
+    }
+
+    /// The scope `config.toml` sets for the vault at `root`, `None` when it sets none. A file
+    /// that is there but does not parse is an error, never an unscoped vault.
+    pub fn load(root: &Path) -> Result<Option<Scope>> {
+        let path = config_path();
+        let config = match path.try_exists() {
+            Ok(false) => return Ok(None),
+            _ => Config::read(&path)?,
+        };
+        Ok(config.vault(root).agent_dirs.map(|dirs| Scope::new(&dirs)))
+    }
+
+    /// [`load`](Self::load), or the error that refuses to start without it.
+    pub fn require(root: &Path) -> Result<Scope> {
+        Scope::load(root)?.ok_or_else(|| {
+            Error::Config(format!(
+                "{} sets no agent_dirs for {}",
+                config_path().display(),
+                root.display()
+            ))
+        })
+    }
+
+    pub fn dirs(&self) -> &[String] {
+        &self.dirs
+    }
+
+    /// Whether `rel` is one of the folders or inside one.
+    pub fn shows(&self, rel: &str) -> bool {
+        self.dirs.iter().any(|d| Path::new(rel).starts_with(d))
+    }
+
+    /// Whether `rel` is a folder on the way to one of them, the vault root (`""`) included,
+    /// which an agent may list but holds nothing else it is shown.
+    pub fn leads_to(&self, rel: &str) -> bool {
+        self.dirs
+            .iter()
+            .any(|d| d != rel && Path::new(d).starts_with(rel))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scope(dirs: &[&str]) -> Scope {
+        Scope::new(&dirs.iter().map(|d| d.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_scope_shows_its_folders_and_the_way_to_them() {
+        let s = scope(&["Public", "Work/shared/", "", "/etc", "../x", "a/.git", "."]);
+        assert_eq!(s.dirs(), ["Public", "Work/shared"]);
+        assert!(s.shows("Public") && s.shows("Public/a.md") && s.shows("Work/shared/b"));
+        assert!(!s.shows("Publication.md") && !s.shows("Work") && !s.shows("a.md"));
+        assert!(!s.shows("Private/a.md") && !s.shows("Work/other"));
+        assert!(s.leads_to("") && s.leads_to("Work"));
+        assert!(!s.leads_to("Work/shared") && !s.leads_to("Public") && !s.leads_to("Wo"));
+        assert!(!scope(&[]).shows("a") && !scope(&[]).leads_to(""));
+    }
+}

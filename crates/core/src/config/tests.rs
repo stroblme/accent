@@ -91,6 +91,10 @@ fn config_roundtrip_parses_the_documented_example() {
     assert_eq!(v.templates_dir, "Templates");
     assert_eq!(v.new_file_dir, "Inbox");
     assert_eq!(v.attachment_folder, "./attachments");
+    assert_eq!(
+        v.agent_dirs.as_deref(),
+        Some(["Projects/Public".to_string(), "Reading".to_string()].as_slice())
+    );
     // An override is a list, so an action can keep several chords, and an empty list is how
     // the user says "no shortcut at all" rather than "fall back to the default".
     assert_eq!(c.shortcuts["win.find-next"], ["F3"]);
