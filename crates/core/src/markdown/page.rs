@@ -89,6 +89,12 @@ pub enum Node<'a> {
     },
     /// A list item that is a task, in place of its `Start(Item)`.
     TaskItem,
+    /// An ordered list's item numbered `value` (org's counter cookie, `[@7]`), and the items after
+    /// it on from there, in place of its `Start(Item)` or [`Node::TaskItem`].
+    Counted {
+        value: u64,
+        task: bool,
+    },
     /// An in-progress task's box, `[/]`, which pulldown-cmark reads as text.
     TaskDoing,
     /// A callout, `> [!kind]`, in place of its quote's `Start(BlockQuote)`; `kind` lowercased.
@@ -183,6 +189,7 @@ impl Node<'_> {
                 mathml,
             },
             Node::TaskItem => Node::TaskItem,
+            Node::Counted { value, task } => Node::Counted { value, task },
             Node::TaskDoing => Node::TaskDoing,
             Node::Callout { kind } => Node::Callout { kind },
             Node::CalloutTitle(title) => Node::CalloutTitle(title),
@@ -212,6 +219,7 @@ impl Node<'_> {
             | Node::WikiLink { .. }
             | Node::Embed { .. }
             | Node::TaskItem
+            | Node::Counted { .. }
             | Node::Callout { .. }
             | Node::Underline
             | Node::Center

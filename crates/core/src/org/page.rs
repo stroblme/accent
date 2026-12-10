@@ -688,10 +688,12 @@ impl<'a> Page<'a> {
         let text = self.text;
         let first = lines[0].clone();
         let bytes = first.start..lines[lines.len() - 1].end;
-        let Some((_, mut body)) = bullet(text, first.clone()) else {
+        let Some((number, mut body)) = bullet(text, first.clone()) else {
             return;
         };
-        if let Some((_, after)) = counter(text, body..first.end) {
+        let mut value = None;
+        if let Some((n, after)) = counter(text, body..first.end) {
+            value = number.map(|_| n);
             body = after;
         }
         let rest = |body: usize| -> Vec<Range<usize>> {
@@ -716,10 +718,15 @@ impl<'a> Page<'a> {
             return self.close(TagEnd::DefinitionListDefinition, bytes);
         }
         let tick = checkbox(text, body..first.end);
-        match tick {
-            Some(_) => self.push(Node::TaskItem, bytes.clone()),
-            None => self.push(Node::Event(Event::Start(Cm::Item)), bytes.clone()),
-        }
+        let start = match (value, tick) {
+            (Some(value), tick) => Node::Counted {
+                value,
+                task: tick.is_some(),
+            },
+            (None, Some(_)) => Node::TaskItem,
+            (None, None) => Node::Event(Event::Start(Cm::Item)),
+        };
+        self.push(start, bytes.clone());
         self.line(bytes.clone(), None);
         if let Some((tick, after)) = tick {
             let node = match tick {
@@ -1084,8 +1091,8 @@ fn indentation(text: &str, line: Range<usize>) -> usize {
 }
 
 /// An item's counter cookie at the start of `at`, `[@3]`, which numbers it 3: that number and
-/// where the text after it starts. A first item's starts its list there, and one on a later item
-/// is only taken out of its text.
+/// where the text after it starts. In an ordered list it numbers its item and those after it,
+/// a first item's starting the list there.
 fn counter(text: &str, at: Range<usize>) -> Option<(u64, usize)> {
     let s = &text[at.clone()];
     let (digits, after) = s.strip_prefix("[@")?.split_once(']')?;
@@ -1353,6 +1360,18 @@ Left out.
         let task = "<input disabled=\"\" type=\"checkbox\"/>\ntask";
         assert!(h.contains(task), "{h}");
         assert!(h.contains(",* star\n* head\n,,,* three\n,#+key\n"), "{h}");
+    }
+
+    /// A later item's counter cookie numbers it and the items after it, as org's export does with
+    /// `<li value="7">`; in an unordered list it is only taken out.
+    #[test]
+    fn a_later_counter_numbers_its_item() {
+        let h = bare("1. one\n2. [@7] seven\n3. eight\n\n- [@5] five\n");
+        assert!(
+            h.contains("<li value=\"7\">seven") && !h.contains("[@"),
+            "{h}"
+        );
+        assert!(h.contains("<li>five") && !h.contains("value=\"5\""), "{h}");
     }
 
     /// A checkbox links to its item's line, as a markdown task's box does.

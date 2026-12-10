@@ -348,6 +348,14 @@ fn node_events<'a>(
         Node::Math { mathml, .. } => out.push(html(mathml.clone())),
         // GitHub's class for a task, for which the preview draws the box in place of the bullet.
         Node::TaskItem => out.push(html("<li class=\"task-list-item\">".into())),
+        Node::Counted { value, task } => {
+            let class = if *task {
+                " class=\"task-list-item\""
+            } else {
+                ""
+            };
+            out.push(html(format!("<li{class} value=\"{value}\">")))
+        }
         Node::TaskDoing => task(out, html(IN_PROGRESS.into())),
         Node::Callout { kind } => out.push(html(format!(
             "<blockquote class=\"callout\" data-callout=\"{kind}\">\n"

@@ -1254,6 +1254,12 @@ impl Writer<'_> {
                 mathml,
             } => formula::insert(self, tex, mathml, *display),
             Node::TaskItem => self.item(true),
+            Node::Counted { value, task } => {
+                if let Some(Some(n)) = self.lists.last_mut() {
+                    *n = *value;
+                }
+                self.item(*task)
+            }
             Node::TaskDoing => self.task(Task::Doing),
             Node::Callout { kind } => {
                 self.push(&tags.callout);
