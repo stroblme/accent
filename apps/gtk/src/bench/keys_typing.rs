@@ -51,6 +51,17 @@ pub(super) fn bench_table(view: &multicaret::View) {
     press("list_back_tab", markdown, gdk::Key::ISO_Left_Tab);
     buffer.select_range(&buffer.end_iter(), &at(&buffer, 2, 0));
     press("list_tab_lines", markdown, gdk::Key::Tab);
+    // Tab on a blank line under an item nests as Return and then Tab do. Return after a fence
+    // writes a closer under an opener and none under a closer.
+    buffer.set_text("- a\n");
+    buffer.place_cursor(&buffer.end_iter());
+    press("list_blank_tab", markdown, gdk::Key::Tab);
+    buffer.set_text("```");
+    buffer.place_cursor(&buffer.end_iter());
+    press("fence_opener", markdown, gdk::Key::Return);
+    buffer.set_text("```\ncode\n```");
+    buffer.place_cursor(&buffer.end_iter());
+    press("fence_closer", markdown, gdk::Key::Return);
 }
 
 /// A code tab's Return and closers through [`editor::indent_key`], as a press in a code tab
@@ -356,7 +367,7 @@ fn bench_lines_of(app: &Rc<App>, tab: &Rc<Tab>, original: String) {
         let carried = caret_prefix(tab);
         editor::press(tab, gdk::Key::Tab, none);
         let indented = caret_prefix(tab);
-        let wanted_indent = typing::list_indent(&want).map(|step| format!("{step}{want}"));
+        let wanted_indent = typing::list_indent(&want, false).map(|step| format!("{step}{want}"));
         if carried != want || Some(&indented) != wanted_indent.as_ref() {
             wrong += 1;
             println!(

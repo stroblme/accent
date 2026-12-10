@@ -27,6 +27,7 @@ column_width = 50
 full_width_preview = true
 paper_size = "a4"
 indent_width = 4
+indent_lists_with_tabs = true
 forward_keys_to_terminal = false
 debug_terminal = "down"
 graph_find_opens = true
@@ -246,6 +247,9 @@ pub struct Config {
     /// the run of spaces Tab writes in its place in a file whose lines show no indent of their own
     /// yet. Prose is not measured in columns and keeps GtkSourceView's own.
     pub indent_width: u32,
+    /// Nest a note's list item with a tab on Tab. Off by default: spaces up to the parent item's
+    /// text, two under `- ` and three under `1. `, which every markdown reader nests alike.
+    pub indent_lists_with_tabs: bool,
     /// Hand a focused shell every key, accent's own shortcuts included, but Copy and Paste in
     /// Terminal. Off by default: the shell then gets every key but a small reserved set the
     /// window keeps (DESIGN.md, Keyboard → Terminal).
@@ -468,6 +472,7 @@ impl Default for Config {
             full_width_preview: false,
             paper_size: PaperSize::Automatic,
             indent_width: 4,
+            indent_lists_with_tabs: false,
             forward_keys_to_terminal: false,
             debug_terminal: DebugTerminal::Same,
             graph_find_opens: false,

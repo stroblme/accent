@@ -3,8 +3,8 @@
 //!
 //! Pure functions inspect the current line so decisions can be tested without a display;
 //! `install` supplies widget integration. Re-parsing the whole note per key is unnecessary:
-//! list markers are local, code fences are tagged, and `markdown::table_key` or `org::table_key`
-//! inspects nearby pipe-delimited lines.
+//! list markers are local, a fence typed is matched against the fences around it, and
+//! `markdown::table_key` or `org::table_key` inspects nearby pipe-delimited lines.
 //!
 //! Each edit is one user action for Undo. `editor::keys` decides which presses reach
 //! [`on_key`], giving completion and multiple carets priority.
@@ -16,6 +16,7 @@ use accent_core::org;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use sourceview5::prelude::ViewExt as _;
+use std::cell::Cell;
 
 /// Auto-paired delimiters. Omit Markdown emphasis because inserted partners often obstruct typing.
 const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
@@ -23,6 +24,16 @@ const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 /// Selection-only wrapping delimiters.
 /// Backticks must not auto-pair because stepping over partners prevents typing triple-backtick fences.
 const WRAPPERS: [char; 4] = ['*', '_', '~', '`'];
+
+thread_local! {
+    /// Whether Tab nests a list item with a tab instead of spaces, as Preferences says.
+    static LIST_TABS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Nest list items with a tab (`true`) or with spaces up to the parent's text (`false`).
+pub fn set_list_tabs(tabs: bool) {
+    LIST_TABS.set(tabs);
+}
 
 /// What Return does to the line it was pressed on.
 #[derive(Debug, PartialEq, Eq)]
@@ -151,12 +162,13 @@ pub fn marker_only(line: &str) -> bool {
 
 /// Return Tab's indent for an item on `line`, or `None` to leave prose and blank lines to the view.
 ///
-/// Use the marker's width in spaces, or one tab for tab-indented lines, so nested text aligns
-/// with the parent's text and wrapped rows ([`wrap_column`]). Caret position does not matter.
-pub fn list_indent(line: &str) -> Option<String> {
+/// Use the marker's width in spaces, so nested text aligns with the parent's text and wrapped
+/// rows ([`wrap_column`]), or one tab with `tabs` or on a tab-indented line, where spaces before
+/// a tab would vanish into its stop. Caret position does not matter.
+pub fn list_indent(line: &str, tabs: bool) -> Option<String> {
     let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
     let width = marker_width(&line[indent..]);
-    match (width > 0, line[..indent].contains('\t')) {
+    match (width > 0, tabs || line[..indent].contains('\t')) {
         (false, _) => None,
         (true, true) => Some("\t".to_string()),
         (true, false) => Some(" ".repeat(width)),
@@ -165,13 +177,24 @@ pub fn list_indent(line: &str) -> Option<String> {
 
 /// What Tab over a selection makes of `line`'s indent: [`list_indent`] more for an item, a tab
 /// more for any other line but an empty one or an org heading.
-fn indented(line: &str, syntax: Syntax) -> Option<String> {
+fn indented(line: &str, syntax: Syntax, tabs: bool) -> Option<String> {
     let lead = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
     if line.is_empty() || (syntax == Syntax::Org && line.starts_with('*')) {
         return None;
     }
-    let unit = list_indent(line).unwrap_or_else(|| "\t".to_string());
+    let unit = list_indent(line, tabs).unwrap_or_else(|| "\t".to_string());
     Some(unit + lead)
+}
+
+/// Tab's indent for a blank `line` under `above`, the nearest line with text in it: what Return
+/// and then Tab would have given a nested item there ([`indented`]), so typing `- ` after it
+/// nests the same way. `None` once `line` is that deep, or when `above` is no item.
+fn blank_indent(line: &str, above: &str, syntax: Syntax, tabs: bool) -> Option<String> {
+    if !line.trim_start_matches([' ', '\t']).is_empty() {
+        return None;
+    }
+    list_indent(above, tabs)?;
+    indented(above, syntax, tabs).filter(|indent| line.len() < indent.len())
 }
 
 /// What Shift+Tab makes of `line`'s indent. An item loses what Tab gave it, a leading tab or
@@ -268,27 +291,48 @@ pub fn deletes_pair(prev: char, next: Option<char>) -> bool {
         .any(|(open, close)| *open == prev && next == Some(*close))
 }
 
-/// Whether Return should close a lone fence opener before `rest`.
-/// An odd number of later fences means a closer already exists; only an even count needs insertion.
-pub fn closes_fence(line: &str, rest: &str) -> bool {
-    if !opens_fence(line) {
-        return false;
-    }
-    rest.lines().filter(|l| is_fence(l)).count() % 2 == 0
-}
-
-fn is_fence(line: &str) -> bool {
-    line.trim_start().starts_with("```")
-}
-
-fn opens_fence(line: &str) -> bool {
-    let Some(info) = line.trim_start().strip_prefix("```") else {
-        return false;
-    };
+/// The fence Return should write under `line` to close the block it opens, or `None`.
+///
+/// `line` opens a block only where `above` leaves none open: otherwise it closes that block or
+/// is code in it. The closer is needed when the note would then end inside a block, as when no
+/// fence below matches it, or when the ones below pair up among themselves. It repeats the
+/// opener's run, so ```` ```` ```` is closed by four backticks and `~~~` by tildes.
+pub fn closing_fence(above: &str, line: &str, rest: &str) -> Option<String> {
+    let (ch, run, info) = fence(line)?;
     // `\w*`: an info string is a language name, and anything else on the line means the fence is
     // being edited rather than opened.
-    info.chars()
-        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '+'))
+    let named = info
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '+'));
+    if !named || open_after(None, above).is_some() {
+        return None;
+    }
+    open_after(Some((ch, run)), rest)
+        .is_some()
+        .then(|| ch.to_string().repeat(run))
+}
+
+/// A fence line's character, the length of its run and its info string, by CommonMark: three
+/// backticks or tildes or more, and no backtick in a backtick fence's info string.
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let line = line.trim_start();
+    let ch = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = line.len() - line.trim_start_matches(ch).len();
+    let info = line[run..].trim();
+    (run >= 3 && !(ch == '`' && info.contains('`'))).then_some((ch, run, info))
+}
+
+/// The fence `text` leaves open, given the one open before it: a block closes on a fence of its
+/// own character, at least as long and with no info string, and anything else in it is code.
+fn open_after(mut open: Option<(char, usize)>, text: &str) -> Option<(char, usize)> {
+    for line in text.lines() {
+        match (open, fence(line)) {
+            (Some((ch, run)), Some((c, n, ""))) if c == ch && n >= run => open = None,
+            (None, Some((c, n, _))) => open = Some((c, n)),
+            _ => {}
+        }
+    }
+    open
 }
 
 // ------------------------------------------------------------------------------- the keys
@@ -346,7 +390,7 @@ fn on_tab(view: &sourceview5::View, syntax: Syntax) -> glib::Propagation {
         if start.line() == end.line() && !(start.starts_line() && end.ends_line()) {
             return glib::Propagation::Proceed;
         }
-        editor::reindent(view, |line| indented(line, syntax));
+        editor::reindent(view, |line| indented(line, syntax, LIST_TABS.get()));
         view.scroll_mark_onscreen(&buffer.get_insert());
         return glib::Propagation::Stop;
     }
@@ -355,12 +399,42 @@ fn on_tab(view: &sourceview5::View, syntax: Syntax) -> glib::Propagation {
     start.set_line_offset(0);
     let line = buffer.text(&start, &line_end(&buffer, at.line()), true);
     let heading = syntax == Syntax::Org && line.starts_with('*');
-    let Some(indent) = list_indent(&line).filter(|_| !heading) else {
-        return glib::Propagation::Proceed;
+    let Some(indent) = list_indent(&line, LIST_TABS.get()).filter(|_| !heading) else {
+        return on_blank_tab(view, syntax, &line, start);
     };
     buffer.begin_user_action();
     buffer.insert(&mut start, &indent);
     buffer.end_user_action();
+    glib::Propagation::Stop
+}
+
+/// Tab on a blank line under a list item gives it the nested item's indent ([`blank_indent`]),
+/// so a `- ` typed after it lands where Return and then Tab would have put it.
+fn on_blank_tab(
+    view: &sourceview5::View,
+    syntax: Syntax,
+    line: &str,
+    mut start: gtk::TextIter,
+) -> glib::Propagation {
+    let buffer = view.buffer();
+    if verbatim(&buffer, &start) {
+        return glib::Propagation::Proceed;
+    }
+    let above = (0..start.line()).rev().find_map(|n| {
+        let from = buffer.iter_at_line(n)?;
+        let text = buffer.text(&from, &line_end(&buffer, n), true);
+        (!text.trim().is_empty()).then(|| text.to_string())
+    });
+    let indent = above.and_then(|above| blank_indent(line, &above, syntax, LIST_TABS.get()));
+    let Some(indent) = indent else {
+        return glib::Propagation::Proceed;
+    };
+    let mut end = line_end(&buffer, start.line());
+    buffer.begin_user_action();
+    buffer.delete(&mut start, &mut end);
+    buffer.insert(&mut start, &indent);
+    buffer.end_user_action();
+    buffer.place_cursor(&start);
     glib::Propagation::Stop
 }
 
@@ -377,9 +451,11 @@ fn on_return(view: &sourceview5::View, syntax: Syntax) -> glib::Propagation {
     // The fence rule runs before the code-block guard on purpose: by the time Return arrives the
     // opening line is usually already tagged as the block it opened.
     let markdown = syntax == Syntax::Markdown;
-    if markdown && caret.ends_line() {
+    // The text around is read only for a line that looks like a fence.
+    if markdown && caret.ends_line() && fence(&line).is_some() {
+        let above = buffer.text(&buffer.start_iter(), &start, true);
         let rest = buffer.text(&caret, &buffer.end_iter(), true);
-        if closes_fence(&line, &rest) {
+        if let Some(fence) = closing_fence(&above, &line, &rest) {
             let indent: String = line
                 .chars()
                 .take_while(|c| *c == ' ' || *c == '\t')
@@ -387,7 +463,7 @@ fn on_return(view: &sourceview5::View, syntax: Syntax) -> glib::Propagation {
             let at_line = caret.line();
             let mut at = caret;
             buffer.begin_user_action();
-            buffer.insert(&mut at, &format!("\n\n{indent}```"));
+            buffer.insert(&mut at, &format!("\n\n{indent}{fence}"));
             buffer.end_user_action();
             // The blank line between the two fences, which is where the code goes.
             let inside = buffer
@@ -774,16 +850,25 @@ mod tests {
     /// text does. A line already indented with tabs keeps them.
     #[test]
     fn indenting_an_item_steps_by_its_own_marker() {
-        assert_eq!(list_indent("- ").as_deref(), Some("  "));
-        assert_eq!(list_indent("  - ").as_deref(), Some("  "));
-        assert_eq!(list_indent("1. ").as_deref(), Some("   "));
-        assert_eq!(list_indent("12. ").as_deref(), Some("    "));
+        assert_eq!(list_indent("- ", false).as_deref(), Some("  "));
+        assert_eq!(list_indent("  - ", false).as_deref(), Some("  "));
+        assert_eq!(list_indent("1. ", false).as_deref(), Some("   "));
+        assert_eq!(list_indent("12. ", false).as_deref(), Some("    "));
         assert_eq!(
-            list_indent("- [ ] ").as_deref(),
+            list_indent("- [ ] ", false).as_deref(),
             Some("  "),
             "the box is content"
         );
-        assert_eq!(list_indent("\t- ").as_deref(), Some("\t"), "tabs stay tabs");
+        assert_eq!(
+            list_indent("\t- ", false).as_deref(),
+            Some("\t"),
+            "tabs stay tabs"
+        );
+        assert_eq!(
+            list_indent("- ", true).as_deref(),
+            Some("\t"),
+            "or tabs as set"
+        );
     }
 
     /// Shift+Tab takes back what Tab gave an item, at every depth: a fourth-level `- ` item goes
@@ -794,7 +879,7 @@ mod tests {
             let mut line = item.to_string();
             let mut depths = vec![line.clone()];
             for _ in 0..3 {
-                line = list_indent(&line).unwrap() + &line;
+                line = list_indent(&line, false).unwrap() + &line;
                 depths.push(line.clone());
             }
             for depth in depths.iter().rev().skip(1) {
@@ -809,6 +894,44 @@ mod tests {
         assert_eq!(outdented("* heading", 4, 4), "");
     }
 
+    /// Tab on a blank line under an item gives what Return and then Tab give, with spaces and
+    /// with tabs alike, so a `- ` typed after either nests the same way; Shift+Tab takes it back.
+    #[test]
+    fn tab_on_a_blank_line_nests_as_return_and_tab_do() {
+        for tabs in [false, true] {
+            for parent in ["- a", "1. a", "  - b", "\t- c", "- [ ] d"] {
+                let Some(Continue::Insert(item)) = continuation(parent, Syntax::Markdown) else {
+                    panic!("{parent:?}");
+                };
+                let nested = list_indent(&item, tabs).unwrap() + &item;
+                let lead = &nested[..nested.len() - item.trim_start().len()];
+                let blank = blank_indent("", parent, Syntax::Markdown, tabs);
+                assert_eq!(blank.as_deref(), Some(lead), "{parent:?} {tabs}");
+            }
+        }
+        assert_eq!(
+            blank_indent("", "- a", Syntax::Markdown, false).as_deref(),
+            Some("  ")
+        );
+        assert_eq!(
+            blank_indent("", "1. a", Syntax::Markdown, false).as_deref(),
+            Some("   ")
+        );
+        assert_eq!(
+            blank_indent("", "- a", Syntax::Markdown, true).as_deref(),
+            Some("\t")
+        );
+        assert_eq!(
+            blank_indent("  ", "- a", Syntax::Markdown, false),
+            None,
+            "deep enough"
+        );
+        assert_eq!(blank_indent("", "prose", Syntax::Markdown, false), None);
+        assert_eq!(blank_indent("x", "- a", Syntax::Markdown, false), None);
+        assert_eq!(blank_indent("", "* Heading", Syntax::Org, false), None);
+        assert_eq!(outdented("  ", 4, 4), "", "Shift+Tab takes it back");
+    }
+
     /// A line that is no item goes back a stop, as in code, a tab at a time where it has tabs.
     #[test]
     fn back_tab_on_prose_goes_to_the_stop_before() {
@@ -821,29 +944,41 @@ mod tests {
     /// empty line and an org heading as they are.
     #[test]
     fn tab_over_lines_steps_each_by_its_own() {
-        assert_eq!(indented("  - b", Syntax::Markdown).as_deref(), Some("    "));
-        assert_eq!(indented("1. a", Syntax::Markdown).as_deref(), Some("   "));
-        assert_eq!(indented("prose", Syntax::Markdown).as_deref(), Some("\t"));
-        assert_eq!(indented("", Syntax::Markdown), None);
-        assert_eq!(indented("* heading", Syntax::Org), None);
-        assert_eq!(indented("* item", Syntax::Markdown).as_deref(), Some("  "));
+        assert_eq!(
+            indented("  - b", Syntax::Markdown, false).as_deref(),
+            Some("    ")
+        );
+        assert_eq!(
+            indented("1. a", Syntax::Markdown, false).as_deref(),
+            Some("   ")
+        );
+        assert_eq!(
+            indented("prose", Syntax::Markdown, false).as_deref(),
+            Some("\t")
+        );
+        assert_eq!(indented("", Syntax::Markdown, false), None);
+        assert_eq!(indented("* heading", Syntax::Org, false), None);
+        assert_eq!(
+            indented("* item", Syntax::Markdown, false).as_deref(),
+            Some("  ")
+        );
     }
 
     /// An item is indented from anywhere on its line, whatever is written after the marker;
     /// prose is still the view's own key.
     #[test]
     fn a_line_with_text_on_it_indents_all_the_same() {
-        assert_eq!(list_indent("- item").as_deref(), Some("  "));
-        assert_eq!(list_indent("1. first").as_deref(), Some("   "));
-        assert_eq!(list_indent("- [x] done").as_deref(), Some("  "));
-        assert_eq!(list_indent("> quoted").as_deref(), Some("  "));
+        assert_eq!(list_indent("- item", false).as_deref(), Some("  "));
+        assert_eq!(list_indent("1. first", false).as_deref(), Some("   "));
+        assert_eq!(list_indent("- [x] done", false).as_deref(), Some("  "));
+        assert_eq!(list_indent("> quoted", false).as_deref(), Some("  "));
         assert_eq!(
-            list_indent("  - nested").as_deref(),
+            list_indent("  - nested", false).as_deref(),
             Some("  "),
             "its parent's width, not its own indent"
         );
         for line in ["", "    ", "plain text", "-no space", "# Head"] {
-            assert_eq!(list_indent(line), None, "{line:?}");
+            assert_eq!(list_indent(line, false), None, "{line:?}");
         }
     }
 
@@ -935,19 +1070,58 @@ mod tests {
 
     #[test]
     fn a_fence_closes_itself_only_while_it_is_unmatched() {
-        assert!(closes_fence("```", "\nprose\n"));
-        assert!(closes_fence("```rust", "\nprose\n"));
-        assert!(closes_fence("  ```", "\n"), "an indented fence too");
-        assert!(
-            !closes_fence("```", "\ncode\n```\n"),
+        let closes = |line| closing_fence("", line, "\nprose\n");
+        assert_eq!(closes("```").as_deref(), Some("```"));
+        assert_eq!(closes("```rust").as_deref(), Some("```"));
+        assert_eq!(
+            closes("  ```").as_deref(),
+            Some("```"),
+            "an indented fence too"
+        );
+        assert_eq!(
+            closes("~~~py").as_deref(),
+            Some("~~~"),
+            "tildes close tildes"
+        );
+        assert_eq!(
+            closes("````").as_deref(),
+            Some("````"),
+            "a longer run in kind"
+        );
+        assert_eq!(
+            closing_fence("", "```", "\ncode\n```\n"),
+            None,
             "a closer below already matches it"
         );
-        assert!(
-            closes_fence("```", "\ncode\n```\nmore\n```py\n"),
+        assert_eq!(
+            closing_fence("", "```", "\ncode\n```\nmore\n```py\n").as_deref(),
+            Some("```"),
             "two below means the next one is this block's opener again"
         );
-        assert!(!closes_fence("prose", "\n"));
-        assert!(!closes_fence("``", "\n"));
-        assert!(!closes_fence("```rust extra", "\n"), "not an info string");
+        assert_eq!(
+            closing_fence("", "````", "\n```\n").as_deref(),
+            Some("````"),
+            "a shorter run does not close it"
+        );
+        for line in ["prose", "``", "```rust extra", "```a`b"] {
+            assert_eq!(closes(line), None, "{line:?}");
+        }
+    }
+
+    /// A fence typed under an open block closes it, or is code in it, and gets no closer.
+    #[test]
+    fn a_closing_fence_is_not_closed_again() {
+        assert_eq!(closing_fence("```\ncode\n", "```", "\n"), None);
+        assert_eq!(closing_fence("```py\ncode\n", "```", "\n\n```\n"), None);
+        assert_eq!(
+            closing_fence("~~~\n", "```", "\n"),
+            None,
+            "backticks in a tilde block are code"
+        );
+        assert_eq!(
+            closing_fence("```\na\n```\n\n", "```", "\n").as_deref(),
+            Some("```"),
+            "a block closed above leaves this one opening"
+        );
     }
 }

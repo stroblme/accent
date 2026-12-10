@@ -542,6 +542,12 @@ fn editor_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
         (1.0, 16.0, 1.0),
         |c| &mut c.indent_width,
     ));
+    group.add(&switch_row(
+        rows,
+        "Indent Lists with Tabs",
+        Some("Nest list items with a tab instead of spaces"),
+        |c| &mut c.indent_lists_with_tabs,
+    ));
     let switches: [(&str, &str, Switch); 5] = [
         (
             "Spell Checking",

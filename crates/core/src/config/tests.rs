@@ -76,6 +76,7 @@ fn config_roundtrip_parses_the_documented_example() {
     assert!(c.full_width_preview);
     assert_eq!(c.paper_size, PaperSize::A4);
     assert_eq!(c.indent_width, 4);
+    assert!(c.indent_lists_with_tabs);
     assert!(!c.forward_keys_to_terminal);
     assert_eq!(c.debug_terminal, DebugTerminal::Down);
     assert!(c.graph_find_opens);

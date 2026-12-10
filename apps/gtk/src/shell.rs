@@ -208,6 +208,7 @@ impl Shell {
         if changed.recolour {
             theme::set_recolour(config.recolour);
         }
+        crate::typing::set_list_tabs(config.indent_lists_with_tabs);
         // Cloned out of the borrow: applying a config reaches a long way into each window.
         let apps: Vec<Rc<App>> = self.windows.borrow().clone();
         for app in apps {

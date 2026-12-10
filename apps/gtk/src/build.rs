@@ -16,6 +16,7 @@ pub fn build_window(
     install_chrome_css();
     theme::apply(shell.config.borrow().theme);
     theme::set_recolour(shell.config.borrow().recolour);
+    crate::typing::set_list_tabs(shell.config.borrow().indent_lists_with_tabs);
 
     // No root is a window opened on a file or on shells: no index to build and no watcher to run.
     // A root that is an `ssh://` address is a vault on another machine — it opens the same way and
