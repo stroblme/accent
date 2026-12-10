@@ -1017,7 +1017,7 @@ pub(crate) fn answer<T: serde::Serialize>(r: Result<T, impl Into<Error>>) -> Res
 /// Dispatch the remote surface through [`crate::vault::dispatch`] plus
 /// operations the method table cannot express, including document lifecycle.
 /// Session files, local config and path arithmetic stay on the window's machine.
-fn dispatch(vault: &Local, method: &str, p: &Value) -> Result<Value> {
+pub(crate) fn dispatch(vault: &Local, method: &str, p: &Value) -> Result<Value> {
     if let Some(answer) = crate::vault::dispatch(vault, method, p)
         .or_else(|| crate::language::dispatch(vault, method, p))
         .or_else(|| crate::debug::dispatch(vault, method, p))

@@ -19,9 +19,9 @@ use crate::link::Stop;
 use crate::local::Local;
 use crate::{
     Backlink, CodeSymbol, Commit, Etag, Event, FileEdits, FileRow, HeadingHit, KeptLink, Location,
-    Match, Mention, Options, OutLink, PageEdit, PdfLink, RenamePlan, RenameReport, RepageReport,
-    ReplaceReport, Repo, Result, SearchHit, Session, Stats, Status, Submodule, SymbolName,
-    UndoReport, VaultConfig, fs, git, remote, rpc, ssh,
+    Match, Mention, Options, OutLink, OutsideRow, PageEdit, PdfLink, RenamePlan, RenameReport,
+    RepageReport, ReplaceReport, Repo, Result, SearchHit, Session, Stats, Status, Submodule,
+    SymbolName, UndoReport, VaultConfig, fs, git, remote, rpc, ssh,
 };
 
 /// An open vault with the same interface for local and remote files.
@@ -417,6 +417,18 @@ methods! {
     /// The file a shell's output names where the files are, absolute or from home (`~/`), by its
     /// absolute path there, or `None` for a folder or nothing: a host's home is the host's to say.
     shell_file(path: ref str) -> Option<String>;
+    /// A folder outside the vault, absolute or from home (`~/`), by its canonical path where the
+    /// files are, or `None` where no folder is; from then on it and what is under it may be
+    /// listed, watched and read ([`list_outside`](Vault::list_outside)), and nothing
+    /// else outside the vault may.
+    outside_folder(path: ref str) -> Option<String>;
+    /// The children of `dir`, a folder [`outside_folder`](Vault::outside_folder) answered or one
+    /// under it, in the file tree's `order`.
+    list_outside(dir: ref str, order: val Order) -> Vec<OutsideRow>;
+    /// Watch `dirs`, folders outside the vault the tree lists, one level each, until asked with
+    /// `on` false, which for an [`outside_folder`](Vault::outside_folder) ends every watch under
+    /// it: their news is [`Event::UnindexedChanged`] naming the absolute folders.
+    watch_outside(dirs: ref [String], on: val bool) -> ();
     stat(rel: ref str) -> Option<Etag>;
     /// Permanently delete a remote file or directory after UI confirmation.
     /// Local deletion uses the desktop system trash.

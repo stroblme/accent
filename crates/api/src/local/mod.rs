@@ -20,11 +20,13 @@ use crate::{Event, VaultConfig, debug, kernel, language, locked};
 mod files;
 mod ignored;
 mod index;
+mod outside;
 mod pdf_text;
 
 pub(crate) use files::applied;
 pub(crate) use ignored::{Ignored, Listing};
 pub(crate) use index::list_dir;
+pub use outside::OutsideRow;
 
 /// One open vault: the index, the watcher, and the worker thread that owns both writers.
 pub(crate) struct Local {
@@ -64,6 +66,8 @@ pub(crate) struct Local {
     /// The files a shell's output named that [`Local::shell_file`] found, by the absolute path it
     /// answered, which [`Local::read_named`] then reads.
     shell_files: Mutex<HashSet<String>>,
+    /// The folders outside the vault a caller named, which the file tree lists ([`outside`]).
+    outside: outside::Outside,
     /// The saves sent in parts ([`Local::save_part`]) that no commit has landed yet, removed with
     /// the vault: what a window that went mid-save leaves.
     staged: Mutex<Vec<PathBuf>>,
@@ -132,6 +136,7 @@ impl Local {
             false => None,
         };
         // The providers send their diagnostics down the same channel the worker's events use.
+        let outside = outside::Outside::new(events.clone());
         let lang = language::Languages::new(root.clone(), db.to_path_buf(), events.clone());
         let debug = Arc::new(debug::Debugs::new(root.clone(), events.clone()));
         let kernels = Arc::new(kernel::Kernels::new(root.clone(), events.clone()));
@@ -166,6 +171,7 @@ impl Local {
                 pdf_text,
                 undo: Mutex::new(None),
                 shell_files: Mutex::default(),
+                outside,
                 staged: Mutex::default(),
             },
             event_rx,

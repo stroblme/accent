@@ -168,10 +168,11 @@ impl Local {
         fs::read_text_within(&self.resolve(rel)?, cap).map_err(named(rel))
     }
 
-    /// Read a host dependency only while a live language session has named its absolute path, or
-    /// a file a shell's output named once [`shell_file`](Self::shell_file) has found it.
+    /// Read a host dependency only while a live language session has named its absolute path, a
+    /// file a shell's output named once [`shell_file`](Self::shell_file) has found it, or one in a
+    /// folder [`outside_folder`](Self::outside_folder) answered.
     pub fn read_named(&self, abs: &str) -> Result<fs::Read> {
-        let shell = || locked(&self.shell_files).contains(abs);
+        let shell = || locked(&self.shell_files).contains(abs) || self.outside.holds(abs);
         if !std::path::Path::new(abs).is_absolute() || !(self.lang.named(abs) || shell()) {
             return Err(
                 accent_core::Error::Invalid(format!("no language session named {abs}")).into(),

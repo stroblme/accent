@@ -476,6 +476,55 @@ pub fn unindexed_children(
     Ok(out)
 }
 
+/// Every child of `root`'s `rel` for a folder outside the vault, which the file tree lists whole:
+/// each with its kind and why a walk of `root` would leave it out, `None` for one it would enter
+/// or read. `root`'s own `.gitignore`s and dependency trees decide that, as the vault's decide
+/// for the vault; a link to nothing is [`Unindexed::Dangling`], a dot-named one never listed.
+pub fn outside_children(
+    root: &Path,
+    rel: &str,
+) -> crate::Result<Vec<(String, FileKind, Option<Unindexed>)>> {
+    let mut ignores = dir_ignores(root);
+    let inside = is_unindexed(root, rel, &mut ignores);
+    let mut out = Vec::new();
+    let listed = |e| crate::Error::io(rel, e);
+    for entry in std::fs::read_dir(root.join(rel)).map_err(listed)? {
+        let entry = entry.map_err(listed)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if out_of_reach(&name) {
+            continue;
+        }
+        let rel_path = match rel.is_empty() {
+            true => name.clone(),
+            false => format!("{rel}/{name}"),
+        };
+        let path = entry.path();
+        let dir = match entry.file_type() {
+            Ok(t) if !t.is_symlink() => t.is_dir(),
+            // A link reads as what it leads to, as `unindexed_children` reads one.
+            _ => match std::fs::metadata(&path) {
+                Ok(meta) => meta.is_dir(),
+                Err(_) if name.starts_with('.') => continue,
+                Err(_) => {
+                    out.push((rel_path, classify(&name), Some(Unindexed::Dangling)));
+                    continue;
+                }
+            },
+        };
+        let why = match inside {
+            Some(Unindexed::Dependency) => Some(Unindexed::Dependency),
+            _ if dir && (SKIP_DIRS.contains(&name.as_str()) || is_dependency_tree(&path)) => {
+                Some(Unindexed::Dependency)
+            }
+            Some(why) => Some(why),
+            None => in_ignored_dir(&mut ignores, &rel_path, dir).then_some(Unindexed::Ignored),
+        };
+        let kind = if dir { FileKind::Dir } else { classify(&name) };
+        out.push((rel_path, kind, why));
+    }
+    Ok(out)
+}
+
 /// Every file inside a directory git ignores, by vault-relative path, in path order: the folders
 /// the index never walks, listed whole for Go to File, `[[` completion and a link naming a file in
 /// one. A dependency tree stays out, inside an ignored folder too: it is somebody else's, as the
@@ -1636,6 +1685,44 @@ mod tests {
         assert_eq!(
             why("build/node_modules", "build/node_modules/pkg"),
             Some(Unindexed::Dependency)
+        );
+    }
+
+    /// A folder outside the vault lists every child, its own `.gitignore` and dependency trees
+    /// saying which ones a walk would leave out.
+    #[test]
+    fn outside_children_lists_everything_and_says_what_a_walk_leaves_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        fs::write(at(".gitignore"), "build/\n").unwrap();
+        fs::write(at("a.md"), "a").unwrap();
+        fs::create_dir_all(at("build")).unwrap();
+        fs::write(at("build/out.md"), "o").unwrap();
+        fs::create_dir_all(at("node_modules/pkg")).unwrap();
+        fs::create_dir(at(".git")).unwrap();
+        std::os::unix::fs::symlink("gone.md", at("moved.md")).unwrap();
+        let rows = |rel: &str| {
+            let mut rows: Vec<(String, Option<Unindexed>)> = outside_children(dir.path(), rel)
+                .unwrap()
+                .into_iter()
+                .map(|(rel, _, why)| (rel, why))
+                .collect();
+            rows.sort_by(|a, b| a.0.cmp(&b.0));
+            rows
+        };
+        assert_eq!(
+            rows(""),
+            [
+                (".gitignore".into(), None),
+                ("a.md".into(), None),
+                ("build".into(), Some(Unindexed::Ignored)),
+                ("moved.md".into(), Some(Unindexed::Dangling)),
+                ("node_modules".into(), Some(Unindexed::Dependency)),
+            ]
+        );
+        assert_eq!(
+            rows("build"),
+            [("build/out.md".into(), Some(Unindexed::Ignored))]
         );
     }
 

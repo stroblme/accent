@@ -34,6 +34,7 @@ mod tests;
 
 pub use error::{Error, Result};
 pub(crate) use local::Local;
+pub use local::OutsideRow;
 pub use paths::conflict_original_rel;
 pub use vault::Vault;
 // The module too: a tab matches on `fs::Read`, and the façade hands one back.
