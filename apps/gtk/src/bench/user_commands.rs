@@ -29,6 +29,7 @@ fn command(name: &str, run: &str, shortcut: Option<&str>) -> CustomCommand {
         name: name.into(),
         run: run.into(),
         shortcut: shortcut.map(str::to_string),
+        sandbox: false,
     }
 }
 

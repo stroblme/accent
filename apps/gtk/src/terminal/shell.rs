@@ -22,16 +22,19 @@ pub struct Run {
     pub(super) resumed: Cell<bool>,
     /// The file a terminal editor's tab edits, which it is titled, iconed and put back as.
     pub(super) edits: Option<Edits>,
+    /// Whether the line runs in `accent-cli sandbox` of the vault it starts at.
+    sandbox: bool,
 }
 
 impl Run {
-    /// `line` run under `name` in a new shell.
-    pub fn new(name: String, line: String) -> Run {
+    /// `line` run under `name` in a new shell, in the vault's sandbox if `sandbox` says so.
+    pub fn new(name: String, line: String, sandbox: bool) -> Run {
         Run {
             name,
             line: RefCell::new(Some(line)),
             resumed: Cell::new(false),
             edits: None,
+            sandbox,
         }
     }
 
@@ -43,6 +46,7 @@ impl Run {
             line: RefCell::new(Some(line)),
             resumed: Cell::new(false),
             edits: Some(edits),
+            sandbox: false,
         }
     }
 
@@ -53,11 +57,12 @@ impl Run {
             line: RefCell::new(None),
             resumed: Cell::new(true),
             edits: None,
+            sandbox: false,
         }
     }
 
-    /// What `attach` is given for it: `--run <line>` the first time, `--existing` after, and an
-    /// editor's line every time.
+    /// What `attach` is given for it: `--run <line>` the first time, after `--sandbox` for a
+    /// sandboxed one, `--existing` after, and an editor's line every time.
     pub(super) fn flags(&self) -> Vec<String> {
         let line = match self.edits {
             Some(_) => self.line.borrow().clone(),
@@ -65,6 +70,7 @@ impl Run {
         };
         self.resumed.set(line.is_none());
         match line {
+            Some(line) if self.sandbox => vec!["--sandbox".into(), "--run".into(), line],
             Some(line) => vec!["--run".to_string(), line],
             None => vec!["--existing".to_string()],
         }
@@ -218,8 +224,14 @@ pub(super) fn command(
             argv.push(id.to_string());
             (None, argv, Vec::new())
         }
-        // Unheld: a command runs as the holder would run it, and one to take up again is gone.
+        // Unheld: a command runs as the holder would run it, and one to take up again is gone. A
+        // sandboxed one does not run, as only accent-cli sandboxes it.
         (Shell::Local(cwd), None) => match flags {
+            [sandbox, ..] if sandbox == "--sandbox" => {
+                let says = "echo 'accent-cli is missing, so this command cannot run sandboxed'";
+                let argv = ["/bin/sh", "-c", says].map(str::to_string);
+                (Some(cwd.clone()), argv.to_vec(), Vec::new())
+            }
             [_, line] => {
                 let argv = [user_shell().as_str(), "-l", "-i", "-c", line].map(str::to_string);
                 (Some(cwd.clone()), argv.to_vec(), Vec::new())

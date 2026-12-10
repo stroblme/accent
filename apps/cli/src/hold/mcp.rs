@@ -57,7 +57,8 @@ fn scoped(vault: &Path, id: &str) -> io::Result<Value> {
     Ok(json!({"id": id, "owner": super::mcp_owner(vault)?}))
 }
 
-fn quoted(value: &str) -> String {
+/// `value` as one word of a POSIX shell line.
+pub(super) fn quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 

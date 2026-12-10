@@ -19,11 +19,28 @@ use std::thread;
 use std::time::Duration;
 
 /// Attach this terminal to shell `id`, starting the holder and shell in `cwd` for `owner` if needed,
-/// the shell running `run` in place of its prompt when given one. Returns the shell's exit status,
-/// 0 on takeover, or [`FAILED`] if attachment fails.
-pub fn attach(id: &str, cwd: Option<PathBuf>, owner: &str, run: Option<String>) -> i32 {
+/// the shell running `run` in place of its prompt when given one, in `accent-cli sandbox` of the
+/// vault at `cwd` when `sandbox` says so. Returns the shell's exit status, 0 on takeover, or
+/// [`FAILED`] if attachment fails.
+pub fn attach(
+    id: &str,
+    cwd: Option<PathBuf>,
+    owner: &str,
+    run: Option<String>,
+    sandbox: bool,
+) -> i32 {
     // Absolute: the holder runs in `/`.
     let cwd = std::path::absolute(cwd.unwrap_or_else(|| ".".into())).unwrap_or_default();
+    let run = match (run, sandbox) {
+        (Some(line), true) => match sandboxed(&cwd, &line) {
+            Ok(line) => Some(line),
+            Err(e) => {
+                eprintln!("accent-cli: cannot run {line} sandboxed: {e}");
+                return FAILED;
+            }
+        },
+        (run, _) => run,
+    };
     let winch = block_winch();
     let saved = raw();
     let code = relay(id, &cwd, owner, run, winch, false);
@@ -32,6 +49,22 @@ pub fn attach(id: &str, cwd: Option<PathBuf>, owner: &str, run: Option<String>) 
         unsafe { libc::tcsetattr(0, libc::TCSANOW, &saved) };
     }
     code
+}
+
+/// The shell line that runs `line` in `accent-cli sandbox` of the vault at `root`, this binary's.
+fn sandboxed(root: &Path, line: &str) -> io::Result<String> {
+    let exe = std::env::current_exe()?;
+    let utf8 = |p: &Path| {
+        p.to_str()
+            .map(super::mcp::quoted)
+            .ok_or_else(|| io::Error::other(format!("{} is not UTF-8", p.display())))
+    };
+    Ok(format!(
+        "exec {} sandbox --vault {} -- \"$SHELL\" -c {}",
+        utf8(&exe)?,
+        utf8(root)?,
+        super::mcp::quoted(line)
+    ))
 }
 
 /// Attach only to a live terminal owned by or shared with this vault; never create a shell.

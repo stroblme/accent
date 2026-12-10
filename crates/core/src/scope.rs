@@ -68,6 +68,44 @@ impl Scope {
             .iter()
             .any(|d| d != rel && Path::new(d).starts_with(rel))
     }
+
+    /// Whether the files at `root` show the agent no more than the scope does, as inside
+    /// `accent-cli sandbox`: every entry on the way to a folder is a folder of the scope or on
+    /// the way to one, and no repository above the root holds the history of the rest.
+    pub fn sealed(&self, root: &Path) -> bool {
+        let entries_shown = |rel: &str| match std::fs::read_dir(root.join(rel)) {
+            Ok(entries) => entries.flatten().all(|e| {
+                let name = e.file_name();
+                let child = Path::new(rel).join(name);
+                let child = child.to_string_lossy();
+                self.shows(&child) || self.leads_to(&child)
+            }),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        let ways: Vec<String> = std::iter::once(String::new())
+            .chain(self.dirs.iter().flat_map(|d| {
+                Path::new(d)
+                    .ancestors()
+                    .skip(1)
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            }))
+            .collect();
+        ways.iter().all(|w| entries_shown(w))
+            && root
+                .ancestors()
+                .skip(1)
+                .all(|a| empty_or_none(&a.join(".git")))
+    }
+}
+
+/// Whether nothing is at `path`, or nothing with anything in it.
+fn empty_or_none(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Err(_) => true,
+        Ok(m) if m.is_dir() => std::fs::read_dir(path).is_ok_and(|mut d| d.next().is_none()),
+        Ok(m) => m.len() == 0,
+    }
 }
 
 #[cfg(test)]
@@ -88,5 +126,24 @@ mod tests {
         assert!(s.leads_to("") && s.leads_to("Work"));
         assert!(!s.leads_to("Work/shared") && !s.leads_to("Public") && !s.leads_to("Wo"));
         assert!(!scope(&[]).shows("a") && !scope(&[]).leads_to(""));
+    }
+
+    #[test]
+    fn sealed_only_when_nothing_else_is_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("v");
+        std::fs::create_dir_all(root.join("Work/shared")).unwrap();
+        std::fs::create_dir_all(root.join("Public")).unwrap();
+        let s = scope(&["Public", "Work/shared"]);
+        assert!(s.sealed(&root));
+        std::fs::write(root.join("Public/a.md"), "").unwrap();
+        assert!(s.sealed(&root));
+        std::fs::write(root.join("Work/hidden.md"), "").unwrap();
+        assert!(!s.sealed(&root));
+        std::fs::remove_file(root.join("Work/hidden.md")).unwrap();
+        std::fs::create_dir(tmp.path().join(".git")).unwrap();
+        assert!(s.sealed(&root));
+        std::fs::write(tmp.path().join(".git/HEAD"), "").unwrap();
+        assert!(!s.sealed(&root));
     }
 }

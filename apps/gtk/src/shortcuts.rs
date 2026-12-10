@@ -297,6 +297,7 @@ mod tests {
             name: name.into(),
             run: "true".into(),
             shortcut: shortcut.map(str::to_string),
+            sandbox: false,
         };
         config.commands = vec![
             command("Claude", Some("<Control><Shift>k")),

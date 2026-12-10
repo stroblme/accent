@@ -43,11 +43,13 @@ const INSTRUCTIONS: &str = "The notes of one accent vault: markdown files linked
 /// tools that write.
 pub fn run(root: &Path, db: &Path, read_only: bool, allow_jobs: bool) -> Result<()> {
     // Before `Config::load`, which reads a broken file as no config at all.
+    // Jobs and terminals read what the files show, which is the scope alone in a sandbox.
     let scope = Scope::load(root)?;
-    if scope.is_some() && allow_jobs {
+    let real = root.canonicalize()?;
+    if allow_jobs && scope.as_ref().is_some_and(|s| !s.sealed(&real)) {
         bail!(
-            "--allow-jobs is refused while agent_dirs limits what an agent sees of {}: a job \
-             or a terminal reads the whole vault",
+            "--allow-jobs is refused while agent_dirs limits what an agent sees of {}, outside \
+             `accent-cli sandbox`: a job or a terminal reads the whole vault",
             root.display()
         );
     }

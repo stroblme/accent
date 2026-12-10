@@ -4,12 +4,14 @@
 mod hold;
 mod jobs;
 mod mcp;
+mod sandbox;
 
 use accent_api::{Event, Progress, ReconcileStats, Vault, VaultConfig};
 use accent_core::index::{Phase, default_db_path};
 use accent_core::walk::{self, ScanOptions};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -162,7 +164,22 @@ enum Cmd {
         /// with it.
         #[arg(long, conflicts_with = "existing")]
         run: Option<String>,
+        /// Run --run in `accent-cli sandbox` of the vault at --cwd.
+        #[arg(long, requires = "run")]
+        sandbox: bool,
         id: String,
+    },
+    /// Run a command, an agent's, under bubblewrap at the vault root, shown only the folders
+    /// `agent_dirs` lists for the vault in config.toml, without the vault's repository, accent's
+    /// index, sessions and held terminals, or the session's runtime folder. Refuse to run without
+    /// such a list or without bubblewrap.
+    Sandbox {
+        /// Vault root directory.
+        #[arg(long)]
+        vault: PathBuf,
+        /// The command and its arguments.
+        #[arg(last = true, required = true)]
+        command: Vec<OsString>,
     },
     /// End a held shell and its jobs. Pending attaches with this ID are cancelled.
     Kill { id: String },
@@ -324,12 +341,14 @@ fn main() -> Result<()> {
             cwd,
             owner,
             run,
+            sandbox,
             id,
         } => std::process::exit(match (existing, vault) {
             (true, Some(vault)) => hold::client::attach_vault(&id, &vault),
             (true, None) => hold::client::attach_existing(&id, Path::new("/"), &owner),
-            (false, _) => hold::client::attach(&id, cwd, &owner, run),
+            (false, _) => hold::client::attach(&id, cwd, &owner, run, sandbox),
         }),
+        Cmd::Sandbox { vault, command } => sandbox::run(&vault, &command)?,
         Cmd::Kill { id } => hold::client::kill(&id)?,
         Cmd::Held => hold::client::held()?,
         Cmd::Share { id, vault } => hold::client::share(&id, &vault)?,

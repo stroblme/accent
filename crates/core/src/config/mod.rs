@@ -49,6 +49,7 @@ diagrams = true
 name = "Claude"
 run = "claude"
 shortcut = "<Control><Shift>j"
+sandbox = true
 
 [[commands]]
 name = "Build"
@@ -304,6 +305,9 @@ pub struct CustomCommand {
     /// One accelerator in GTK's syntax (`<Control><Shift>j`), as `[shortcuts]` writes them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<String>,
+    /// Run it in `accent-cli sandbox`, an agent kept to the vault's `agent_dirs`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandbox: bool,
 }
 
 /// User-defined search exclusions, combined with git ignores. `All` includes them, the file tree

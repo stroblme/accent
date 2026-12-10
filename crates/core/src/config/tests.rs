@@ -103,9 +103,11 @@ fn config_roundtrip_parses_the_documented_example() {
         name: "Claude".into(),
         run: "claude".into(),
         shortcut: Some("<Control><Shift>j".into()),
+        sandbox: true,
     };
     assert_eq!(c.commands[0], claude);
     assert_eq!(c.commands[1].shortcut, None);
+    assert!(!c.commands[1].sandbox);
     assert_eq!(c.search.exclude, ["Archive", "Code/vendor"]);
     assert!(!c.drawing.mouse);
     assert_eq!(c.drawing.pen_width, 2.0);

@@ -112,7 +112,7 @@ impl App {
             },
             None => terminal::Shell::Local(self.vault().map_or_else(glib::home_dir, |v| v.root())),
         };
-        let run = terminal::Run::new(command.name, command.run);
+        let run = terminal::Run::new(command.name, command.run, command.sandbox);
         self.open_term(terminal::new_key(), shell, Opened::Kept, None, Some(run));
     }
 }
@@ -133,11 +133,13 @@ mod tests {
                     name: "Claude".into(),
                     run: "claude".into(),
                     shortcut: Some("<Control><Shift>k".into()),
+                    sandbox: false,
                 },
                 CustomCommand {
                     name: "Build".into(),
                     run: "make".into(),
                     shortcut: None,
+                    sandbox: false,
                 },
             ],
             ..Config::default()
