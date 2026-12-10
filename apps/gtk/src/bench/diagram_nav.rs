@@ -148,7 +148,8 @@ pub(super) fn bench_diagram_nav(app: &Rc<App>, arg: &str) {
     }
 }
 
-/// Write `text` to `rel`, open it, and hand over its tab once its page is laid out.
+/// Write `text` to `rel`, open it, and hand over its tab once its page is laid out at the size
+/// it keeps.
 async fn opened(app: &Rc<App>, rel: &str, text: &str) -> Option<Rc<crate::diagram::DiagramTab>> {
     std::fs::write(app.root().join(rel), text).expect("write the diagram");
     // A file written a moment ago is only in the vault once the watcher has seen it.
@@ -158,6 +159,15 @@ async fn opened(app: &Rc<App>, rel: &str, text: &str) -> Option<Rc<crate::diagra
         app.active_diagram().is_some_and(|tab| tab.laid_out())
     })
     .await;
+    // A second tab slides the tab bar in, the canvas fitting the page again a little smaller on
+    // each of its frames, so a pointer aimed before it is in can miss its shape.
+    let bar = find_widget(app.pane().bar.upcast_ref(), &|w| w.is::<gtk::Revealer>());
+    let bar = bar.and_downcast::<gtk::Revealer>();
+    let settled = || {
+        bar.as_ref()
+            .is_none_or(|bar| bar.reveals_child() == bar.is_child_revealed())
+    };
+    until("nav", "the tab bar", 5_000, settled).await;
     let tab = app.active_diagram();
     if tab.is_none() {
         println!("bench nav no_tab");
