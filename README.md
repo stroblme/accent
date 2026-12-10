@@ -28,11 +28,11 @@ Some other cool features involve (but are not limited to):
 - Focus mode, which fades out everything that is not around the caret.
 - Persistent terminal sessions a la `tmux`; don't panic when closing a window with a job running.
 - Automatic light and dark theme with a solarized option for both.
-- Presentation mode to show off whatever you're working on.
+- Presentation mode with a digital laser pointer to show off whatever you're working on.
 - Early version of a native rust-based draw.io editor.
 - MCP server and [Codegraph](https://github.com/colbymchenry/codegraph)-like `explore` command to make agents more efficient.
 - LaTeX (SyncTeX) PDF <-> Code sync: navigate from text to pdf and vice-versa.
-- Typst with tinymist: completion, diagnostics and a PDF rebuilt on every save.
+- Typst with tinymist: completion, diagnostics and instant PDF updates.
 
 ... and many more.
 I'm constantly adding new features and fixing bugs; let me know if you find some or got new ideas.
