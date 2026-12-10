@@ -47,6 +47,7 @@ mod notebook_lsp;
 mod notebook_paper;
 mod opens;
 mod outline;
+mod outside;
 mod panes;
 mod paper;
 mod paste;
@@ -498,6 +499,9 @@ use user_commands::bench_commands;
 ///   never listed, a link into the vault listed beside its file with a link drawn on it and one
 ///   to nothing listed so once its file appears; `<dir>` pictures the rows light and dark there
 ///   (`dangling::bench_dangling`). Writes into the vault.
+/// - `ACCENT_BENCH_OUTSIDE=<dir>`: a folder outside the vault in the Files pane, listed, fresh,
+///   opened from, searched and removed by its × through XTEST (`outside::bench_outside`). Writes
+///   into `<dir>`.
 /// - `ACCENT_BENCH_GRAPH=check:<rel>`, then `restored`: the Graph tab round `rel`, a press on
 ///   its nodes opening beside it, its menu, the vault's changes, find and the keys, and the tab
 ///   back with the session (`graph::bench_graph`). Writes into the vault, a scratch one. `time`:
@@ -598,6 +602,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
     }
     if let Ok(arg) = std::env::var("ACCENT_BENCH_DANGLING") {
         return dangling::bench_dangling(app, &arg);
+    }
+    if let Ok(dir) = std::env::var("ACCENT_BENCH_OUTSIDE") {
+        return outside::bench_outside(app, &dir);
     }
     if let Ok(arg) = std::env::var("ACCENT_BENCH_GRAPH") {
         return graph::bench_graph(app, &arg);

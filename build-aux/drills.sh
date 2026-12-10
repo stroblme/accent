@@ -1291,6 +1291,33 @@ drill_dangling() {
 		'bench dangling goto ["alias shortcut.md real/pre.md"]'
 }
 
+# A folder outside the vault shown as a shell's link shows one: listed under its heading, its own
+# .gitignore dimming its build folder and a dot-named file dimmed, a file written in it listed
+# within a second, one opened from its row as a tab on its own path, its text found by the Search
+# pane under a heading of its own, a link to a folder inside it revealed there rather than listed
+# twice, a folder of the vault revealed in the vault and the folder holding the vault refused, and
+# the arrow keys walking from the vault's last row over the heading into the folder, and the
+# folder taken out again by its ×, clicked through XTEST.
+drill_outside() {
+	out=$dir/out
+	mkdir -p "$out/sub" "$out/build" "$vault/notes"
+	echo 'build/' >"$out/.gitignore"
+	printf '# A\nzorblatoutside\n' >"$out/a.md"
+	echo 'built zorblatoutside' >"$out/build/b.md"
+	echo 'deep' >"$out/sub/c.md"
+	echo '# N' >"$vault/notes/n.md"
+	launch 60 ACCENT_BENCH_OUTSIDE="$out" >"$dir/outside"
+	has "$dir/outside" \
+		'bench outside listed rows=["~:di", "~/build:d-dim", "~/sub:di", "~/.gitignore:fi-dim", "~/a.md:fi"]' \
+		'bench outside down from=notes to=Some("~")' \
+		'bench outside relisted fresh.md=true' \
+		'bench outside opened key=Some("~/a.md")' \
+		'bench outside search rows=Some(["Outside the Vault", "a.md"])' \
+		'bench outside nested selected=Some("~/sub") roots=1' \
+		'bench outside vault selected=Some("notes") roots=1' \
+		'bench outside removed heading=false roots=0'
+}
+
 # The Graph tab opened on the whole vault, then unchecked round a note: the notes it links to and
 # is linked from, a ghost for one not written yet, a press opening a note beside the graph as the
 # other pane's preview with the keyboard left on the graph and growing the graph by its links,

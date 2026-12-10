@@ -431,7 +431,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A window showing No File Open takes a file's row anywhere on that page, as it takes a tab.
 - **With Shift a row writes a reference to itself instead** (user decision 2026-10-27): let go over the middle of text, it goes in where it lands as that text names a file — in a note or a notebook's markdown cell a link, `[[…]]` as a dropped image's embed is spelled (`![[…]]` for what a note draws, an image or a diagram; `[[file:…]]` in org), in code the path from the file, at a shell's prompt the quoted absolute path, the host's on a remote vault, typed and not run — a marked set one a line (a space apart at a shell) as one undo step, and the pane and the text take the keyboard.
   Shift because it is the one modifier a drag carries on X11 and under Mutter alike, both turning it into a move, a row otherwise asking only for a copy; while it is up the shade over such text says "Hold Shift to insert a link" (or a path), and while it is down an accent caret at the insertion point takes the shade's place, as the line between a PDF's pages does.
-  What takes no reference — a PDF, an image, a diagram, a comparison, a read-only or presented document, a file from outside the vault — opens or splits as without Shift; a folder's row gives code and a shell its path and a note nothing, a note following no link to a folder.
+  What takes no reference — a PDF, an image, a diagram, a comparison, a read-only or presented document, a file from outside the vault — opens or splits as without Shift; a folder's row gives code and a shell its path and a note nothing.
 - **An Outline, Search or References row writes one the same way** (user decision 2026-10-28): the file it names, and an Outline row of a note's headings that heading — `[[note#Heading]]` in a note, `[[file:…::*Heading]]` in org, in code the path with a markdown note's heading as its GitHub slug (`notes/plan.md#next-steps`), at a shell the path alone; an Outline row of anything else names its file.
   Without Shift such a row is dropped nowhere, the shade staying down and the hint up.
   A dragged tab writes none: libadwaita's tab drag offers a move alone, so the drop cannot tell Shift from no Shift (checked under X11, 2026-10-28, which reports no modifier during it either).
@@ -475,6 +475,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   What it finds has no FTS row to rank it by, so it comes last, in path order, under a Not Indexed heading.
   The walk greps the text as a case-insensitive literal, which folds no accent and takes a space for a space.
   Its tooltip names both halves.
+- The folders listed outside the vault (Files) are grepped whatever All says, as All's walk greps, and their rows come last under an Outside the Vault heading, named by their place on the disk and never rewritten by Replace All.
 - Replace All rewrites every file the index holds a body for, source files included, so its button counts every match the index lists, uncapped.
   Rows `All` adds past the index get no replacement preview: the rewrite never opens them.
 - A note is never excluded, whatever ignores it: a notes vault gitignoring its own `*.md` is ordinary, so every filter has a markdown escape, and the tree dims an ignored file rather than hiding it.
@@ -2421,7 +2422,7 @@ The `Ctrl` chords for application and document commands use GTK's `<Primary>` mo
 
 ### Files
 
-- Save `Ctrl+S`, Save As… `Ctrl+Shift+S`, Print…, Open in Browser, Export as PDF…, Export as HTML…, Export as PNG… and Export as SVG… (unbound), New File `Ctrl+N`, New Folder `Ctrl+Shift+N`, Upload Files (unbound), Add Folder to Sidebar… (unbound), Close Tab `Ctrl+W`, Open File `Ctrl+O`, Open Local `Ctrl+Shift+O`, Open Remote (unbound), Open Recent `Ctrl+R`, New Window (unbound), Reload Window (unbound), Close Vault (unbound), Quit `Ctrl+Q`.
+- Save `Ctrl+S`, Save As… `Ctrl+Shift+S`, Print…, Open in Browser, Export as PDF…, Export as HTML…, Export as PNG… and Export as SVG… (unbound), New File `Ctrl+N`, New Folder `Ctrl+Shift+N`, Upload Files (unbound), Add Folder to Sidebar (unbound), Close Tab `Ctrl+W`, Open File `Ctrl+O`, Open Local `Ctrl+Shift+O`, Open Remote (unbound), Open Recent `Ctrl+R`, New Window (unbound), Reload Window (unbound), Close Vault (unbound), Quit `Ctrl+Q`.
 - Open in New Window, Open Folder in Terminal, Cut File, Copy File, Move File to…, Paste Files, Download File… (a remote vault's), Leave Folder Out of Search and Reload Folder are the Files tree's own commands, all unbound (user decision 2026-11-03).
   Each acts on the selected row, else on the vault file in front, as Rename does, and Paste, the terminal, Leave Out of Search and Reload on the folder that is, or that the file is in.
 - Print… and the exports act on the tab the menu was opened on, else the tab in front (Preview, Notebook, PDF, Diagram); over any tab but a note, a notebook, a PDF or a diagram they do nothing, as Save As… does, and one a tab has no such file for (PNG and SVG for a note or a notebook, HTML for a PDF or a diagram, PNG and SVG for a PDF) does nothing over it.

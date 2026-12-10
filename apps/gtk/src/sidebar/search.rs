@@ -49,6 +49,8 @@ const WIDEN_AFTER: Duration = Duration::from_millis(350);
 const SHORTEST_ROW: i32 = 24;
 /// The heading over the rows All's walk found past the index.
 const NOT_INDEXED: &str = "Not Indexed";
+/// The heading over the rows found in the folders outside the vault the Files tree lists.
+const OUTSIDE: &str = "Outside the Vault";
 /// Maximum matches per tail-row expansion. Retain another tail row for the rest so large files
 /// expand in manageable batches instead of filling the list.
 const MORE_AT_ONCE: usize = 100;
@@ -71,12 +73,14 @@ pub enum Query {
         all: bool,
     },
     /// The ranked query's text as a case-insensitive literal over the trees the index never
-    /// entered, at most `limit` rows. `stop` turns true once a newer question has been asked, and
-    /// the walk ends there.
+    /// entered, with `all`, and the folders outside the vault the Files tree lists, at most
+    /// `limit` rows. `stop` turns true once a newer question has been asked, and the walk ends
+    /// there.
     Walk {
         text: String,
         limit: usize,
         stop: Box<dyn Fn() -> bool + Send + Sync>,
+        all: bool,
     },
 }
 
@@ -88,7 +92,8 @@ pub enum Answer {
         hits: Vec<Match>,
         /// How many of those there are in all, which the capped list cannot say.
         total: usize,
-        /// The matches All's walk found past the index. Listed, never rewritten.
+        /// The matches All's walk found past the index, then those in the folders outside the
+        /// vault, named by absolute path. Listed, never rewritten.
         walked: Vec<Match>,
     },
     Walked(Vec<Match>),
@@ -99,6 +104,9 @@ pub enum Answer {
 // would only hide the signature the caller has to write.
 #[allow(clippy::type_complexity)]
 pub struct Data {
+    /// Whether the Files tree lists folders outside the vault, which a ranked query's walk then
+    /// greps whatever All says.
+    pub outside: Rc<dyn Fn() -> bool>,
     /// Runs on a worker thread, so it may touch nothing the main loop owns.
     pub search: Arc<dyn Fn(Query) -> Answer + Send + Sync>,
     /// Rewrite every match in the vault. `literal` says whether `$1` in the replacement is a
@@ -664,8 +672,9 @@ impl Search {
             if search.generation.load(Ordering::Relaxed) == mine {
                 search.pages.replace(pages);
                 search.show(&key, answer, &bodies);
-                if let (Some(listed), Some(walk)) = (listed, walk.filter(|_| key.all)) {
-                    search.widen_soon(mine, t0, listed, walk);
+                let widen = key.all || (search.data.outside)();
+                if let (Some(listed), Some(walk)) = (listed, walk.filter(|_| widen)) {
+                    search.widen_soon(mine, t0, listed, walk, key.all);
                 }
             }
             search.set_busy(search.busy());
@@ -678,7 +687,14 @@ impl Search {
     ///
     /// A newer query cancels the pending walk and stops one under way through the generation
     /// check; discard replies that still arrive afterward.
-    fn widen_soon(self: &Rc<Self>, mine: u64, asked: Instant, listed: usize, walk: String) {
+    fn widen_soon(
+        self: &Rc<Self>,
+        mine: u64,
+        asked: Instant,
+        listed: usize,
+        walk: String,
+        all: bool,
+    ) {
         let search = self.clone();
         glib::spawn_future_local(async move {
             glib::timeout_future(WIDEN_AFTER.saturating_sub(asked.elapsed())).await;
@@ -692,6 +708,7 @@ impl Search {
                 text: walk.clone(),
                 limit: room,
                 stop: Box::new(stale.clone()),
+                all,
             };
             if let Some((Answer::Walked(walked), bodies)) = search.ask("walk", &walk, query).await
                 && !stale()
@@ -1200,14 +1217,20 @@ fn grep_rows(
     rows
 }
 
-/// The rows All's walk found past the index, under a heading that says so: the matched line
-/// marked as a grep row's is, and no replacement preview, because Replace All never opens them.
+/// The rows All's walk found past the index, and those found outside the vault, each under a
+/// heading that says so: the matched line marked as a grep row's is, and no replacement preview,
+/// because Replace All never opens them.
 fn walked_rows(walked: Vec<Match>, re: &Regex, accent: &str) -> Vec<Row> {
-    if walked.is_empty() {
-        return Vec::new();
+    let (outside, unindexed): (Vec<Match>, Vec<Match>) = walked
+        .into_iter()
+        .partition(|m| m.rel_path.starts_with('/'));
+    let mut rows = Vec::new();
+    for (name, found) in [(NOT_INDEXED, unindexed), (OUTSIDE, outside)] {
+        if !found.is_empty() {
+            rows.push(heading(name));
+            rows.extend(grep_rows(found, re, None, true, accent));
+        }
     }
-    let mut rows = vec![heading(NOT_INDEXED)];
-    rows.extend(grep_rows(walked, re, None, true, accent));
     rows
 }
 

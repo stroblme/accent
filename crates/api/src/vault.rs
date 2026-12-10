@@ -419,7 +419,7 @@ methods! {
     shell_file(path: ref str) -> Option<String>;
     /// A folder outside the vault, absolute or from home (`~/`), by its canonical path where the
     /// files are, or `None` where no folder is; from then on it and what is under it may be
-    /// listed, watched and read ([`list_outside`](Vault::list_outside)), and nothing
+    /// listed, watched, read and searched ([`list_outside`](Vault::list_outside)), and nothing
     /// else outside the vault may.
     outside_folder(path: ref str) -> Option<String>;
     /// The children of `dir`, a folder [`outside_folder`](Vault::outside_folder) answered or one
@@ -811,6 +811,26 @@ impl Vault {
         match &self.backend {
             Backend::Local(v) => v.grep_unindexed(query, options, limit, stop),
             Backend::Remote(r) => r.call("grep_unindexed", json!([query, options, limit])),
+        }
+    }
+
+    /// [`grep_unindexed`](Self::grep_unindexed) over the folders outside the vault the tree lists,
+    /// `roots`, each read as the vault's walk would read it: its gitignored folders and dependency
+    /// trees left out. Its rows name their files by absolute path.
+    pub fn grep_outside(
+        &self,
+        roots: &[String],
+        query: &str,
+        options: Options,
+        limit: usize,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Match>> {
+        if limit == 0 || roots.is_empty() {
+            return Ok(Vec::new());
+        }
+        match &self.backend {
+            Backend::Local(v) => v.grep_outside(roots, query, options, limit, stop),
+            Backend::Remote(r) => r.call("grep_outside", json!([roots, query, options, limit])),
         }
     }
 

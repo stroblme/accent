@@ -1,5 +1,5 @@
 //! Folders outside the vault that the file tree lists for a while, never indexed: what a caller
-//! named is all that may be listed, watched or read here, so a host's `serve` reads no
+//! named is all that may be listed, watched, read or searched here, so a host's `serve` reads no
 //! path a window merely typed.
 
 use std::collections::{HashMap, HashSet};
@@ -8,12 +8,14 @@ use std::sync::Mutex;
 use std::sync::mpsc::Sender;
 
 use accent_core::order::Order;
+use accent_core::search;
 use accent_core::walk::{self, FileKind, Unindexed};
 use accent_core::watch::{VaultEvent, Watcher};
 use serde::{Deserialize, Serialize};
 
 use super::Local;
-use crate::{Event, FileRow, Result, locked};
+use super::index::grep_walk;
+use crate::{Event, FileRow, Match, Options, Result, locked};
 
 /// One child of a folder outside the vault ([`Local::list_outside`]), by its absolute path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +182,35 @@ impl Local {
         }
         Ok(())
     }
+
+    /// See [`Vault::grep_outside`](crate::Vault::grep_outside).
+    pub fn grep_outside(
+        &self,
+        roots: &[String],
+        query: &str,
+        options: Options,
+        limit: usize,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<Match>> {
+        let re = &search::pattern(query, options)?;
+        let mut out = Vec::new();
+        for root in roots {
+            if out.len() >= limit || stop() {
+                break;
+            }
+            self.outside.root_of(root)?;
+            let base = PathBuf::from(root);
+            // What the vault's own walk reads: its `.gitignore`d folders and dependency trees
+            // left out, as the tree dims them.
+            let opts = walk::ScanOptions {
+                follow_links: false,
+                ..walk::ScanOptions::default()
+            };
+            let name = |f: &walk::FileMeta| Some(base.join(&f.rel_path).to_string_lossy().into());
+            out.extend(grep_walk(&base, &opts, re, limit - out.len(), stop, &name)?);
+        }
+        Ok(out)
+    }
 }
 
 /// The folders whose listings `news` from the watch on `root` changed: each path's folder, and
@@ -215,7 +246,7 @@ mod tests {
     use super::*;
     use crate::VaultConfig;
 
-    /// Nothing is listed, watched or read outside the vault but under a folder named first,
+    /// Nothing is listed, watched or searched outside the vault but under a folder named first,
     /// and a `..` cannot climb out of one.
     #[test]
     fn only_a_named_folder_is_listed() {
@@ -244,6 +275,17 @@ mod tests {
         assert_eq!(paths, [format!("{dir}/sub"), format!("{dir}/b.md")]);
         assert!(local.list_outside(&format!("{dir}/sub/.."), order).is_err());
         assert!(local.list_outside("/", order).is_err());
+        let found = local
+            .grep_outside(
+                &[dir.to_string()],
+                "zorblat",
+                Options::default(),
+                10,
+                &|| false,
+            )
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].rel_path, format!("{dir}/sub/a.md"));
         assert!(local.read_named(&format!("{dir}/sub/a.md")).is_ok());
     }
 
@@ -297,5 +339,21 @@ mod tests {
         let rows: Vec<OutsideRow> =
             serde_json::from_value(ask("list_outside", json!([dir, order])).unwrap()).unwrap();
         assert_eq!(rows.len(), 1);
+        let found: Vec<Match> = serde_json::from_value(
+            ask(
+                "grep_outside",
+                json!([[dir], "zorblat", Options::default(), 10]),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(
+            ask(
+                "grep_outside",
+                json!([["/"], "zorblat", Options::default(), 10])
+            )
+            .is_err()
+        );
     }
 }

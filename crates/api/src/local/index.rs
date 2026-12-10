@@ -125,65 +125,9 @@ impl Local {
             target_gitignore: true,
             ..walk::ScanOptions::default()
         };
-        let out: Mutex<Vec<Match>> = Mutex::new(Vec::new());
-        // How many rows are in `out`. Read without the lock, so a file that matches nothing —
-        // which is nearly all of them — never touches it at all.
-        let found = AtomicUsize::new(0);
-        walk::visit(&self.root, &opts, &|f| {
-            if found.load(Ordering::Relaxed) >= limit || stop() {
-                return false;
-            }
-            if f.kind == FileKind::Dir || known.contains(&f.rel_path) {
-                return true;
-            }
-            let (mut rows, mut seen) = (Vec::new(), 0usize);
-            match fs::read_text(&f.canonical) {
-                Ok(fs::Read::Text(t)) if !t.lossy => {
-                    if let Some(text) = searched(&f.rel_path, t.text) {
-                        Index::matches_in(
-                            &f.rel_path,
-                            None,
-                            &text,
-                            re,
-                            limit,
-                            &mut rows,
-                            &mut seen,
-                        );
-                    }
-                }
-                Ok(_) => {}
-                // A file that vanished or cannot be read is not the query's problem.
-                Err(e) => tracing::debug!("grep skipped {}: {e}", f.rel_path),
-            }
-            if rows.is_empty() {
-                return true;
-            }
-            let mut out = locked(&out);
-            out.extend(rows);
-            found.store(out.len(), Ordering::Relaxed);
-            out.len() < limit
-        });
-        let mut out = out.into_inner().unwrap_or_else(|e| e.into_inner());
-        // Two threads can overshoot the budget between the load and the store; the extra rows
-        // are real matches, but the pane asked for `limit` of them.
-        out.sort_unstable_by(|a, b| (&a.rel_path, a.line).cmp(&(&b.rel_path, b.line)));
-        // `more` rides on a file's last listed row, so a cut that lands inside a file would drop
-        // its "+N more in this file" tail and leave the rows above it under-reporting. What the
-        // cut takes from that file is folded into the last row that survived — the rows are
-        // sorted, so those are the ones at the front of the cut. A file the cut misses entirely
-        // is not listed at all, which is the cap the pane already announces.
-        if out.len() > limit {
-            let cut = out.split_off(limit);
-            if let Some(tail) = out.last_mut() {
-                let lost: usize = cut
-                    .iter()
-                    .take_while(|m| m.rel_path == tail.rel_path)
-                    .map(|m| 1 + m.more)
-                    .sum();
-                tail.more += lost;
-            }
-        }
-        Ok(out)
+        grep_walk(&self.root, &opts, re, limit, stop, &|f| {
+            (!known.contains(&f.rel_path)).then(|| f.rel_path.clone())
+        })
     }
 
     pub fn tags(&self) -> Result<Vec<(String, i64)>> {
@@ -411,6 +355,74 @@ impl Local {
             .map(|(_, copy)| copy)
             .collect())
     }
+}
+
+/// The rows of a grep of the files a walk of `root` under `opts` reaches, at most `limit`, each
+/// named by what `name` calls its file and none of those it names nothing, sorted by name and
+/// line. Matched inside [`walk::visit`]'s workers with a shared row budget, `stop` checked before
+/// each file; a file cut short folds what it lost into its last row's `more`.
+pub(crate) fn grep_walk(
+    root: &Path,
+    opts: &walk::ScanOptions,
+    re: &search::Regex,
+    limit: usize,
+    stop: &(dyn Fn() -> bool + Sync),
+    name: &(dyn Fn(&walk::FileMeta) -> Option<String> + Sync),
+) -> Result<Vec<Match>> {
+    let out: Mutex<Vec<Match>> = Mutex::new(Vec::new());
+    // How many rows are in `out`. Read without the lock, so a file that matches nothing —
+    // which is nearly all of them — never touches it at all.
+    let found = AtomicUsize::new(0);
+    walk::visit(root, opts, &|f| {
+        if found.load(Ordering::Relaxed) >= limit || stop() {
+            return false;
+        }
+        if f.kind == FileKind::Dir {
+            return true;
+        }
+        let Some(named) = name(&f) else {
+            return true;
+        };
+        let (mut rows, mut seen) = (Vec::new(), 0usize);
+        match fs::read_text(&f.canonical) {
+            Ok(fs::Read::Text(t)) if !t.lossy => {
+                if let Some(text) = searched(&named, t.text) {
+                    Index::matches_in(&named, None, &text, re, limit, &mut rows, &mut seen);
+                }
+            }
+            Ok(_) => {}
+            // A file that vanished or cannot be read is not the query's problem.
+            Err(e) => tracing::debug!("grep skipped {named}: {e}"),
+        }
+        if rows.is_empty() {
+            return true;
+        }
+        let mut out = locked(&out);
+        out.extend(rows);
+        found.store(out.len(), Ordering::Relaxed);
+        out.len() < limit
+    });
+    let mut out = out.into_inner().unwrap_or_else(|e| e.into_inner());
+    // Two threads can overshoot the budget between the load and the store; the extra rows
+    // are real matches, but the pane asked for `limit` of them.
+    out.sort_unstable_by(|a, b| (&a.rel_path, a.line).cmp(&(&b.rel_path, b.line)));
+    // `more` rides on a file's last listed row, so a cut that lands inside a file would drop
+    // its "+N more in this file" tail and leave the rows above it under-reporting. What the
+    // cut takes from that file is folded into the last row that survived — the rows are
+    // sorted, so those are the ones at the front of the cut. A file the cut misses entirely
+    // is not listed at all, which is the cap the pane already announces.
+    if out.len() > limit {
+        let cut = out.split_off(limit);
+        if let Some(tail) = out.last_mut() {
+            let lost: usize = cut
+                .iter()
+                .take_while(|m| m.rel_path == tail.rel_path)
+                .map(|m| 1 + m.more)
+                .sum();
+            tail.more += lost;
+        }
+    }
+    Ok(out)
 }
 
 /// What [`Local::grep_unindexed`] matches of the file `rel` holding `text`, as the index would

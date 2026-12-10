@@ -675,9 +675,23 @@ fn debug_data(app: &Rc<App>) -> sidebar::DebugData {
     }
 }
 
-/// What the Search pane asks of the index.
+/// What the Search pane asks of the index, and of the folders outside the vault the Files tree
+/// lists, which it greps whatever the All toggle says.
 fn search_data(app: &Rc<App>, vault: &Arc<Vault>) -> sidebar::SearchData {
+    let roots = app
+        .tree
+        .get()
+        .map(tree::Tree::outside_roots)
+        .unwrap_or_default();
+    let listed = {
+        let roots = roots.clone();
+        move || roots.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    };
     sidebar::SearchData {
+        outside: Rc::new({
+            let listed = listed.clone();
+            move || !listed().is_empty()
+        }),
         // The one closure the sidebar calls off the main loop, which is why the vault is an `Arc`.
         search: Arc::new({
             let vault = vault.clone();
@@ -694,7 +708,7 @@ fn search_data(app: &Rc<App>, vault: &Arc<Vault>) -> sidebar::SearchData {
                         .unwrap_or_default();
                     // What the index holds first, because that is what it can count; with
                     // All on, the trees it was never asked to hold get whatever room is left.
-                    let walked = match all {
+                    let mut walked = match all {
                         true => vault
                             .grep_unindexed(
                                 &text,
@@ -705,6 +719,11 @@ fn search_data(app: &Rc<App>, vault: &Arc<Vault>) -> sidebar::SearchData {
                             .unwrap_or_default(),
                         false => Vec::new(),
                     };
+                    let room = SEARCH_LIMIT.saturating_sub(hits.len() + walked.len());
+                    walked.extend(crate::work::or_empty(
+                        "searching the folders outside the vault",
+                        vault.grep_outside(&listed(), &text, options, room, &|| false),
+                    ));
                     sidebar::Answer::Grep {
                         hits,
                         total,
@@ -712,12 +731,31 @@ fn search_data(app: &Rc<App>, vault: &Arc<Vault>) -> sidebar::SearchData {
                     }
                 }
                 // The query's text, as a case-insensitive literal.
-                sidebar::Query::Walk { text, limit, stop } => {
+                sidebar::Query::Walk {
+                    text,
+                    limit,
+                    stop,
+                    all,
+                } => {
                     let options = accent_api::Options::default();
-                    sidebar::Answer::Walked(crate::work::or_empty(
-                        "searching the unindexed files",
-                        vault.grep_unindexed(&text, options, limit, &*stop),
-                    ))
+                    let mut walked = match all {
+                        true => crate::work::or_empty(
+                            "searching the unindexed files",
+                            vault.grep_unindexed(&text, options, limit, &*stop),
+                        ),
+                        false => Vec::new(),
+                    };
+                    walked.extend(crate::work::or_empty(
+                        "searching the folders outside the vault",
+                        vault.grep_outside(
+                            &listed(),
+                            &text,
+                            options,
+                            limit.saturating_sub(walked.len()),
+                            &*stop,
+                        ),
+                    ));
+                    sidebar::Answer::Walked(walked)
                 }
             }
         }),
@@ -736,6 +774,11 @@ fn search_data(app: &Rc<App>, vault: &Arc<Vault>) -> sidebar::SearchData {
         read: Arc::new({
             let vault = vault.clone();
             move |rel| match accent_core::path::file_type(rel) {
+                // A file outside the vault, read where it is.
+                _ if rel.starts_with('/') => match vault.read_named(rel) {
+                    Ok(accent_api::Read::Text(text)) => Some(text.text),
+                    _ => None,
+                },
                 // Its pages' text, as the index holds it: the file is no text to read.
                 accent_core::path::FileType::Pdf => vault.indexed_text(rel).ok().flatten(),
                 _ => match vault.read_text(rel) {

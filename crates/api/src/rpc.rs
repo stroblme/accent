@@ -1072,6 +1072,13 @@ pub(crate) fn dispatch(vault: &Local, method: &str, p: &Value) -> Result<Value> 
             arg::<Option<String>>(p, 1)?.as_deref(),
         )),
         // The caller's `stop` stays with the caller: the host's walk runs to its budget.
+        "grep_outside" => answer(vault.grep_outside(
+            &arg::<Vec<String>>(p, 0)?,
+            &arg::<String>(p, 1)?,
+            arg(p, 2)?,
+            arg(p, 3)?,
+            &|| false,
+        )),
         "grep_unindexed" => {
             answer(vault.grep_unindexed(&arg::<String>(p, 0)?, arg(p, 1)?, arg(p, 2)?, &|| false))
         }
