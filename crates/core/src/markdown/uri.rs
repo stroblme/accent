@@ -59,6 +59,29 @@ pub fn accent_file(uri: &str) -> Option<String> {
     }
 }
 
+/// The place a markdown link's destination `dest` in the note `rel` names outside the vault,
+/// which resolving it against [`base_uri`] would fold back in: a path from home (`~/`) as
+/// written, or one climbing out of the vault with `..` from the note's folder, still unresolved
+/// (`notes/../../proj`). `None` for any other destination, a URL or a `#` alone included.
+pub fn outside_href(rel: &str, dest: &str) -> Option<String> {
+    let path = dest.split_once('#').map_or(dest, |(path, _)| path);
+    let scheme = path.split_once(':').is_some_and(|(s, _)| {
+        !s.is_empty() && !s.contains('/') && s.chars().all(|c| c.is_ascii_alphanumeric())
+    });
+    if path.is_empty() || scheme || path.starts_with('/') {
+        return None;
+    }
+    let path = percent_decode(path);
+    if path.starts_with("~/") {
+        return Some(path);
+    }
+    let dir = parent_dir(rel);
+    (!crate::path::stays_inside(dir, &path)).then(|| match dir {
+        "" => path,
+        dir => format!("{dir}/{path}"),
+    })
+}
+
 /// Where relative links in `rel`'s markdown resolve from: the note's own directory.
 pub fn base_uri(rel: &str) -> String {
     match parent_dir(rel) {
@@ -86,6 +109,23 @@ fn same_page(uri: &str, current: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_out_of_the_vault_is_named_as_written() {
+        assert_eq!(
+            outside_href("notes/a.md", "../../proj/x.md").as_deref(),
+            Some("notes/../../proj/x.md")
+        );
+        assert_eq!(outside_href("a.md", "~/proj").as_deref(), Some("~/proj"));
+        assert_eq!(
+            outside_href("a.md", "~/my%20dir").as_deref(),
+            Some("~/my dir")
+        );
+        assert_eq!(outside_href("notes/a.md", "../b.md"), None);
+        assert_eq!(outside_href("a.md", "https://example.org/../x"), None);
+        assert_eq!(outside_href("a.md", "#top"), None);
+        assert_eq!(outside_href("a.md", "/abs"), None);
+    }
 
     #[test]
     fn accent_uri_decodes_the_target_and_drops_the_anchor() {

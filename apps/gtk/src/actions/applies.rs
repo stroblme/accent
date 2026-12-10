@@ -34,6 +34,8 @@ pub enum Front {
 pub enum File {
     Vault,
     Loose,
+    /// From outside the vault, in a folder the Files pane lists outside it.
+    Listed,
 }
 
 /// What decides whether a command applies, read off the window by `App::applies_context`.
@@ -202,7 +204,8 @@ pub fn applies(action: &str, cx: &Context) -> bool {
         "win.unpin-tab" => cx.pinned,
         a if a.starts_with("win.divider-") => cx.panes > 1,
         "win.copy-name" | "win.copy-absolute-path" | "win.show-in-files" => cx.file.is_some(),
-        "win.copy-relative-path" | "win.reveal-in-sidebar" => cx.file == Some(File::Vault),
+        "win.copy-relative-path" => cx.file == Some(File::Vault),
+        "win.reveal-in-sidebar" => matches!(cx.file, Some(File::Vault | File::Listed)),
 
         // What searches, edits and moves about in the document.
         "win.find" | "win.find-next" | "win.find-previous" => {

@@ -1093,6 +1093,9 @@ impl App {
     /// Missing files offer New File with the requested path, allowing links to create notes.
     /// A `link` followed in a document may land in another window ([`App::land_elsewhere`]).
     pub fn open_target(self: &Rc<Self>, target: &str, link: bool) {
+        if self.open_elsewhere(target, false) {
+            return;
+        }
         let Some(vault) = self.vault() else {
             return self.needs_vault("follow a link");
         };
@@ -1122,6 +1125,7 @@ impl App {
             let Some(app) = weak.upgrade() else { return };
             match resolved {
                 Ok(Some(rel)) => app.land_on(&rel, &anchor, link),
+                Ok(None) if app.open_elsewhere(&target, true) => {}
                 // Nothing answers to the name: offer to write it, prefilled with what the link
                 // says. Cancelling says nothing — the reader followed a link and changed
                 // their mind about creating the note behind it.
@@ -1512,7 +1516,7 @@ impl App {
         self.mark_loose(&tab.page, &tab.rel());
         // A package manager's or a toolchain's file is theirs, not the user's to edit, however it
         // was opened and before any server answers; a sibling crate a path dependency names is not.
-        if doc::host_file_path(&tab.rel()).is_some() {
+        if doc::host_file_path(&tab.rel()).is_some() && self.listed_row(&tab.rel()).is_none() {
             tab.view.set_editable(false);
             tab.show_alert(Alert::Host);
         } else if doc::is_loose_key(&tab.rel()) && accent_core::path::managed(Path::new(&tab.rel()))

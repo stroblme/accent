@@ -1155,6 +1155,12 @@ impl Page {
         match href {
             Href::Open(target) => (Click::Open(target.clone()), target.clone()),
             Href::Tag(name) => (Click::Tag(name.clone()), name.clone()),
+            // Followed as Go to Definition follows it, which the vault's address would not.
+            Href::Url(dest)
+                if let Some(out) = markdown::outside_href(&self.note.borrow().0, dest) =>
+            {
+                (Click::Open(out.clone()), out)
+            }
             Href::Url(dest) => {
                 let base = markdown::base_uri(&self.note.borrow().0);
                 match glib::Uri::resolve_relative(Some(&base), dest, glib::UriFlags::NONE) {
@@ -1181,6 +1187,8 @@ impl Page {
                     }
                 }
             }
+            // A `file:` URL goes to the window, which shows a folder in its Files pane.
+            Click::Leave if uri.starts_with("file:") => (self.on_open)(&uri),
             Click::Leave => {
                 let parent = self.view.root().and_downcast::<gtk::Window>();
                 gtk::UriLauncher::new(&uri).launch(

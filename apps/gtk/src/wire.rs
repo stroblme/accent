@@ -1472,7 +1472,7 @@ fn tab_file(app: &App, doc: Option<Doc>) -> actions::TabFile {
                 ..fileops::Facts::default()
             },
         },
-        _ => actions::TabFile::Loose(prints),
+        _ => actions::TabFile::Loose(prints, app.listed_row(&key).is_some()),
     }
 }
 

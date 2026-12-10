@@ -342,8 +342,8 @@ pub fn outside_menu(
     crate::widgets::popup_menu(host, &menu, Some(anchor))
 }
 
-/// [`outside_menu`]'s items. A host's folder has no file manager here to show it in, nor a window
-/// to open it in as a vault.
+/// [`outside_menu`]'s items. A host's folder has no file manager here to show it in, and opens as
+/// a vault on its host.
 fn outside_model(
     rel: &str,
     is_dir: bool,
@@ -377,9 +377,7 @@ fn outside_model(
     menu.append_section(None, &names);
     if root {
         let listed = gio::Menu::new();
-        if !remote {
-            listed.append_item(&verb("open-vault", rel));
-        }
+        listed.append_item(&verb("open-vault", rel));
         listed.append_item(&verb("unlist", rel));
         menu.append_section(None, &listed);
     }

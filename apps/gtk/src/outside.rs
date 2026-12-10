@@ -36,6 +36,21 @@ pub fn linked_folder(place: &str, remote: bool) -> Option<String> {
     path.is_dir().then(|| path.to_str().map(str::to_string))?
 }
 
+/// `path` with its `.` and `..` read as written, as a link spells them.
+fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            part => out.push(part),
+        }
+    }
+    out
+}
+
 impl App {
     /// Show the folder `path`, absolute or from home (`~/`), where the files are, in the Files
     /// pane: a folder of this vault revealed and opened, one another window's vault holds shown
@@ -105,6 +120,19 @@ impl App {
         });
     }
 
+    /// The row of the tab `key` in a folder the Files pane lists outside the vault: a file of this
+    /// machine's, or on a remote vault the host's file a `host-file:` tab reads. `None` for a file
+    /// of the vault and one no listed folder holds.
+    pub(crate) fn listed_row(&self, key: &str) -> Option<String> {
+        let path = match doc::host_file_path(key) {
+            Some(path) => path,
+            None if self.vault().is_some_and(|v| v.is_remote()) => return None,
+            None => key,
+        };
+        let tree = self.tree.get()?;
+        (doc::is_loose_key(key) && tree.outside_root_of(path).is_some()).then(|| path.to_string())
+    }
+
     /// Remove from Sidebar on the folder `root` listed outside the vault.
     pub(crate) fn remove_outside_folder(&self, root: &str) {
         if let Some(tree) = self.tree.get() {
@@ -112,12 +140,105 @@ impl App {
         }
     }
 
-    /// Open as Vault: a window of its own on the folder `path` on this machine.
+    /// Open as Vault: a window of its own on the folder `path`, on this machine or, from a remote
+    /// vault's window, on its host.
     pub(crate) fn open_folder_as_vault(self: &Rc<Self>, path: &str) {
+        let key = match self.vault().and_then(|v| v.remote()) {
+            Some(remote) => {
+                let mut at = remote.url().clone();
+                at.path = PathBuf::from(path);
+                PathBuf::from(at.to_string())
+            }
+            None => PathBuf::from(path),
+        };
         let gtk_app = self.window.application().and_downcast::<adw::Application>();
         if let (Some(shell), Some(gtk_app)) = (self.shell.upgrade(), gtk_app) {
-            shell.open_vault(&gtk_app, PathBuf::from(path), None);
+            shell.open_vault(&gtk_app, key, None);
         }
+    }
+
+    /// Name the folders listed outside the vault to a host's new `serve` and watch them again, as
+    /// a reconnect has left it knowing none of them, then list them afresh.
+    pub(crate) fn rearm_outside(self: &Rc<Self>) {
+        let (Some(tree), Some(vault)) = (self.tree.get(), self.vault().cloned()) else {
+            return;
+        };
+        let (roots, watched) = tree.outside_listed();
+        if roots.is_empty() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let what = "show the folders outside the vault again";
+            let named = crate::work::attempt(what, move || {
+                for root in &roots {
+                    vault.outside_folder(root)?;
+                }
+                vault.watch_outside(&watched, true)
+            });
+            let named = named.await;
+            let Some(app) = weak.upgrade() else { return };
+            match (named, app.tree.get()) {
+                (Ok(()), Some(tree)) => tree.refresh(),
+                (Err(why), _) => app.toast(&why),
+                _ => {}
+            }
+        });
+    }
+
+    /// Follow a link's `target` that names a place outside the vault, as Go to Definition does
+    /// (`Notes::elsewhere`): a `file:` URL, a folder shown and anything else handed to the system,
+    /// a path from home (`~/`), one climbing out of the vault as the preview hands it on
+    /// (`markdown::outside_href`), and with `absolute`, once nothing in the vault answered, an
+    /// absolute path. A folder is shown in the Files pane and a file opened from outside the
+    /// vault. Whether `target` was one.
+    pub(crate) fn open_elsewhere(self: &Rc<Self>, target: &str, absolute: bool) -> bool {
+        let remote = self.vault().is_some_and(|v| v.is_remote());
+        if target.starts_with("file:") {
+            match linked_folder(target, remote) {
+                Some(dir) => self.open_outside_folder(&dir),
+                None => self.launch(target),
+            }
+            return true;
+        }
+        let path = target.split_once('#').map_or(target, |(path, _)| path);
+        let named = match path {
+            _ if path.starts_with("~/") => path.to_string(),
+            _ if path.starts_with('/') && absolute => path.to_string(),
+            _ if !path.starts_with('/') && !accent_core::path::stays_inside("", path) => {
+                let joined = self.root().join(path);
+                normal(&joined).to_string_lossy().into_owned()
+            }
+            _ => return false,
+        };
+        let Some(vault) = self.vault().cloned() else {
+            return false;
+        };
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let what = format!("open {named}");
+            let found = crate::work::attempt(&what, {
+                let named = named.clone();
+                move || -> accent_api::Result<_> {
+                    Ok(match vault.outside_folder(&named)? {
+                        Some(dir) => Some((dir, true)),
+                        None => vault.shell_file(&named)?.map(|file| (file, false)),
+                    })
+                }
+            });
+            let found = found.await;
+            let Some(app) = weak.upgrade() else { return };
+            match found {
+                Ok(Some((dir, true))) => app.open_outside_folder(&dir),
+                Ok(Some((file, false))) => match tab_key(&file, remote) {
+                    Some(key) => app.open_preview(&key),
+                    None => app.cannot(&what, "only text opens from the host"),
+                },
+                Ok(None) => app.cannot(&what, "nothing is there"),
+                Err(why) => app.toast(&why),
+            }
+        });
+        true
     }
 
     /// Add Folder to Sidebar…: this machine's folder chooser, its pick listed outside the vault.

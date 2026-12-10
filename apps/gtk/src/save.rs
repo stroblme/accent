@@ -241,7 +241,7 @@ impl App {
         tab: &Rc<T>,
     ) -> impl FnOnce(&str, Over) -> Result<(Etag, Digest), Error> + Send + 'static {
         let (rel, path) = (tab.key(), tab.path());
-        let vault = self.vault().filter(|_| !doc::is_loose_key(&rel)).cloned();
+        let vault = self.vault().filter(|_| on_vault(&rel)).cloned();
         let base = tab.save_state().digest.get();
         let cap = self.read_cap(&rel);
         move |text, over| {
@@ -257,6 +257,11 @@ impl App {
                 return Err(Core::io(path.display(), refused).into());
             }
             let write = |over| match (&vault, over) {
+                // A host's file in a folder listed outside the vault, written on the host.
+                (Some(vault), over) if let Some(at) = doc::host_file_path(&rel) => match over {
+                    Over::File(expected) => vault.save_named(at, text, expected),
+                    Over::Nothing => Err(Core::NotFound(at.to_string()).into()),
+                },
                 (Some(vault), Over::File(expected)) => vault.save(&rel, text, expected),
                 (Some(vault), Over::Nothing) => vault.save_new(&rel, text),
                 (None, Over::File(expected)) => {
@@ -402,7 +407,7 @@ impl App {
     /// stats run on workers because remote calls cost round trips.
     pub(crate) fn check_disk<T: Saves>(self: &Rc<Self>, tab: &Rc<T>, moved: fn(&Rc<Self>, &Rc<T>)) {
         let (rel, path) = (tab.key(), tab.path());
-        let vault = self.vault().filter(|_| !doc::is_loose_key(&rel)).cloned();
+        let vault = self.vault().filter(|_| on_vault(&rel)).cloned();
         let (ours, base) = (tab.save_state().etag.get(), tab.save_state().digest.get());
         let cap = self.read_cap(&rel);
         let (app, watched) = (Rc::downgrade(self), Rc::downgrade(tab));
@@ -541,7 +546,7 @@ impl App {
         ask: impl FnOnce(&Rc<Self>, &Rc<T>, Option<Etag>) + 'static,
     ) {
         let (rel, path) = (tab.key(), tab.path());
-        let vault = self.vault().filter(|_| !doc::is_loose_key(&rel)).cloned();
+        let vault = self.vault().filter(|_| on_vault(&rel)).cloned();
         let (app, asked) = (Rc::downgrade(self), Rc::downgrade(tab));
         glib::spawn_future_local(async move {
             let what = format!("read {rel} from disk");
@@ -1253,8 +1258,29 @@ fn copy_pdf(
 }
 
 /// The etag of the file at `rel` (at `path` outside a vault), `None` if it is not there.
+/// Whether the file of the tab `rel` is read and written through the vault: one of the vault's,
+/// or a host's file outside it (`host-file:`), which only the host can reach.
+fn on_vault(rel: &str) -> bool {
+    !doc::is_loose_key(rel) || doc::host_file_path(rel).is_some()
+}
+
+/// What the vault reads of `rel`: a host's file outside the vault by its path there.
+fn read_within(vault: &Vault, rel: &str, cap: Option<u64>) -> accent_api::Result<Read> {
+    match doc::host_file_path(rel) {
+        Some(at) => vault.read_named(at),
+        None => vault.read_text_within(rel, cap),
+    }
+}
+
 fn stat(vault: Option<&Vault>, rel: &str, path: &Path) -> accent_api::Result<Option<Etag>> {
     match vault {
+        // A host's file outside the vault has no stat of its own there, only its read.
+        Some(vault) if doc::host_file_path(rel).is_some() => match read_within(vault, rel, None) {
+            Ok(Read::Text(text)) => Ok(Some(text.etag)),
+            Ok(_) => Ok(None),
+            Err(accent_api::Error::Core(Core::NotFound(_))) => Ok(None),
+            Err(e) => Err(e),
+        },
         Some(vault) => vault.stat(rel),
         None => match Etag::of(path) {
             Ok(etag) => Ok(Some(etag)),
@@ -1276,7 +1302,7 @@ fn unchanged(
 ) -> Option<Etag> {
     let base = base?;
     let read = match vault {
-        Some(vault) => vault.read_text_within(rel, cap),
+        Some(vault) => read_within(vault, rel, cap),
         None => accent_core::fs::read_text_within(path, cap).map_err(Into::into),
     };
     match read {

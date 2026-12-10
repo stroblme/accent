@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Local;
 use super::index::grep_walk;
-use crate::{Event, FileRow, Match, Options, Result, locked};
+use crate::{Etag, Event, FileRow, Match, Options, Result, locked};
 
 /// One child of a folder outside the vault ([`Local::list_outside`]), by its absolute path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +96,16 @@ impl Local {
             locked(&self.outside.named).insert(dir);
         }
         Ok(answer)
+    }
+
+    /// See [`Vault::save_named`](crate::Vault::save_named).
+    pub fn save_named(&self, path: &str, text: &str, expected: Option<Etag>) -> Result<Etag> {
+        self.outside.root_of(path)?;
+        Ok(accent_core::fs::write_note(
+            Path::new(path),
+            text,
+            expected,
+        )?)
     }
 
     /// See [`Vault::list_outside`](crate::Vault::list_outside).
@@ -287,6 +297,18 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].rel_path, format!("{dir}/sub/a.md"));
         assert!(local.read_named(&format!("{dir}/sub/a.md")).is_ok());
+        // Written only there, and only over what was read.
+        let a = format!("{dir}/sub/a.md");
+        let etag = accent_core::fs::Etag::of(Path::new(&a)).unwrap();
+        assert!(local.save_named(&a, "new\n", Some(etag)).is_ok());
+        assert!(matches!(
+            local.save_named(&a, "newer\n", Some(etag)),
+            Err(crate::Error::Core(accent_core::Error::ChangedOnDisk { .. }))
+        ));
+        let other = tempfile::tempdir().unwrap();
+        let stray = other.path().join("x.md").display().to_string();
+        assert!(local.save_named(&stray, "x", None).is_err());
+        assert!(!Path::new(&stray).exists());
     }
 
     /// A folder named inside one named first, a shell's link into it say, lists under the first's

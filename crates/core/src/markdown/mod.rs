@@ -47,7 +47,7 @@ pub use table::{TableEdit, TableKey, in_table, table_key};
 pub use task::{click_box, toggle_task};
 /// What org's Toggle Task shares with a markdown note's (`crate::org`).
 pub(crate) use task::{clicked_box, toggle_box};
-pub use uri::{Click, accent_file, base_uri, click};
+pub use uri::{Click, accent_file, base_uri, click, outside_href};
 
 use frontmatter::{frontmatter, scan_tags};
 use links::pending;

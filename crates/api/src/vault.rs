@@ -429,6 +429,11 @@ methods! {
     /// `on` false, which for an [`outside_folder`](Vault::outside_folder) ends every watch under
     /// it: their news is [`Event::UnindexedChanged`] naming the absolute folders.
     watch_outside(dirs: ref [String], on: val bool) -> ();
+    /// Write `text` to the file at the absolute `path` in a folder
+    /// [`outside_folder`](Vault::outside_folder) answered, refused with
+    /// [`accent_core::Error::ChangedOnDisk`] when the file is no longer at `expected`, as
+    /// [`save`](Vault::save) writes a note; nowhere else outside the vault is written.
+    save_named(path: ref str, text: ref str, expected: val Option<Etag>) -> Etag;
     stat(rel: ref str) -> Option<Etag>;
     /// Permanently delete a remote file or directory after UI confirmation.
     /// Local deletion uses the desktop system trash.

@@ -12,7 +12,8 @@ use super::*;
 /// `<dir>/a.md` from its row and prints the tab's key (`opened`), searches for `zorblatoutside`
 /// and prints the Search pane's rows (`search`), follows a shell's link to `<dir>/sub`, which is
 /// revealed in the folder listed (`nested`), shows the vault's `notes` and the folder holding
-/// the vault, which reveals the one and refuses the other (`vault`), and last clicks the
+/// the vault, which reveals the one and refuses the other (`vault`), reveals `<dir>/a.md` from its
+/// tab (`reveal`), follows a note's link to `<dir>/sub` in the preview (`preview`), and last clicks the
 /// folder's × through XTEST and prints whether the heading and the folder are gone (`removed`).
 pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
     let app = app.clone();
@@ -131,6 +132,37 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
         println!(
             "bench outside vault selected={:?} roots={roots}",
             tree.selected().map(|r| r.rel)
+        );
+
+        // Reveal in Sidebar on the tab of a file from the folder.
+        app.open_path(&a);
+        until("outside", "front", 5_000, || {
+            app.active_key().filter(|k| *k == a)
+        })
+        .await;
+        let _ = WidgetExt::activate_action(&app.window, "win.reveal-in-sidebar", None);
+        let revealed = || tree.selected().filter(|r| r.rel == a);
+        until("outside", "reveal", 5_000, revealed).await;
+        println!(
+            "bench outside reveal selected={:?}",
+            tree.selected().map(|r| r.rel.replace(&dir, "~"))
+        );
+
+        // A note's link climbing out of the vault, clicked in its preview.
+        let _ = std::fs::write(root.join("notes/link.md"), "[sub](../../out/sub)\n");
+        app.open_path("notes/link.md");
+        super::preview::beside(&app).await;
+        let followed = match super::native::settled(&app).await {
+            Some(rendered) => {
+                (rendered.preview().as_ref()).is_some_and(|p| p.follow_url("../../out/sub"))
+            }
+            None => false,
+        };
+        let sub_row = || tree.selected().filter(|r| r.rel == sub);
+        until("outside", "preview", 5_000, sub_row).await;
+        println!(
+            "bench outside preview followed={followed} selected={:?}",
+            tree.selected().map(|r| r.rel.replace(&dir, "~"))
         );
 
         // The ×, at the end of the folder's row, clicked as a pointer would.

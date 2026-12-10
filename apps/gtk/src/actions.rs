@@ -61,6 +61,7 @@ impl App {
                 .as_ref()
                 .and_then(Doc::file)
                 .map(|key| match doc::is_loose_key(&key) {
+                    true if self.listed_row(&key).is_some() => applies::File::Listed,
                     true => applies::File::Loose,
                     false => applies::File::Vault,
                 }),
@@ -511,7 +512,9 @@ impl App {
             }
             "reveal-in-sidebar" => {
                 if let Some(rel) = self.menu_rel() {
-                    self.reveal_rel(&rel, true);
+                    // A file outside the vault by its row in a folder listed there.
+                    let row = self.listed_row(&rel).unwrap_or(rel);
+                    self.reveal_rel(&row, true);
                 }
             }
             "sidebar" => self
@@ -1414,8 +1417,9 @@ pub enum TabFile {
     #[default]
     None,
     /// A file from outside the vault, which can be printed as this: its name, its path and
-    /// Show in Files, through the window's own actions.
-    Loose(Option<Kind>),
+    /// Show in Files, through the window's own actions, and Reveal in Sidebar where a folder the
+    /// Files pane lists outside the vault holds it (the flag).
+    Loose(Option<Kind>, bool),
     /// A file of the vault at `rel`: the menu its tree row and its Git row have.
     Vault { rel: String, facts: fileops::Facts },
 }
@@ -1474,13 +1478,17 @@ pub fn fill_tab_menu(menu: &gio::Menu, tab: &TabMenu) {
             }
         }
         // No Rename, clipboard or trash for a file the vault does not hold, and no relative path.
-        TabFile::Loose(kind) => {
+        TabFile::Loose(kind, listed) => {
             let names = gio::Menu::new();
             for action in [
                 "win.copy-name",
                 "win.copy-absolute-path",
                 "win.show-in-files",
             ] {
+                names.append(Some(label_of(action)), Some(action));
+            }
+            if *listed {
+                let action = "win.reveal-in-sidebar";
                 names.append(Some(label_of(action)), Some(action));
             }
             menu.append_section(None, &names);

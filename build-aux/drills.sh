@@ -1296,7 +1296,8 @@ drill_dangling() {
 # within a second, one opened from its row as a tab on its own path, its text found by the Search
 # pane under a heading of its own, a link to a folder inside it revealed there rather than listed
 # twice, a folder of the vault revealed in the vault and the folder holding the vault refused, and
-# the arrow keys walking from the vault's last row over the heading into the folder, and the
+# the arrow keys walking from the vault's last row over the heading into the folder, a file's tab
+# revealed in it, a note's link climbing out of the vault followed in the preview, and the
 # folder taken out again by its ×, clicked through XTEST.
 drill_outside() {
 	out=$dir/out
@@ -1315,6 +1316,8 @@ drill_outside() {
 		'bench outside search rows=Some(["Outside the Vault", "a.md"])' \
 		'bench outside nested selected=Some("~/sub") roots=1' \
 		'bench outside vault selected=Some("notes") roots=1' \
+		'bench outside reveal selected=Some("~/a.md")' \
+		'bench outside preview followed=true selected=Some("~/sub")' \
 		'bench outside removed heading=false roots=0'
 }
 

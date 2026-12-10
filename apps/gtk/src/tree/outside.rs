@@ -135,6 +135,14 @@ impl Tree {
         self.outside.roots.clone()
     }
 
+    /// The folders listed outside the vault, and those under them asked to be watched: what a
+    /// host's new `serve` is told again after a reconnect.
+    pub fn outside_listed(&self) -> (Vec<String>, Vec<String>) {
+        let roots = self.outside.roots.lock().unwrap_or_else(|e| e.into_inner());
+        let watched = self.outside.watched.borrow().iter().cloned().collect();
+        (roots.clone(), watched)
+    }
+
     /// The listed folder outside the vault `path` is in, if it is in one.
     pub fn outside_root_of(&self, path: &str) -> Option<String> {
         self.outside.root_of(path)

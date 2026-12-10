@@ -435,7 +435,9 @@ impl App {
                 }
                 for doc in self.docs() {
                     let key = doc.key();
-                    if dirs.iter().any(|dir| dir == parent_dir(&key)) {
+                    // A host's file in a folder listed outside the vault is told by its path.
+                    let path = doc::host_file_path(&key).unwrap_or(&key);
+                    if dirs.iter().any(|dir| dir == parent_dir(path)) {
                         self.changed_on_disk(&key);
                     }
                 }
@@ -541,6 +543,8 @@ impl App {
                 for notebook in self.notebooks() {
                     notebook.resync_language();
                 }
+                // Named again first, then listed afresh by a refresh of its own.
+                self.rearm_outside();
                 if let Some(tree) = self.tree.get() {
                     tree.refresh();
                 }

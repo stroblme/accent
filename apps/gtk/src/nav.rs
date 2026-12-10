@@ -425,11 +425,15 @@ impl App {
         }
     }
 
-    /// The vault file `page` shows, a terminal editor's included, or `None` for a shell, a
-    /// comparison, a preview or a loose file, which have no row to reveal.
+    /// The row of the file `page` shows, a terminal editor's included: a vault file's, or one's
+    /// in a folder the Files pane lists outside the vault. `None` for a shell, a comparison, a
+    /// preview or any other loose file, which have no row to reveal.
     pub(crate) fn vault_file_of(&self, page: &adw::TabPage) -> Option<String> {
         let key = self.doc_for_page(page)?.file()?;
-        (!doc::is_loose_key(&key)).then_some(key)
+        match doc::is_loose_key(&key) {
+            true => self.listed_row(&key),
+            false => Some(key),
+        }
     }
 
     /// Show `rel` where it lives: the Files pane, un-hidden if it was, scrolled to the row once

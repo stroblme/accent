@@ -598,7 +598,7 @@ mod tests {
         let loose = TabMenu {
             movable: true,
             view: Some("win.open-in-accent"),
-            file: TabFile::Loose(Some(Kind::Diagram)),
+            file: TabFile::Loose(Some(Kind::Diagram), false),
             ..TabMenu::default()
         };
         let pinned = TabMenu {
@@ -686,7 +686,7 @@ mod tests {
         assert!(vault.iter().any(|a| a == "fileops.reveal"));
         assert!(vault.iter().any(|a| a == "fileops.export-pdf"));
         assert_eq!(
-            actions(TabFile::Loose(Some(Kind::Note))),
+            actions(TabFile::Loose(Some(Kind::Note), false)),
             [
                 "win.copy-name",
                 "win.copy-absolute-path",
