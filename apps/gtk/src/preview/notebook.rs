@@ -16,7 +16,9 @@ use pulldown_cmark::Alignment;
 pub(super) struct Tags {
     /// Monospace at a code block's size, wrapped between any two characters as one is.
     pub text: gtk::TextTag,
-    /// The tint behind stderr's and a traceback's lines, the HTML page's.
+    /// The tint behind stderr's and a traceback's lines, the HTML page's, its text 6 px inside it
+    /// either side as that page pads it; paper draws it 4 px above the text and below
+    /// (`export::paper::draw`).
     stderr: gtk::TextTag,
     /// The terminal's sixteen colours, paper's whatever the theme.
     ansi: [gtk::TextTag; 16],
@@ -39,7 +41,10 @@ impl Tags {
                 t.set_wrap_mode(gtk::WrapMode::Char);
             }),
             stderr: tag(&|t| {
-                t.set_paragraph_background_rgba(Some(&crate::theme::at(rgba(1), 0.08)))
+                t.set_paragraph_background_rgba(Some(&crate::theme::at(rgba(1), 0.08)));
+                // A sheet has no gutter, which a margin would replace.
+                t.set_left_margin(6);
+                t.set_right_margin(6);
             }),
             ansi: std::array::from_fn(|n| tag(&|t| t.set_foreground_rgba(Some(&rgba(n))))),
         }

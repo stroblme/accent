@@ -1,14 +1,15 @@
 //! A typeset page drawn with cairo: on a PDF's page or a printout's sheet alike. First what lies
 //! under the text, the boxes of code blocks, quotes and callouts and a rule's line as the view
-//! paints them (`preview::boxes`) and a conflict side's tint; then the text with Pango, its
-//! pictures, formulas and boxes in their places, and the tables; then the links over it and the
-//! destinations its anchors are, which cairo turns into a PDF's links and named destinations.
+//! paints them (`preview::boxes`), a conflict side's tint and a notebook output's; then the text
+//! with Pango, its pictures, formulas and boxes in their places, and the tables; then the links
+//! over it and the destinations its anchors are, which cairo turns into a PDF's links and named
+//! destinations.
 
 use super::paginate::Placed;
 use super::table::{self, RULE};
 use super::{Ink, Refer, Sheet, Typeset};
 use crate::diagram::render::Drawn;
-use crate::preview::{Boxed, Draw, Drawing, Line, Target, boxes};
+use crate::preview::{Boxed, Draw, Drawing, Kind, Line, Target, boxes};
 use accent_drawio::Rect;
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib, pango};
@@ -19,6 +20,9 @@ const BAR: f64 = 3.0;
 const ROUND: f64 = 6.0;
 /// The room inside a code block's box around its text, as the view's (`preview::text::PAD`).
 const PAD: f64 = 12.0;
+/// The room inside a notebook output's tint around its text, across and down: the HTML page's
+/// `pre.nb-stderr` padding, the across part the tint's text margins (`preview::notebook`).
+const TINT: (f64, f64) = (6.0, 4.0);
 
 /// `rgba` as cairo's source.
 fn source(cr: &cairo::Context, rgba: &gdk::RGBA) {
@@ -146,7 +150,8 @@ fn under(cr: &cairo::Context, set: &Typeset, sheet: &Sheet, page: &[Placed]) {
     // Each paragraph's part on the page, as the decorations read a line: its room above where it
     // starts there, unless a page's top dropped it, and its room below where it ends there.
     let mut lines: Vec<Line> = Vec::new();
-    let mut pieces: Vec<(usize, f64, f64)> = Vec::new();
+    // Each piece's paragraph, top and bottom, and where its tint starts and ends.
+    let mut pieces: Vec<(usize, f64, f64, f64, f64)> = Vec::new();
     for (i, at) in page.iter().enumerate() {
         let (p, first, last) = ends(set, at);
         let laid = &set.paras[p];
@@ -164,9 +169,21 @@ fn under(cr: &cairo::Context, set: &Typeset, sheet: &Sheet, page: &[Placed]) {
             true => top - PAD,
             false => top,
         };
+        // An output's tint holds TINT above its text and below, the room around it outside.
+        let (tint_top, tint_bottom) = match tinted(set, p) {
+            true => {
+                let opens =
+                    first && !(p > 0 && tinted(set, p - 1) && !set.paras[p - 1].para.decor.gap);
+                let closes = last && (laid.para.decor.gap || !tinted(set, p + 1));
+                let pad = |on: bool| if on { TINT.1 } else { 0.0 };
+                (at.y - pad(opens), at.y + height(set, at) + pad(closes))
+            }
+            false => (top, bottom),
+        };
         match pieces.last_mut() {
             Some(piece) if piece.0 == p => {
                 piece.2 = bottom;
+                piece.4 = tint_bottom;
                 if let Some(line) = lines.last_mut() {
                     line.height = bottom - line.y;
                     line.fence_bottom = decor.fence_bottom;
@@ -175,7 +192,7 @@ fn under(cr: &cairo::Context, set: &Typeset, sheet: &Sheet, page: &[Placed]) {
                 }
             }
             _ => {
-                pieces.push((p, top, bottom));
+                pieces.push((p, top, bottom, tint_top, tint_bottom));
                 lines.push(Line {
                     y: top,
                     height: bottom - top,
@@ -234,15 +251,28 @@ fn under(cr: &cairo::Context, set: &Typeset, sheet: &Sheet, page: &[Placed]) {
             }
         }
     }
-    // A paragraph's background over its line from its margin, as GTK paints it.
-    for (p, y0, y1) in pieces {
+    // A paragraph's background over its line from its margin, as GTK paints it; an output's
+    // from TINT before its text.
+    for (p, _, _, y0, y1) in pieces {
         let laid = &set.paras[p];
         if let Some(tint) = laid.background {
+            let x = if tinted(set, p) {
+                laid.x - TINT.0
+            } else {
+                laid.x
+            };
             source(cr, &tint);
-            cr.rectangle(laid.x, y0, sheet.width - laid.x, y1 - y0);
+            cr.rectangle(x, y0, sheet.width - x, y1 - y0);
             let _ = cr.fill();
         }
     }
+}
+
+/// Whether paragraph `p` is a notebook output's tinted line, stderr's or a traceback's.
+fn tinted(set: &Typeset, p: usize) -> bool {
+    set.paras
+        .get(p)
+        .is_some_and(|laid| laid.para.kind == Kind::Output && laid.background.is_some())
 }
 
 /// Line `l` of paragraph `p`, its top at `y`: its text, its objects, its links and its anchors.
