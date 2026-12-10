@@ -653,6 +653,7 @@ fn session_roundtrips_as_json() {
             ),
         ]),
         pinned: vec!["b.md".to_string()],
+        as_text: vec!["Figures/chart.svg".to_string()],
         web_images: vec!["Figures/flow.drawio".to_string()],
         compared: BTreeMap::from([(
             "diff:commit:abc1234:a.md".to_string(),

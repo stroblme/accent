@@ -492,6 +492,13 @@ impl App {
                 .filter(|d| doc::host_file_path(&d.key()).is_none())
                 .map(|d| d.key())
                 .collect(),
+            as_text: self
+                .docs
+                .borrow()
+                .iter()
+                .filter(|d| matches!(d, Doc::Text(_)) && doc::kind_of(&d.key()) == Kind::Image)
+                .map(|d| d.key())
+                .collect(),
             web_images: {
                 let mut keys: Vec<String> = self.web_images.borrow().iter().cloned().collect();
                 keys.sort();
@@ -833,6 +840,10 @@ impl App {
         // Before the tabs too: a diagram opening draws its pictures on the web, or asks.
         let allowed = session.web_images.iter().cloned();
         self.web_images.borrow_mut().extend(allowed);
+        // And what opens as text, which its tab opens as without a word.
+        for key in &session.as_text {
+            self.pending.as_text(key);
+        }
         // And the breakpoints, which a tab is opened with.
         self.debugger.restore(session);
         if let Some(layout) = session.panes() {
@@ -1335,6 +1346,11 @@ fn unrestored(mut stored: Session, now: Session) -> Session {
     for key in now.pinned {
         if !stored.pinned.contains(&key) {
             stored.pinned.push(key);
+        }
+    }
+    for key in now.as_text {
+        if !stored.as_text.contains(&key) {
+            stored.as_text.push(key);
         }
     }
     stored.active = stored.active.or(now.active);

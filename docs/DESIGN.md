@@ -1582,7 +1582,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A TIFF is an image on the desktop only: Android has no decoder for one.
   An SVG is drawn at the display's scale, as `GtkPicture` draws one, and again when the window moves to a display of another; zoomed past 100 %, it is drawn again at the zoom once the zoom has been left alone for 300 ms, the drawing before enlarged meanwhile, up to 16 megapixels, past which a deeper zoom enlarges that without drawing it again.
   It is drawn once, recoloured or not, and held only as it is shown.
-  An SVG whose drawing is HTML in a `<foreignObject>` and nothing else needs a browser engine, which accent has none of since WebKit went, so its tab is replaced by a text tab of its source and a toast says why, while a note's embed of it shows the missing-image sign (user decision 2026-12-10).
+  An SVG whose drawing is HTML in a `<foreignObject>` and nothing else needs a browser engine, which accent has none of since WebKit went, so its tab is replaced by a text tab of its source and a toast says why, the session remembering that tab as text so a restore opens it so without a word, while a note's embed of it shows the missing-image sign (user decision 2026-12-10).
   It is known by librsvg drawing no ink for a file that has a `<foreignObject>`, so an SVG with HTML beside shapes still shows what librsvg draws of it.
   An animated GIF or WebP plays, through gdk-pixbuf's animation API, its frames read and recoloured once on a worker; a file gdk-pixbuf plays no animation of, or one past 64 MB of frames, shows its first frame.
   It plays only while drawn: scrolled away, behind another tab or closed, its timer stops.
