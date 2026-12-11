@@ -443,9 +443,13 @@ impl App {
         rendered.is_some_and(|r| matches!(r.note(), Some(Note::Notebook(_))))
     }
 
-    /// The notebooks' preview tabs' views, those that have one.
+    /// The notebooks' read-only views: the preview tabs', those that have one, and those of
+    /// commits' notebooks shown alone.
     pub(crate) fn notebook_viewers(&self) -> Vec<Rc<NotebookTab>> {
-        self.rendereds().iter().filter_map(|r| r.viewer()).collect()
+        let diffs = self.diffs().into_iter().filter_map(|d| d.notebook_face());
+        (self.rendereds().iter().filter_map(|r| r.viewer()))
+            .chain(diffs)
+            .collect()
     }
 
     /// An Outline row of notebook `nb`: in its preview tab while that is in front, as a note's

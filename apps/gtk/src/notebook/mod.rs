@@ -209,24 +209,34 @@ pub fn open(
 /// The read-only view of `source` in its preview tab `page`, whose child `frame` holds it: the
 /// notebook as it is now, which [`NotebookTab::follow`] keeps up with.
 pub fn viewer(source: &NotebookTab, page: &adw::TabPage, frame: &adw::Bin) -> Rc<NotebookTab> {
-    let host = |host: &gtk::Box| {
-        frame.set_child(Some(host));
-        page.clone()
-    };
-    let save = SaveState::default();
-    let tab = build(
+    let tab = reader(
         &source.key(),
         &source.path(),
         source.snapshot(),
-        save,
-        host,
-        true,
+        page,
+        frame,
     );
     tab.set_wiring(source.wiring.borrow().clone());
     let (font, preview) = source.fonts.borrow().clone();
     tab.fonts.borrow_mut().1 = preview;
     tab.set_font(font.as_deref(), source.zoom.get());
     tab
+}
+
+/// A read-only view of `notebook`, the one `key` at `path` names, in `page`'s `frame`: a viewer
+/// as a preview tab's is, of a version that may be no file's, such as a commit's.
+pub fn reader(
+    key: &str,
+    path: &Path,
+    notebook: Notebook,
+    page: &adw::TabPage,
+    frame: &adw::Bin,
+) -> Rc<NotebookTab> {
+    let host = |host: &gtk::Box| {
+        frame.set_child(Some(host));
+        page.clone()
+    };
+    build(key, path, notebook, SaveState::default(), host, true)
 }
 
 /// The tab for `key` at `path` showing `notebook`, its page the one `page` gives for its widget, a

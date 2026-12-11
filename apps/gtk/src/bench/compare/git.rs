@@ -285,6 +285,17 @@ async fn bench_alone(app: &Rc<App>, diff: &crate::difftab::DiffTab) {
     let before = top(&right);
     changes.emit_clicked();
     glib::timeout_future(Duration::from_millis(800)).await;
+    // A notebook's is shown in the notebook viewer, which the find bar searches.
+    if let Some(nb) = diff.notebook() {
+        let found = app
+            .notebook_of(&app.pane())
+            .is_some_and(|n| Rc::ptr_eq(&n, &nb));
+        return println!(
+            "bench compare_row alone notebook cells={} rewritable={} found={found}",
+            nb.cell_count(),
+            nb.rewritable()
+        );
+    }
     let alone = diff.view().clone();
     println!(
         "bench compare_row alone offered=true shown={} text={} top={before}->{}",

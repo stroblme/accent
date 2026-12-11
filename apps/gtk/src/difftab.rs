@@ -1,5 +1,6 @@
 //! Host comparisons of non-file texts, such as staged changes and commits, in their own tabs.
-//! `diff.rs` provides the comparison widget, and `diagram::compare` a diagram's drawing.
+//! `diff.rs` provides the comparison widget, `diagram::compare` a diagram's drawing, and
+//! `notebook::reader` a commit's notebook alone.
 
 use gtk::glib;
 use sourceview5::prelude::*;
@@ -9,6 +10,12 @@ use std::rc::Rc;
 use crate::diagram::compare::Compare as Drawing;
 use crate::diff::{self, Compare, Side, pane};
 use crate::editor::{self, Finder, Flavour};
+use crate::notebook::NotebookTab;
+use accent_core::notebook::Notebook;
+
+/// Builds the notebook viewer a notebook's version is shown alone in, in a frame of the tab's
+/// page, wired to the window (`App::adopt_notebook_reader`).
+type Reader = dyn Fn(Notebook, &adw::TabPage, &adw::Bin) -> Option<Rc<NotebookTab>>;
 
 /// Tab for a comparison of non-file texts. It carries the font provider that an editor
 /// would otherwise supply to both panes.
@@ -35,6 +42,10 @@ pub struct DiffTab {
     changes: OnceCell<gtk::ToggleButton>,
     /// The right text alone, built the first time Show Changes is let go.
     alone: OnceCell<Alone>,
+    /// The right version alone in the notebook viewer, in place of its text, built the first time
+    /// Show Changes is let go: `None` where it does not read as a notebook.
+    notebook: OnceCell<Option<NotebookAlone>>,
+    reader: RefCell<Option<Box<Reader>>>,
     /// A diagram's two versions drawn, shown while Show Drawing is down.
     drawing: Option<Rc<Drawing>>,
     /// Show Drawing at the end of the drawing's title row, down as the tab opens, which a twin in
@@ -66,6 +77,14 @@ struct Alone {
     drawn: Option<gtk::ToggleButton>,
     /// The line the right column had at its top, which this one is scrolled to.
     top: gtk::TextMark,
+}
+
+/// A notebook's version alone, read only in the notebook viewer, as its own tab would draw it.
+struct NotebookAlone {
+    root: gtk::Box,
+    tab: Rc<NotebookTab>,
+    /// Show Changes in its title row, as the text alone has it.
+    changes: gtk::ToggleButton,
 }
 
 impl DiffTab {
@@ -162,6 +181,8 @@ impl DiffTab {
             file: file.to_string(),
             changes: OnceCell::new(),
             alone: OnceCell::new(),
+            notebook: OnceCell::new(),
+            reader: RefCell::default(),
             drawing,
             drawn,
             flavour,
@@ -285,6 +306,8 @@ impl DiffTab {
         let focused = self.focused();
         if on {
             self.stack.set_visible_child(self.compare.widget());
+        } else if let Some(notebook) = self.notebook_alone() {
+            self.stack.set_visible_child(&notebook.root);
         } else {
             let alone = self.alone();
             let top = alone.follow(&self.views[1]);
@@ -335,22 +358,7 @@ impl DiffTab {
                 tab.cap();
             }
         });
-        let changes = changes_toggle();
-        if let Some(shown) = self.changes.get() {
-            shown
-                .bind_property("active", &changes, "active")
-                .bidirectional()
-                .sync_create()
-                .build();
-        }
-        let drawn = self.drawn.as_ref().map(twin);
-        let header = diff::header(&self.page.title(), drawn.as_ref().map(|d| d.upcast_ref()));
-        header.append(&changes);
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.append(&header);
-        root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        root.append(&overlay);
-        self.stack.add_child(&root);
+        let (root, changes, drawn) = self.face(&overlay);
         let top = buffer.create_mark(None, &buffer.start_iter(), true);
         let finder = Finder::new(&view, &buffer);
         let alone = self.alone.get_or_init(|| Alone {
@@ -367,6 +375,68 @@ impl DiffTab {
         });
         self.cap();
         alone
+    }
+
+    /// The right version alone in the notebook viewer, built on first asking where its text reads
+    /// as a notebook (the drawing's precedent for a diagram), the viewer opening at its top.
+    fn notebook_alone(&self) -> Option<&NotebookAlone> {
+        let built = self.notebook.get_or_init(|| {
+            let shown = self.views[1].buffer();
+            let text = shown.text(&shown.start_iter(), &shown.end_iter(), true);
+            if !accent_core::path::holds_notebook(&self.file, &text) {
+                return None;
+            }
+            let notebook = accent_core::notebook::read(&self.file, &text).ok()?;
+            let frame = adw::Bin::builder().vexpand(true).build();
+            let tab = (self.reader.borrow().as_ref()?)(notebook, &self.page, &frame)?;
+            let (root, changes, _) = self.face(&frame);
+            Some(NotebookAlone { root, tab, changes })
+        });
+        built.as_ref()
+    }
+
+    /// The notebook viewer, once a notebook's version has been shown alone in it.
+    pub fn notebook_face(&self) -> Option<Rc<NotebookTab>> {
+        let built = self.notebook.get()?.as_ref()?;
+        Some(built.tab.clone())
+    }
+
+    /// The notebook viewer, while it is what the tab shows.
+    pub fn notebook(&self) -> Option<Rc<NotebookTab>> {
+        let built = self.notebook.get()?.as_ref()?;
+        let shown = self.stack.visible_child();
+        (shown.as_ref() == Some(built.root.upcast_ref())).then(|| built.tab.clone())
+    }
+
+    /// What builds the notebook viewer a notebook's version is shown alone in.
+    pub fn set_reader(&self, reader: Box<Reader>) {
+        self.reader.replace(Some(reader));
+    }
+
+    /// `content` under a title row of its own in the tab's stack, for a face that Show Changes
+    /// let go shows: the row names the tab and carries a Show Changes pressed and let go with the
+    /// comparison's, and for a diagram Show Drawing's twin.
+    fn face(
+        &self,
+        content: &impl IsA<gtk::Widget>,
+    ) -> (gtk::Box, gtk::ToggleButton, Option<gtk::ToggleButton>) {
+        let changes = changes_toggle();
+        if let Some(shown) = self.changes.get() {
+            shown
+                .bind_property("active", &changes, "active")
+                .bidirectional()
+                .sync_create()
+                .build();
+        }
+        let drawn = self.drawn.as_ref().map(twin);
+        let header = diff::header(&self.page.title(), drawn.as_ref().map(|d| d.upcast_ref()));
+        header.append(&changes);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&header);
+        root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        root.append(content);
+        self.stack.add_child(&root);
+        (root, changes, drawn)
     }
 
     /// The text alone capped as a text tab caps its column, at its width now.
@@ -502,6 +572,9 @@ impl DiffTab {
             controls.push(alone.changes.clone().upcast());
             controls.extend(alone.drawn.clone().map(Cast::upcast));
         }
+        if let Some(Some(notebook)) = self.notebook.get() {
+            controls.push(notebook.changes.clone().upcast());
+        }
         controls
     }
 
@@ -553,19 +626,24 @@ impl DiffTab {
         self.changes.get()
     }
 
-    /// What takes the keyboard when the tab's pane does: the drawing's canvas while it is shown,
-    /// the right column, what it compares to, or the text alone while it is shown.
+    /// What takes the keyboard when the tab's pane does: the drawing's canvas or the notebook
+    /// viewer while it is shown, the right column, what it compares to, or the text alone while
+    /// it is shown.
     pub fn key_target(&self) -> gtk::Widget {
+        if let Some(notebook) = self.notebook() {
+            return notebook.key_target();
+        }
         match self.drawing() {
             Some(drawing) => drawing.key_target(),
             None => self.view().clone().upcast(),
         }
     }
 
-    /// What the find bar searches: nothing while the drawing is shown, the text alone while it
-    /// is, else the pane `focused` is, or the right one, as [`Self::key_target`].
+    /// What the find bar searches: nothing while the drawing is shown or the notebook viewer,
+    /// which answers find itself (`App::notebook_of`), the text alone while it is, else the pane
+    /// `focused` is, or the right one, as [`Self::key_target`].
     pub fn finder(&self, focused: Option<&sourceview5::View>) -> Option<Rc<Finder>> {
-        if self.drawing().is_some() {
+        if self.drawing().is_some() || self.notebook().is_some() {
             return None;
         }
         if let Some(alone) = self.shown_alone() {

@@ -462,10 +462,11 @@ fn find_tag(buffer: &sourceview5::Buffer) -> gtk::TextTag {
 
 impl App {
     /// The notebook `pane` shows, which its find bar searches as it does a PDF: a notebook's own
-    /// tab, or the view in its preview tab.
+    /// tab, the view in its preview tab, or a commit's notebook shown alone.
     pub(crate) fn notebook_of(&self, pane: &Pane) -> Option<Rc<NotebookTab>> {
         match self.doc_of(pane)? {
             Doc::Rendered(rendered) => rendered.viewer(),
+            Doc::Diff(diff) => diff.notebook(),
             doc => doc.notebook().cloned(),
         }
     }

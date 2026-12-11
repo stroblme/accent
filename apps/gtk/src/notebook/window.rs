@@ -171,6 +171,29 @@ impl App {
         });
     }
 
+    /// Let the comparison `tab` show its right version alone in the notebook viewer, read only
+    /// and wired as a preview tab's viewer is: its rendered cells reaching the window, in the
+    /// fonts and at the zoom of the window's notebooks.
+    pub(crate) fn adopt_notebook_reader(self: &Rc<Self>, tab: &difftab::DiffTab) {
+        let (weak, key) = (Rc::downgrade(self), tab.file().to_string());
+        tab.set_reader(Box::new(move |notebook, page, frame| {
+            let app = weak.upgrade()?;
+            let viewer = super::reader(&key, &app.root().join(&key), notebook, page, frame);
+            app.wire_notebook_places(&viewer);
+            viewer.set_wiring(Some(app.preview_wiring()));
+            let config = app.config.borrow();
+            viewer.set_preview_font(config.preview_font.as_deref());
+            viewer.set_font(config.editor_font.as_deref(), app.zoom.get());
+            let weak = Rc::downgrade(&app);
+            viewer.connect_zoom(move |out| {
+                if let Some(app) = weak.upgrade() {
+                    app.set_zoom(crate::zoom::stepped_zoom(app.zoom.get(), out));
+                }
+            });
+            Some(viewer)
+        }));
+    }
+
     pub(crate) fn active_notebook(&self) -> Option<Rc<NotebookTab>> {
         self.active_doc()?.notebook().cloned()
     }

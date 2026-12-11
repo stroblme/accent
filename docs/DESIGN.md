@@ -2009,6 +2009,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Letting it go shows the file as the commit left it, alone and as its own tab would show it with the Column Width and Line Numbers preferences, from the line the right column had at its top.
   Pressing it again brings the comparison back as it was, and like Show All Unchanged Lines it is never saved.
   A file the commit deleted has nothing to show alone and no toggle.
+  A notebook is shown alone in the notebook viewer from its top, read only as its preview tab is, and as its text where it does not read as one.
 - A diagram's comparison, from any Git row but a merge's, opens on its drawing, with the XML comparison one toggle away under Show Drawing, a toggle at the end of the title row that the palette runs too (user decision 2026-12-07).
   One canvas shows the new version, and Show Old Version beside it, or `o` on the canvas, flips it to the old one, keeping the zoom and the place as draw.io's Compare does.
   The new version marks what was added in green and what changed in amber, the old one what was removed in red and what changed in amber, each a frame and a light wash round a shape or a trace along an arrow, and a mark's tooltip names what changed.

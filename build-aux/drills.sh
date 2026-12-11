@@ -418,6 +418,15 @@ drill_history_file() {
 		{ cat "$dir/history-file"; return 1; }
 	has "$dir/history-file" 'bench compare_row alone pressed shown=false down=true' \
 		'bench compare_row alone action listed=true ran=true shown=true state=Some(false)'
+	# A notebook's version alone is shown in the notebook viewer, read only.
+	nb() { printf '{"cells": [{"cell_type": "markdown", "metadata": {}, "source": ["# Title"]}, {"cell_type": "code", "execution_count": null, "metadata": {}, "outputs": [], "source": ["x = %s"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}\n' "$1" >"$vault/nb.ipynb"; }
+	nb 1
+	git -C "$vault" add nb.ipynb
+	commit nb-one
+	nb 2
+	commit nb-two
+	launch 60 ACCENT_BENCH_COMPARE=row:commit:nb.ipynb >"$dir/history-notebook"
+	has "$dir/history-notebook" 'bench compare_row alone notebook cells=2 rewritable=false found=true'
 }
 
 # The vault a repository of one diagram, d.drawio, committed twice and changed again in the working
