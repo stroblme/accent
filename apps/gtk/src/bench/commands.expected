@@ -10,6 +10,7 @@ bench commands prefs rows=[("Claude", "claude"), ("Build", "make -j8")] clash=tr
 bench commands prefs added=["Claude", "Build", "New Command"] opened=[false, false, true]
 bench commands prefs renamed=["Claude", "Build", "Lint"] title=Lint
 bench commands prefs removed=["Claude", "Build"] rows=2
-bench commands prefs sandbox=[true, false] toast=Some("Cannot run Claude sandboxed: this vault lists no agent folders (Preferences, This Vault)") tabs=0
+bench commands prefs sandbox=[true, false] toast=Some("Cannot run Claude sandboxed: this vault does not limit agents to folders (Preferences, This Vault)") tabs=0
 bench commands prefs agent=["Daily", "Projects"]
-bench commands prefs agent=[] stored=None
+bench commands prefs agent=[] stored=Some([]) says="An agent over MCP or in a sandboxed command sees nothing of the vault"
+bench commands prefs limit off stored=None says="Off, an agent over MCP or in a sandboxed command sees the whole vault"

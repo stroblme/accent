@@ -327,6 +327,10 @@ impl ServerHandler for Server {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("accent", env!("CARGO_PKG_VERSION")))
             .with_instructions(match &self.shared.scope {
+                Some(scope) if scope.dirs().is_empty() => format!(
+                    "{INSTRUCTIONS} This agent is shown nothing of the vault: no folder is \
+                     listed for it."
+                ),
                 Some(scope) => format!(
                     "{INSTRUCTIONS} This agent is shown only these folders of the vault, and \
                      anything else is not there for it: {}.",

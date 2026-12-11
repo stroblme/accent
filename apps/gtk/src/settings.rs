@@ -1042,7 +1042,9 @@ fn command_row(
     });
     let sandbox = adw::SwitchRow::builder()
         .title("Run Sandboxed")
-        .subtitle("Shown only the vault's agent folders, it does not start where none are set")
+        .subtitle(
+            "Shown only the vault's agent folders, it does not start unless agents are limited",
+        )
         .active(command.sandbox)
         .build();
     sandbox.connect_active_notify({
@@ -1126,29 +1128,45 @@ fn vault_group(
     group
 }
 
-/// The folders an agent is kept to (`agent_dirs`), each with a button taking it out, and a button
-/// adding folders picked in the folder chooser. None listed is no scope at all.
+/// The folders an agent is kept to (`agent_dirs`): Limit Agents to Folders, the one way to the
+/// whole vault when off, then while on a row a folder with a button taking it out, and a button
+/// adding folders picked in the folder chooser. On with none listed, an agent sees nothing.
 fn agent_row(dialog: &adw::PreferencesDialog, rows: &Rc<Rows>, root: &Path) -> adw::ExpanderRow {
     let row = adw::ExpanderRow::builder()
         .title("Agent Folders")
-        .subtitle("An agent over MCP or in a sandboxed command sees only these, or all with none")
         .subtitle_lines(1)
         .build();
+    let limit = adw::SwitchRow::builder()
+        .title("Limit Agents to Folders")
+        .build();
+    row.add_row(&limit);
     let shown: Rc<RefCell<Vec<gtk::Widget>>> = Rc::default();
     let (dialog, root) = (dialog.downgrade(), root.to_path_buf());
-    agent_folders(&row, &shown, rows, &root, &dialog);
+    agent_folders(&row, &limit, &shown, rows, &root, &dialog);
+    limit.connect_active_notify({
+        let (rows, root) = (Rc::downgrade(rows), root.clone());
+        move |limit| {
+            let Some(rows) = rows.upgrade() else { return };
+            let on = limit.is_active();
+            if on != agent_dirs(&rows, &root).is_some() {
+                set_agent_dirs(&rows, &root, on.then(Vec::new));
+            }
+        }
+    });
     let weak = Rc::downgrade(rows);
     rows.follow(&row, move |row, _| {
         if let Some(rows) = weak.upgrade() {
-            agent_folders(row, &shown, &rows, &root, &dialog);
+            agent_folders(row, &limit, &shown, &rows, &root, &dialog);
         }
     });
     row
 }
 
-/// Put `row`'s rows in `shown` back from the config: a row a folder, then Add Folders….
+/// Set `row` from the config: its subtitle and `limit`, and while on, the rows in `shown`, a
+/// row a folder, then Add Folders….
 fn agent_folders(
     row: &adw::ExpanderRow,
+    limit: &adw::SwitchRow,
     shown: &Rc<RefCell<Vec<gtk::Widget>>>,
     rows: &Rc<Rows>,
     root: &Path,
@@ -1158,6 +1176,13 @@ fn agent_folders(
         row.remove(&old);
     }
     let dirs = agent_dirs(rows, root);
+    row.set_subtitle(match dirs.as_deref() {
+        None => "Off, an agent over MCP or in a sandboxed command sees the whole vault",
+        Some([]) => "An agent over MCP or in a sandboxed command sees nothing of the vault",
+        Some(_) => "An agent over MCP or in a sandboxed command sees only these folders",
+    });
+    limit.set_active(dirs.is_some());
+    let Some(dirs) = dirs else { return };
     for dir in &dirs {
         let folder = adw::ActionRow::builder()
             .title(dir)
@@ -1173,9 +1198,9 @@ fn agent_folders(
             let (rows, root, dir) = (Rc::downgrade(rows), root.to_path_buf(), dir.clone());
             move |_| {
                 let Some(rows) = rows.upgrade() else { return };
-                let mut dirs = agent_dirs(&rows, &root);
+                let mut dirs = agent_dirs(&rows, &root).unwrap_or_default();
                 dirs.retain(|d| *d != dir);
-                set_agent_dirs(&rows, &root, dirs);
+                set_agent_dirs(&rows, &root, Some(dirs));
             }
         });
         folder.add_suffix(&remove);
@@ -1212,7 +1237,7 @@ fn pick_agent_folders(dialog: &adw::PreferencesDialog, rows: &Rc<Rows>, root: &P
         let (Ok(picked), Some(rows)) = (picked, rows.upgrade()) else {
             return;
         };
-        let mut dirs = agent_dirs(&rows, &root);
+        let mut dirs = agent_dirs(&rows, &root).unwrap_or_default();
         let mut outside = None;
         let paths = picked
             .iter::<gio::File>()
@@ -1226,7 +1251,7 @@ fn pick_agent_folders(dialog: &adw::PreferencesDialog, rows: &Rc<Rows>, root: &P
             }
         }
         dirs.sort();
-        set_agent_dirs(&rows, &root, dirs);
+        set_agent_dirs(&rows, &root, Some(dirs));
         if let (Some(dialog), Some(path)) = (dialog.upgrade(), outside) {
             let says = format!("{} is not a folder inside this vault", path.display());
             dialog.add_toast(adw::Toast::new(&says));
@@ -1234,20 +1259,16 @@ fn pick_agent_folders(dialog: &adw::PreferencesDialog, rows: &Rc<Rows>, root: &P
     });
 }
 
-/// The vault's agent folders, none for no scope.
-fn agent_dirs(rows: &Rows, root: &Path) -> Vec<String> {
-    rows.config
-        .borrow()
-        .vault(root)
-        .agent_dirs
-        .unwrap_or_default()
+/// The vault's agent folders, `None` for no limit.
+fn agent_dirs(rows: &Rows, root: &Path) -> Option<Vec<String>> {
+    rows.config.borrow().vault(root).agent_dirs
 }
 
-/// Write the vault's agent folders, none being no scope.
-fn set_agent_dirs(rows: &Rows, root: &Path, dirs: Vec<String>) {
+/// Write the vault's agent folders, `None` lifting the limit and an empty list showing nothing.
+fn set_agent_dirs(rows: &Rows, root: &Path, dirs: Option<Vec<String>>) {
     rows.set(|cfg| {
         let mut vault = cfg.vault(root);
-        vault.agent_dirs = (!dirs.is_empty()).then_some(dirs);
+        vault.agent_dirs = dirs;
         cfg.set_vault(root, vault);
     });
     rows.refresh();

@@ -162,3 +162,12 @@ fn no_scope_runs_nothing() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("agent_dirs"));
     assert!(!s.0.join("vault/ran").exists());
 }
+
+#[test]
+fn an_empty_scope_shows_an_empty_vault() {
+    if !bwrap_runs() {
+        return;
+    }
+    let s = Scratch::new("empty", Some("[]"));
+    assert_eq!(s.sh("ls -A"), "");
+}

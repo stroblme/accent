@@ -11,8 +11,8 @@ use vte4::TerminalExt as _;
 /// then `=back`, on one scratch state: Nap (`sleep 60`) and Quick (`sleep 3`) run, the app quits,
 /// and once Quick has ended the restart puts back Nap alone. `=prefs`: Preferences → Commands
 /// lists them, marks a chord New Terminal holds, adds, renames and removes one, runs one sandboxed
-/// in a vault without agent folders, which a toast refuses, switches Run Sandboxed on, and shows
-/// and takes out the vault's Agent Folders; `ACCENT_BENCH_COMMANDS_SHOT=<png>` pictures the group,
+/// in a vault that does not limit agents, which a toast refuses, switches Run Sandboxed on, shows
+/// and takes out the vault's Agent Folders and turns Limit Agents to Folders off; `ACCENT_BENCH_COMMANDS_SHOT=<png>` pictures the group,
 /// and `<png>` with `.agent.png` for its extension the Agent Folders opened.
 pub(super) fn bench_commands(app: &Rc<App>, step: &str) {
     let (app, step) = (app.clone(), step.to_string());
@@ -348,7 +348,7 @@ async fn prefs(app: &Rc<App>) {
         };
         all::<adw::ActionRow>(row.upcast_ref())
             .iter()
-            .filter(|r| !r.is::<adw::ButtonRow>() && r.title() != "Agent Folders")
+            .filter(|r| !r.is::<adw::SwitchRow>() && r.title() != "Agent Folders")
             .map(|r| r.title().to_string())
             .collect()
     };
@@ -378,10 +378,28 @@ async fn prefs(app: &Rc<App>) {
         }
         glib::timeout_future(Duration::from_millis(100)).await;
     }
-    let stored = app.config.borrow().vault(&root).agent_dirs;
+    // The last folder out leaves the limit on with nothing shown; only the switch lifts it.
+    let stored = || app.config.borrow().vault(&root).agent_dirs;
+    let subtitle = || {
+        agent()
+            .map(|r| r.subtitle().to_string())
+            .unwrap_or_default()
+    };
     println!(
-        "bench commands prefs agent={:?} stored={stored:?}",
-        folders()
+        "bench commands prefs agent={:?} stored={:?} says={:?}",
+        folders(),
+        stored(),
+        subtitle()
+    );
+    let limit = agent().and_then(|row| all::<adw::SwitchRow>(row.upcast_ref()).into_iter().next());
+    if let Some(limit) = limit {
+        limit.set_active(false);
+    }
+    glib::timeout_future(Duration::from_millis(100)).await;
+    println!(
+        "bench commands prefs limit off stored={:?} says={:?}",
+        stored(),
+        subtitle()
     );
     bench_quit(app);
 }

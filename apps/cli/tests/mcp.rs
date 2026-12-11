@@ -1543,3 +1543,25 @@ fn a_scoped_vault_refuses_jobs_and_a_config_it_cannot_read() {
         "the config was moved aside"
     );
 }
+
+#[test]
+fn an_empty_scope_shows_nothing() {
+    let scratch = Scratch::new("scope-empty");
+    scope(&scratch, "[]");
+    let mut c = Client::start(&scratch, &[]);
+    let init = c.initialize();
+    let said = init["result"]["instructions"].as_str().unwrap();
+    assert!(
+        said.ends_with("This agent is shown nothing of the vault: no folder is listed for it.")
+    );
+    let (said, _) = c.call("list_dir", json!({}));
+    assert_eq!(said[0], "[]");
+    let (said, error) = c.call("read_note", json!({"path": "a.md"}));
+    assert!(error, "{said:?}");
+    let (said, _) = c.call(
+        "search_notes",
+        json!({"query": "kumquat", "include_ignored": true}),
+    );
+    assert_eq!(said[0], "[]");
+    c.close();
+}
