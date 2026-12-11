@@ -69,18 +69,20 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    /// `root` enables per-vault settings; `None` omits that group for standalone files.
+    /// `root` enables per-vault settings; `None` omits that group for standalone files. `local`
+    /// says the vault is on this machine, whose folders the agent's can be picked from.
     /// `on_change` applies edits live after config is saved.
     pub fn new(
         config: Rc<RefCell<Config>>,
         root: Option<PathBuf>,
+        local: bool,
         on_change: impl Fn(&Config) + 'static,
     ) -> Preferences {
         let on_change: Rc<dyn Fn(&Config)> = Rc::new(on_change);
         let dialog = adw::PreferencesDialog::builder()
             .title("Preferences")
             .build();
-        let rows = fill(&dialog, &config, &root, &on_change);
+        let rows = fill(&dialog, &config, &root, local, &on_change);
 
         // A config taken in from the file sets the rows whose values it moved, as a reset does.
         // The action hangs off the dialog, and the rows hold their widgets weakly.
@@ -184,6 +186,7 @@ fn fill(
     dialog: &adw::PreferencesDialog,
     config: &Rc<RefCell<Config>>,
     root: &Option<PathBuf>,
+    local: bool,
     on_change: &Rc<dyn Fn(&Config)>,
 ) -> Rc<Rows> {
     // The config is cloned out of the cell before saving, so `on_change` is free to borrow it
@@ -216,7 +219,7 @@ fn fill(
         commands_group(&rows),
     ];
     if let Some(root) = root {
-        groups.push(vault_group(&rows, root));
+        groups.push(vault_group(dialog, &rows, root, local));
     }
     groups.push(reset_group(dialog, &rows));
     let page = adw::PreferencesPage::new();
@@ -1037,6 +1040,25 @@ fn command_row(
             );
         }
     });
+    let sandbox = adw::SwitchRow::builder()
+        .title("Run Sandboxed")
+        .subtitle("Shown only the vault's agent folders, it does not start where none are set")
+        .active(command.sandbox)
+        .build();
+    sandbox.connect_active_notify({
+        let (rows, shown) = (rows.clone(), shown.clone());
+        move |switch| {
+            let on = switch.is_active();
+            rows.set(|c| {
+                if let Some(command) = c.commands.get_mut(i) {
+                    command.sandbox = on;
+                }
+            });
+            shown.borrow_mut().from = drawn_from(&rows.config.borrow());
+        }
+    });
+    row.add_row(&sandbox);
+
     let shortcut = adw::ActionRow::builder().title("Shortcut").build();
     shortcut.add_suffix(&crate::palette::accel_button(
         &action, &accels, &clashes, &record,
@@ -1064,7 +1086,12 @@ fn command_row(
 
 // ------------------------------------------------------------------------------- this vault
 
-fn vault_group(rows: &Rc<Rows>, root: &Path) -> adw::PreferencesGroup {
+fn vault_group(
+    dialog: &adw::PreferencesDialog,
+    rows: &Rc<Rows>,
+    root: &Path,
+    local: bool,
+) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("This Vault").build();
     group.add(&entry_row(
         rows,
@@ -1091,7 +1118,148 @@ fn vault_group(rows: &Rc<Rows>, root: &Path) -> adw::PreferencesGroup {
         |vault| &vault.attachment_folder,
         |vault, text| vault.attachment_folder = text.trim().to_string(),
     ));
+    // A remote vault's host reads its own config.toml, and this machine's chooser cannot browse
+    // the host.
+    if local {
+        group.add(&agent_row(dialog, rows, root));
+    }
     group
+}
+
+/// The folders an agent is kept to (`agent_dirs`), each with a button taking it out, and a button
+/// adding folders picked in the folder chooser. None listed is no scope at all.
+fn agent_row(dialog: &adw::PreferencesDialog, rows: &Rc<Rows>, root: &Path) -> adw::ExpanderRow {
+    let row = adw::ExpanderRow::builder()
+        .title("Agent Folders")
+        .subtitle("An agent over MCP or in a sandboxed command sees only these, or all with none")
+        .subtitle_lines(1)
+        .build();
+    let shown: Rc<RefCell<Vec<gtk::Widget>>> = Rc::default();
+    let (dialog, root) = (dialog.downgrade(), root.to_path_buf());
+    agent_folders(&row, &shown, rows, &root, &dialog);
+    let weak = Rc::downgrade(rows);
+    rows.follow(&row, move |row, _| {
+        if let Some(rows) = weak.upgrade() {
+            agent_folders(row, &shown, &rows, &root, &dialog);
+        }
+    });
+    row
+}
+
+/// Put `row`'s rows in `shown` back from the config: a row a folder, then Add Folders….
+fn agent_folders(
+    row: &adw::ExpanderRow,
+    shown: &Rc<RefCell<Vec<gtk::Widget>>>,
+    rows: &Rc<Rows>,
+    root: &Path,
+    dialog: &glib::WeakRef<adw::PreferencesDialog>,
+) {
+    for old in shown.borrow_mut().drain(..) {
+        row.remove(&old);
+    }
+    let dirs = agent_dirs(rows, root);
+    for dir in &dirs {
+        let folder = adw::ActionRow::builder()
+            .title(dir)
+            .use_markup(false)
+            .build();
+        let remove = gtk::Button::builder()
+            .icon_name("list-remove-symbolic")
+            .tooltip_text("Remove")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        remove.connect_clicked({
+            let (rows, root, dir) = (Rc::downgrade(rows), root.to_path_buf(), dir.clone());
+            move |_| {
+                let Some(rows) = rows.upgrade() else { return };
+                let mut dirs = agent_dirs(&rows, &root);
+                dirs.retain(|d| *d != dir);
+                set_agent_dirs(&rows, &root, dirs);
+            }
+        });
+        folder.add_suffix(&remove);
+        row.add_row(&folder);
+        shown.borrow_mut().push(folder.upcast());
+    }
+    let add = adw::ButtonRow::builder()
+        .title("Add Folders…")
+        .start_icon_name("list-add-symbolic")
+        .build();
+    add.connect_activated({
+        let (rows, root, dialog) = (Rc::downgrade(rows), root.to_path_buf(), dialog.clone());
+        move |_| {
+            let (Some(rows), Some(dialog)) = (rows.upgrade(), dialog.upgrade()) else {
+                return;
+            };
+            pick_agent_folders(&dialog, &rows, &root);
+        }
+    });
+    row.add_row(&add);
+    shown.borrow_mut().push(add.upcast());
+}
+
+/// Add the folders picked in the folder chooser, opened at the vault root, to the agent's, and
+/// say so of one outside the vault.
+fn pick_agent_folders(dialog: &adw::PreferencesDialog, rows: &Rc<Rows>, root: &Path) {
+    let chooser = gtk::FileDialog::builder()
+        .title("Add Agent Folders")
+        .initial_folder(&gio::File::for_path(root))
+        .build();
+    let window = dialog.root().and_downcast::<gtk::Window>();
+    let (rows, root, dialog) = (Rc::downgrade(rows), root.to_path_buf(), dialog.downgrade());
+    chooser.select_multiple_folders(window.as_ref(), gio::Cancellable::NONE, move |picked| {
+        let (Ok(picked), Some(rows)) = (picked, rows.upgrade()) else {
+            return;
+        };
+        let mut dirs = agent_dirs(&rows, &root);
+        let mut outside = None;
+        let paths = picked
+            .iter::<gio::File>()
+            .flatten()
+            .filter_map(|f| f.path());
+        for path in paths {
+            match vault_folder(&root, &path) {
+                Some(rel) if !dirs.contains(&rel) => dirs.push(rel),
+                Some(_) => {}
+                None => outside = Some(path),
+            }
+        }
+        dirs.sort();
+        set_agent_dirs(&rows, &root, dirs);
+        if let (Some(dialog), Some(path)) = (dialog.upgrade(), outside) {
+            let says = format!("{} is not a folder inside this vault", path.display());
+            dialog.add_toast(adw::Toast::new(&says));
+        }
+    });
+}
+
+/// The vault's agent folders, none for no scope.
+fn agent_dirs(rows: &Rows, root: &Path) -> Vec<String> {
+    rows.config
+        .borrow()
+        .vault(root)
+        .agent_dirs
+        .unwrap_or_default()
+}
+
+/// Write the vault's agent folders, none being no scope.
+fn set_agent_dirs(rows: &Rows, root: &Path, dirs: Vec<String>) {
+    rows.set(|cfg| {
+        let mut vault = cfg.vault(root);
+        vault.agent_dirs = (!dirs.is_empty()).then_some(dirs);
+        cfg.set_vault(root, vault);
+    });
+    rows.refresh();
+}
+
+/// `picked` as a folder of the vault at `root`, relative to it, where a symlink takes it
+/// included; `None` for the root itself or a place outside it.
+fn vault_folder(root: &Path, picked: &Path) -> Option<String> {
+    let real = picked.canonicalize().ok()?;
+    let rel = real.strip_prefix(root.canonicalize().ok()?).ok()?;
+    let rel = rel.to_str()?;
+    (!rel.is_empty() && real.is_dir()).then(|| rel.to_string())
 }
 
 // ---------------------------------------------------------------------------- restore defaults
@@ -1116,16 +1284,32 @@ fn reset_group(dialog: &adw::PreferencesDialog, rows: &Rc<Rows>) -> adw::Prefere
                 &dialog,
                 "Restore Default Preferences?",
                 "Reset appearance, editor settings, vault folders and shortcuts. \
-                 Recent vaults and custom commands are kept.",
+                 Recent vaults, custom commands and agent folders are kept.",
                 "Restore",
                 true,
                 move || {
                     rows.set(|cfg| {
                         let keep = std::mem::take(&mut cfg.recent_vaults);
                         let commands = std::mem::take(&mut cfg.commands);
+                        // A reset must not widen what an agent sees.
+                        let vaults = std::mem::take(&mut cfg.vaults)
+                            .into_iter()
+                            .filter(|(_, v)| v.agent_dirs.is_some())
+                            .map(|(root, v)| {
+                                let agent_dirs = v.agent_dirs;
+                                (
+                                    root,
+                                    VaultConfig {
+                                        agent_dirs,
+                                        ..VaultConfig::default()
+                                    },
+                                )
+                            })
+                            .collect();
                         *cfg = Config {
                             recent_vaults: keep,
                             commands,
+                            vaults,
                             ..Config::default()
                         };
                     });
@@ -1212,5 +1396,22 @@ mod tests {
         assert_eq!(folder("/ Templates/Daily "), "Templates/Daily");
         assert_eq!(folder(""), "");
         assert_eq!(folder("   "), "");
+    }
+
+    #[test]
+    fn an_agent_folder_is_a_real_folder_inside_the_vault() {
+        let tmp = std::env::temp_dir().join(format!("accent-agent-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("v/A/b")).unwrap();
+        std::fs::create_dir_all(tmp.join("out")).unwrap();
+        std::os::unix::fs::symlink(tmp.join("v/A"), tmp.join("v/L")).unwrap();
+        let root = tmp.join("v");
+        let picked = [
+            vault_folder(&root, &root.join("A/b")),
+            vault_folder(&root, &root.join("L")),
+            vault_folder(&root, &root),
+            vault_folder(&root, &tmp.join("out")),
+        ];
+        std::fs::remove_dir_all(&tmp).unwrap();
+        assert_eq!(picked, [Some("A/b".into()), Some("A".into()), None, None]);
     }
 }

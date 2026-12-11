@@ -1629,6 +1629,7 @@ impl App {
             settings::Preferences::new(
                 self.config.clone(),
                 self.vault().map(|v| v.root().to_path_buf()),
+                self.vault().is_some_and(|v| v.remote().is_none()),
                 move |config: &Config| {
                     if let Some(shell) = shell.upgrade() {
                         shell.apply_config(config);

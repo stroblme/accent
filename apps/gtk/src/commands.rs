@@ -105,6 +105,19 @@ impl App {
         let Some(command) = self.config.borrow().commands.get(index).cloned() else {
             return;
         };
+        // The sandbox refuses to start without agent folders, said here rather than in a tab; a
+        // remote vault's host reads its own config.
+        if command.sandbox
+            && self.vault().is_none_or(|v| {
+                v.remote().is_none() && self.config.borrow().vault(&v.root()).agent_dirs.is_none()
+            })
+        {
+            let why = match self.vault() {
+                Some(_) => "this vault lists no agent folders (Preferences, This Vault)",
+                None => "it is kept to a vault's agent folders, and no vault is open",
+            };
+            return self.cannot(&format!("run {} sandboxed", command.name), why);
+        }
         let shell = match self.vault().and_then(|v| v.remote()) {
             Some(remote) => match self.remote_shell(remote.url().clone()) {
                 Ok(shell) => shell,

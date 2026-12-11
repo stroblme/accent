@@ -10,8 +10,10 @@ use vte4::TerminalExt as _;
 /// (`pwd; false`) by its chord keeps its tab at the vault root, saying how it ended. `=open`
 /// then `=back`, on one scratch state: Nap (`sleep 60`) and Quick (`sleep 3`) run, the app quits,
 /// and once Quick has ended the restart puts back Nap alone. `=prefs`: Preferences → Commands
-/// lists them, marks a chord New Terminal holds, adds, renames and removes one;
-/// `ACCENT_BENCH_COMMANDS_SHOT=<png>` pictures the group.
+/// lists them, marks a chord New Terminal holds, adds, renames and removes one, runs one sandboxed
+/// in a vault without agent folders, which a toast refuses, switches Run Sandboxed on, and shows
+/// and takes out the vault's Agent Folders; `ACCENT_BENCH_COMMANDS_SHOT=<png>` pictures the group,
+/// and `<png>` with `.agent.png` for its extension the Agent Folders opened.
 pub(super) fn bench_commands(app: &Rc<App>, step: &str) {
     let (app, step) = (app.clone(), step.to_string());
     glib::spawn_future_local(async move {
@@ -238,7 +240,11 @@ async fn prefs(app: &Rc<App>) {
         return bench_quit(app);
     };
     let dialog: gtk::Widget = dialog.upcast();
-    let rows = || all::<adw::ExpanderRow>(&dialog);
+    let rows = || {
+        let mut rows = all::<adw::ExpanderRow>(&dialog);
+        rows.retain(|r| r.title() != "Agent Folders");
+        rows
+    };
     let shown: Vec<(String, String)> = rows()
         .iter()
         .map(|r| (r.title().to_string(), r.subtitle().to_string()))
@@ -300,6 +306,82 @@ async fn prefs(app: &Rc<App>) {
         "bench commands prefs removed={:?} rows={}",
         names(),
         rows().len()
+    );
+
+    // Sandboxed where the vault lists no agent folders: refused in a toast, no tab opened.
+    let sandboxed = rows().first().and_then(|row| {
+        all::<adw::SwitchRow>(row.upcast_ref())
+            .into_iter()
+            .find(|s| s.title() == "Run Sandboxed")
+    });
+    if let Some(switch) = sandboxed {
+        switch.set_active(true);
+    }
+    let sandbox: Vec<bool> = app
+        .config
+        .borrow()
+        .commands
+        .iter()
+        .map(|c| c.sandbox)
+        .collect();
+    let _ = WidgetExt::activate_action(&app.window, &crate::commands::action(0), None);
+    let said = super::export::toast(app, "Cannot run Claude").await;
+    println!(
+        "bench commands prefs sandbox={sandbox:?} toast={said:?} tabs={}",
+        app.terminals().len()
+    );
+
+    // The vault's Agent Folders follow the config, and taking out the last unscopes the vault.
+    let root = app.root();
+    let mut vault = app.config.borrow().vault(&root);
+    vault.agent_dirs = Some(vec!["Daily".into(), "Projects".into()]);
+    app.config.borrow_mut().set_vault(&root, vault);
+    let _ = WidgetExt::activate_action(&dialog, "preferences.reload", None);
+    let agent = || {
+        all::<adw::ExpanderRow>(&dialog)
+            .into_iter()
+            .find(|r| r.title() == "Agent Folders")
+    };
+    let folders = || -> Vec<String> {
+        let Some(row) = agent() else {
+            return Vec::new();
+        };
+        all::<adw::ActionRow>(row.upcast_ref())
+            .iter()
+            .filter(|r| !r.is::<adw::ButtonRow>() && r.title() != "Agent Folders")
+            .map(|r| r.title().to_string())
+            .collect()
+    };
+    println!("bench commands prefs agent={:?}", folders());
+    if let (Ok(png), Some(row)) = (std::env::var("ACCENT_BENCH_COMMANDS_SHOT"), agent()) {
+        row.set_expanded(true);
+        glib::timeout_future(Duration::from_millis(300)).await;
+        for scroller in all::<gtk::ScrolledWindow>(&dialog) {
+            let at = scroller.vadjustment();
+            at.set_value(at.upper() - at.page_size());
+        }
+        glib::timeout_future(Duration::from_millis(300)).await;
+        let png = Path::new(&png).with_extension("agent.png");
+        println!(
+            "bench commands prefs agent shot={}",
+            super::minimap::window_png(&app.window, &png)
+        );
+    }
+    for _ in 0..2 {
+        let remove = agent().and_then(|row| {
+            all::<gtk::Button>(row.upcast_ref())
+                .into_iter()
+                .find(|b| b.tooltip_text().as_deref() == Some("Remove"))
+        });
+        if let Some(remove) = remove {
+            remove.emit_clicked();
+        }
+        glib::timeout_future(Duration::from_millis(100)).await;
+    }
+    let stored = app.config.borrow().vault(&root).agent_dirs;
+    println!(
+        "bench commands prefs agent={:?} stored={stored:?}",
+        folders()
     );
     bench_quit(app);
 }
