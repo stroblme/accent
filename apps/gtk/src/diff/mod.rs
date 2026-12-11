@@ -690,6 +690,20 @@ impl Compare {
         self.refresh();
     }
 
+    /// Both columns' texts at once, in a comparison built empty and never shown: laid as one
+    /// built with them opens, where [`Compare::set_side`] would lay it once a side and keep what
+    /// the empty one showed.
+    pub fn fill(&self, old: &str, new: &str) {
+        for (side, text) in [(Side::Old, old), (Side::New, new)] {
+            let pane = self.pane(side);
+            pane.buffer.begin_irreversible_action();
+            pane.buffer.set_text(&normalise(text));
+            pane.buffer.end_irreversible_action();
+            editor::style_companion(pane.flavour, &pane.buffer, &pane.view);
+        }
+        self.lay(true);
+    }
+
     /// Focus mode's line fade on the column beside the editor, which comes and goes with the
     /// editor's own.
     pub fn set_fade(&self, on: bool) {

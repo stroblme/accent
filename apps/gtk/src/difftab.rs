@@ -48,6 +48,9 @@ pub struct DiffTab {
     reader: RefCell<Option<Box<Reader>>>,
     /// A diagram's two versions drawn, shown while Show Drawing is down.
     drawing: Option<Rc<Drawing>>,
+    /// A diagram's texts, put in the comparison on first asking: the tab opens on the drawing, and
+    /// a large diagram would be diffed and laid as text for nothing.
+    unread: RefCell<Option<(String, String)>>,
     /// Show Drawing at the end of the drawing's title row, down as the tab opens, which a twin in
     /// each other face's follows.
     drawn: Option<gtk::ToggleButton>,
@@ -152,8 +155,13 @@ impl DiffTab {
             Flavour::Code => editor::language_for(file, new.1),
             _ => None,
         };
-        let old = pane(old.0, flavour, old.1, &name, language.as_ref());
-        let new = pane(new.0, flavour, new.1, &name, language.as_ref());
+        let unread = drawing.as_ref().map(|_| texts.clone());
+        let (old_text, new_text) = match unread {
+            Some(_) => ("", ""),
+            None => (old.1, new.1),
+        };
+        let old = pane(old.0, flavour, old_text, &name, language.as_ref());
+        let new = pane(new.0, flavour, new_text, &name, language.as_ref());
         let views = [old.view.clone(), new.view.clone()];
         let finders = [old.finder.clone(), new.finder.clone()];
         let header = new.header.clone();
@@ -184,6 +192,7 @@ impl DiffTab {
             notebook: OnceCell::new(),
             reader: RefCell::default(),
             drawing,
+            unread: RefCell::new(unread),
             drawn,
             flavour,
             name,
@@ -303,6 +312,9 @@ impl DiffTab {
     /// The text comparison, or the right text alone from where the right column is. The keyboard
     /// goes along with it if it was in the tab, the face it was in being out of sight now.
     fn show_text(self: &Rc<Self>, on: bool) {
+        if let Some((old, new)) = self.unread.take() {
+            self.compare.fill(&old, &new);
+        }
         let focused = self.focused();
         if on {
             self.stack.set_visible_child(self.compare.widget());
@@ -529,8 +541,13 @@ impl DiffTab {
 
     /// Both texts again, after what they compare has moved.
     pub fn set_texts(self: &Rc<Self>, old: &str, new: &str) {
-        self.compare.set_side(Side::Old, old);
-        self.compare.set_side(Side::New, new);
+        if self.unread.borrow().is_some() {
+            self.unread
+                .replace(Some((old.to_string(), new.to_string())));
+        } else {
+            self.compare.set_side(Side::Old, old);
+            self.compare.set_side(Side::New, new);
+        }
         self.draw(old, new);
     }
 
@@ -612,6 +629,12 @@ impl DiffTab {
     /// The drawing, for its pictures.
     pub fn drawing_face(&self) -> Option<&Rc<Drawing>> {
         self.drawing.as_ref()
+    }
+
+    /// Whether the texts are in the comparison, which a diagram's are only once asked for.
+    #[cfg(feature = "bench")]
+    pub fn text_built(&self) -> bool {
+        self.unread.borrow().is_none()
     }
 
     /// Both panes' views, the old one first.

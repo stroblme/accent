@@ -2025,6 +2025,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A commit's diagram with Show Changes let go shows the commit's drawing alone and unmarked.
   A version that cannot be read, or is past the reader's limit, leaves the XML comparison shown, Show Drawing greyed and saying why.
   Pictures named by a path are drawn from today's files in both versions, since an old revision's are not at hand.
+  The XML comparison is built only once Show Drawing is let go, so a large diagram is not diffed as text for nothing.
 - A comparison with git is part of the session (`Session::compared`): a note compared with the index comes back compared, a merge as a merge (Merge), and a staged change's, a commit's or a diagram's working tree's tab comes back in its place in its pane at once, on the loading page until git has answered (Loading), each read from git again.
   One that has nothing left to show comes back as the plain note, or not at all, without a word.
   A comparison with a conflict copy or with the disk comes back as the plain note: what it showed may be gone, and where a copy is still there its banner offers the comparison again.

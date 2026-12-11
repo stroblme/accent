@@ -456,12 +456,12 @@ diagram_repo() {
 # and changed, keeping its zoom and place though the page was widened. `o`, `n` and `p` on the
 # canvas and Next Change step through the changes top to bottom, flipping to the version that
 # holds each, on to the next page with any and round. Show Changes let go leaves the commit's
-# drawing alone and unmarked, Show Drawing let go the XML comparison, and the working tree's row of
-# a diagram opens a comparison too, an `.xml`'s once its text has said it is one, its deleted file
-# drawn as the old version alone (DESIGN.md, Comparison). An `.xml`'s whose first read fails says
-# so in the file's own tab, which, kept, shows the diagram once Retry has drawn the comparison in a
-# tab of its own, and kept, a working tree's comparison comes back drawn after a restart, an
-# `.xml`'s too.
+# drawing alone and unmarked, Show Drawing let go the XML comparison, built only then, and the
+# working tree's row of a diagram opens a comparison too, an `.xml`'s once its text has said it is
+# one, its deleted file drawn as the old version alone (DESIGN.md, Comparison). An `.xml`'s whose
+# first read fails says so in the file's own tab, which, kept, shows the diagram once Retry has
+# drawn the comparison in a tab of its own, and kept, a working tree's comparison comes back drawn
+# after a restart, an `.xml`'s too.
 drill_compare_drawing() {
 	diagram_repo
 	launch 60 ACCENT_BENCH_COMPARE=drawing:d.drawio >"$dir/drawing"
@@ -496,6 +496,7 @@ drill_compare_drawing() {
 		"bench compare_drawing next $last side=new marks=1 current=y flip=true note=\"\"" \
 		"bench compare_drawing alone $first side=new marks=0 current=b flip=false note=\"\"" \
 		"bench compare_drawing again $first side=new marks=3 current=b flip=true $note" \
+		'bench compare_drawing text built=false' 'bench compare_drawing text built=true' \
 		'bench compare_drawing xml listed=true drawing=Some(false) finder=true next=false' \
 		'bench compare_drawing drawing again=Some(true) finder=false' \
 		"$worktree" "$deleted"

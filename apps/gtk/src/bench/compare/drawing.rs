@@ -49,6 +49,16 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
             return bench_quit(&app);
         };
         let said = app.toasted.get();
+        // The longest the main loop went without turning while the comparison opened.
+        let (worst, last) = (Rc::new(Cell::new(0.0)), Rc::new(Cell::new(Instant::now())));
+        let beat = glib::timeout_add_local(Duration::from_millis(1), {
+            let (worst, last) = (worst.clone(), last.clone());
+            move || {
+                let now = Instant::now();
+                worst.set(f64::max(worst.get(), ms_since(last.replace(now))));
+                glib::ControlFlow::Continue
+            }
+        });
         let started = Instant::now();
         let key = match worktree {
             true => {
@@ -74,6 +84,7 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
             wait(50).await;
         }
         let opened = started.elapsed().as_millis();
+        beat.remove();
         let Some(diff) = diff() else {
             println!(
                 "bench compare_drawing none doc={:?} toasts={}",
@@ -112,7 +123,11 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
         }
         println!("bench compare_drawing opened {}", line(&f));
         println!("bench compare_drawing pages {:?}", f.pages);
-        println!("bench compare_drawing ms opened={opened}");
+        println!(
+            "bench compare_drawing ms opened={opened} held={:.1}",
+            worst.get()
+        );
+        println!("bench compare_drawing text built={}", diff.text_built());
         let run = |action: &str| WidgetExt::activate_action(&app.window, action, None).is_ok();
         // Show Old Version keeps the zoom and the page point in the middle of the view.
         app.sync_applicable();
@@ -167,6 +182,7 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
         let listed = (app.listed())("win.diff-show-drawing");
         run("win.diff-show-drawing");
         wait(300).await;
+        println!("bench compare_drawing text built={}", diff.text_built());
         app.sync_applicable();
         println!(
             "bench compare_drawing xml listed={listed} drawing={:?} finder={} next={}",
