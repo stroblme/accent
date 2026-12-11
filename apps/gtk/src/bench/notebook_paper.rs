@@ -36,7 +36,8 @@ const LEFT_OUT: [&str; 3] = ["[3]", "\\newpage", "\\displaystyle"];
 
 /// `rel`'s PDF: whether it has pages and the notebook's file stem as its title, its outline, how
 /// many raster pictures it holds, which of [`SHOWN`] it lacks and which of [`LEFT_OUT`] it has,
-/// and the toast; then its pages and how long it took, the longest the main loop was held.
+/// whether the first cell's inline formula stands after the text before it ([`formula`]), and
+/// the toast; then its pages and how long it took, the longest the main loop was held.
 async fn check(app: &Rc<App>, rel: &str) {
     app.open_path(rel);
     let paper = until("notebook_paper", "tab", 20_000, || {
@@ -85,9 +86,10 @@ async fn check(app: &Rc<App>, rel: &str) {
     let stem = Path::new(rel).file_stem().map(|s| s.to_string_lossy());
     println!(
         "bench notebook_paper rel={rel:?} pages={} title={} outline={outline:?} \
-         rasters={rasters} missing={missing:?} stray={stray:?} said={said:?}",
+         rasters={rasters} missing={missing:?} stray={stray:?} formula={} said={said:?}",
         doc.page_count() > 0,
         doc.info().title.as_deref() == stem.as_deref(),
+        formula(&doc),
     );
     println!(
         "bench notebook_paper time rel={rel:?} pages={} bytes={} worst_ms={worst:.0} \
@@ -95,4 +97,20 @@ async fn check(app: &Rc<App>, rel: &str) {
         doc.page_count(),
         bytes.len()
     );
+}
+
+/// Whether the formula in `analysis.ipynb`'s first cell, `$F = …$` after `sweep-raw.log:`, stands
+/// right of that colon on the first page: its minus and its numerator's plus, two sizes and so two
+/// runs of glyphs, which once stood at the line's start. Not its italic F, outside the Basic
+/// Multilingual Plane, which pdfium's text did not give back as itself.
+fn formula(doc: &PdfDoc) -> bool {
+    let glyphs = doc.page_text(0).unwrap_or_default();
+    let colon = (glyphs.windows(4))
+        .find(|w| w.iter().map(|g| g.ch).eq("log:".chars()))
+        .map(|w| w[3].rect.right);
+    let left = |ch: char| glyphs.iter().find(|g| g.ch == ch).map(|g| g.rect.left);
+    match (colon, left('\u{2212}'), left('+')) {
+        (Some(colon), Some(minus), Some(plus)) => minus.min(plus) >= colon - 1.0,
+        _ => false,
+    }
 }

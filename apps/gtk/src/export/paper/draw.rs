@@ -441,6 +441,10 @@ fn embedded(cr: &cairo::Context, draw: &Draw, (x, y, w, h): (f64, f64, f64, f64)
             let snapshot = gtk::Snapshot::new();
             paintable.snapshot(&snapshot, own.0, own.1);
             if let Some(node) = snapshot.to_node() {
+                // A text node draws its glyphs from cairo's current point, which the line's text
+                // left at the line's start (`pango_cairo_show_glyph_string`): none, they start
+                // from the node's own origin.
+                cr.new_path();
                 cr.translate(x, y);
                 cr.scale(w / own.0, h / own.1);
                 node.draw(cr);
