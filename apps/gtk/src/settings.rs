@@ -1043,7 +1043,7 @@ fn command_row(
     let sandbox = adw::SwitchRow::builder()
         .title("Run Sandboxed")
         .subtitle(
-            "Shown only the vault's agent folders, it does not start unless agents are limited",
+            "Shown only the vault's agent folders",
         )
         .active(command.sandbox)
         .build();
