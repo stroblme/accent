@@ -138,6 +138,7 @@ git_methods! {
     fn git_untracked(repo: &Repo, dir: &str) -> Vec<String> = untracked;
     fn git_log(repo: &Repo, skip: usize, limit: usize) -> Vec<git::Commit> = log;
     fn git_show(repo: &Repo, rev: &str, path: &str) -> Option<git::Blob> = show;
+    fn git_show_bytes(repo: &Repo, rev: &str, path: &str) -> Option<Vec<u8>> = show_bytes;
     fn git_changed_files(repo: &Repo, oid: &str) -> Vec<git::ChangedFile> = changed_files;
     fn git_submodules(repo: &Repo) -> Vec<git::Submodule> = submodules;
     fn git_branches(repo: &Repo) -> git::Branches = branches;

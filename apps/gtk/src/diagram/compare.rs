@@ -15,7 +15,7 @@ use accent_drawio::{File, Rect, geom};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 
-use super::files::Files;
+use super::files::{At, Files};
 use super::geometry::{Sheet, TOLERANCE, Zoom};
 use super::paint::Tint;
 use super::view::{DiagramView, Mark};
@@ -80,6 +80,12 @@ pub struct Compare {
     draws: Cell<u64>,
     /// Set while the comparison moves the page list itself, which is no reader's pick.
     quiet: Cell<bool>,
+    /// Where the pictures the diagram names by a path are read today, `None` where it has no
+    /// folder.
+    files: RefCell<Option<Files>>,
+    /// Each version's revision, which its pictures are read at, the old one first; `None` for
+    /// today's files, a working tree's.
+    revisions: RefCell<[Option<At>; 2]>,
 }
 
 impl Compare {
@@ -160,6 +166,8 @@ impl Compare {
             reads: Cell::new(0),
             draws: Cell::new(0),
             quiet: Cell::new(false),
+            files: RefCell::new(None),
+            revisions: RefCell::new([None, None]),
         });
         compare.wire();
         compare
@@ -439,6 +447,7 @@ impl Compare {
         {
             self.view.set_zoom(Zoom::Scale(self.view.scale()));
         }
+        self.view.set_files(self.pictures(side));
         self.view.show(sheet);
         self.view.set_marks(match self.alone.get() {
             true => Vec::new(),
@@ -545,10 +554,27 @@ impl Compare {
     }
 
     /// Draw the pictures linked from the web as downloaded, and read those named by a path
-    /// through `files`: both versions from today's files, a revision's not being at hand.
+    /// through `files`, at each version's revision once [`Compare::set_revisions`] has said it.
     pub fn set_pictures(&self, web: bool, files: Option<Files>) {
         self.view.set_web(web);
-        self.view.set_files(files);
+        self.files.replace(files);
+        self.view.set_files(self.pictures(self.side()));
+    }
+
+    /// Read each version's pictures at its revision, the old one first, or from today's files
+    /// where it has none.
+    pub fn set_revisions(&self, revisions: [Option<At>; 2]) {
+        self.revisions.replace(revisions);
+        self.view.set_files(self.pictures(self.side()));
+    }
+
+    /// Where the version `side`'s pictures are read.
+    fn pictures(&self, side: usize) -> Option<Files> {
+        let files = self.files.borrow().clone()?;
+        match &self.revisions.borrow()[side] {
+            Some(at) => Some(files.at(at)),
+            None => Some(files),
+        }
     }
 
     pub fn zoom_step(&self, out: bool) {

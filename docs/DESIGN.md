@@ -2024,7 +2024,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - Next Change and Previous Change, `n` and `p` on the canvas, go through the changes top to bottom and left to right, flipping to the version that holds each, then on to the next page with any and round at the end.
 - A commit's diagram with Show Changes let go shows the commit's drawing alone and unmarked.
   A version that cannot be read, or is past the reader's limit, leaves the XML comparison shown, Show Drawing greyed and saying why.
-  Pictures named by a path are drawn from today's files in both versions, since an old revision's are not at hand.
+  Pictures named by a path are drawn as each version's revision has them, read with `git show` on the machine the repository is on, and a working tree's from today's files.
+  One missing at its revision is drawn as its box, as a missing file is.
   The XML comparison is built only once Show Drawing is let go, so a large diagram is not diffed as text for nothing.
 - A comparison with git is part of the session (`Session::compared`): a note compared with the index comes back compared, a merge as a merge (Merge), and a staged change's, a commit's or a diagram's working tree's tab comes back in its place in its pane at once, on the loading page until git has answered (Loading), each read from git again.
   One that has nothing left to show comes back as the plain note, or not at all, without a word.

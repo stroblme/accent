@@ -1,6 +1,7 @@
 //! The comparisons a row opens, and keeping the open ones current.
 
 use super::*;
+use crate::diagram::files::At;
 use crate::diff::OnLines;
 use accent_api::git::{Comparison, Sides};
 use accent_core::diff;
@@ -469,6 +470,9 @@ impl Panel {
                 if shows_alone(&what.sides, &right) {
                     tab.offer_alone();
                 }
+                if let Some(drawing) = tab.drawing_face() {
+                    drawing.set_revisions(revisions(&what, &self.source()));
+                }
                 self.offer_lines(tab.comparison(), &what);
                 self.watch(what, Target::Diff(Rc::downgrade(&tab)));
                 true
@@ -831,6 +835,32 @@ fn left_rel(what: &Comparison) -> &str {
         } => orig,
         _ => &what.rel,
     }
+}
+
+/// Each side of a diagram's comparison at its revision, which its pictures are read at, the old
+/// one first: `None` for the working tree, whose pictures are today's files. A picture outside
+/// the repository, which git has no revision of, is read as one that is not there.
+fn revisions(what: &Comparison, source: &Arc<Source>) -> [Option<At>; 2] {
+    let right = match &what.sides {
+        Sides::Staged { .. } => Some(""),
+        Sides::Worktree | Sides::Deleted => None,
+        Sides::Commit { oid, .. } => Some(oid.as_str()),
+        Sides::Merge => Some(":3"),
+    };
+    let left = left_rev(&what.sides).map(|rev| (rev, left_rel(what)));
+    [left, right.map(|rev| (rev, what.rel.as_str()))].map(|side| {
+        let (rev, rel) = side?;
+        let (source, repo, at) = (source.clone(), what.repo.clone(), rev.to_string());
+        Some(At {
+            key: super::vault_key(&source.key_root(), &what.repo, rel),
+            rev: rev.to_string(),
+            read: Arc::new(move |key: &str| {
+                let full = source.key_root().join(key);
+                let rel = full.strip_prefix(&repo.root).ok()?.to_str()?;
+                source.git_show_bytes(&repo, &at, rel).ok().flatten()
+            }),
+        })
+    })
 }
 
 /// `rel` at `rev`. A file git has none of there is a new or deleted file, and an empty string is

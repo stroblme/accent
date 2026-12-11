@@ -699,10 +699,15 @@ impl Blob {
 /// Read `path` at `rev`, returning `None` if the file is absent. Empty `rev` reads the index;
 /// `:1`, `:2` and `:3` read conflict base, ours and theirs, with absent stages also returning
 /// `None`.
+pub fn show(repo: &Repo, rev: &str, path: &str) -> Result<Option<Blob>, Error> {
+    Ok(show_bytes(repo, rev, path)?.map(|bytes| Blob::of(&bytes)))
+}
+
+/// [`show`]'s bytes as they are, for a picture a diagram names at a revision.
 ///
 /// Unborn HEAD and new files are normal absence cases. Other revisions are first resolved to a
 /// commit so an invalid object remains an error rather than looking like a missing path.
-pub fn show(repo: &Repo, rev: &str, path: &str) -> Result<Option<Blob>, Error> {
+pub fn show_bytes(repo: &Repo, rev: &str, path: &str) -> Result<Option<Vec<u8>>, Error> {
     let stage = matches!(rev, ":1" | ":2" | ":3");
     let object = match rev {
         // Stage 0 spelled out: git takes a `:` followed by anything but a letter or a digit for
@@ -713,7 +718,7 @@ pub fn show(repo: &Repo, rev: &str, path: &str) -> Result<Option<Blob>, Error> {
         rev => format!("{rev}^{{commit}}:{path}"),
     };
     match run(&repo.root, &["show", &object], true) {
-        Ok(bytes) => Ok(Some(Blob::of(&bytes))),
+        Ok(bytes) => Ok(Some(bytes)),
         Err(Error::Git(msg))
             if msg.contains("does not exist")
                 || msg.contains("exists on disk, but not in")

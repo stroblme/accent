@@ -1,7 +1,7 @@
 //! A diagram's pictures named by a file path (`image=pics/a.png`): read beside the diagram, held
 //! to the vault (or to the diagram's own folder outside one) as a note's pictures are, a remote
-//! vault's fetched from its host. draw.io's own sidebar pictures (`img/lib/…`) are not in a
-//! vault, so they stay their boxes.
+//! vault's fetched from its host, or for a comparison read at a revision. draw.io's own sidebar
+//! pictures (`img/lib/…`) are not in a vault, so they stay their boxes.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,22 @@ pub struct Files {
     /// By the path as written: the file's key and its copy on this machine, `None` for one that
     /// is not there.
     found: Arc<Mutex<Found>>,
+    /// The revision the pictures are read at instead, `None` for today's files.
+    at: Option<At>,
 }
+
+/// A version of a diagram in a comparison, whose pictures are read at its revision.
+#[derive(Clone)]
+pub struct At {
+    /// The diagram's key at the revision, which a rename makes another than today's.
+    pub key: String,
+    pub rev: String,
+    pub read: ReadAt,
+}
+
+/// A picture's bytes by its vault key at a revision (`git show`), `None` for one not there. It
+/// may wait on a host, so it is called on a worker.
+pub type ReadAt = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
 type Found = HashMap<String, Option<(String, PathBuf)>>;
 
@@ -40,7 +55,22 @@ impl Files {
             resolve,
             key: key.into(),
             found: Arc::default(),
+            at: None,
         }
+    }
+
+    /// The pictures of the diagram's version `at`, read at its revision.
+    pub fn at(&self, at: &At) -> Files {
+        Files {
+            at: Some(at.clone()),
+            ..Files::new(self.resolve.clone(), &at.key)
+        }
+    }
+
+    /// The revision the pictures are read at, `None` for today's files: what tells a version's
+    /// picture from another's of the same path.
+    pub fn rev(&self) -> Option<&str> {
+        self.at.as_ref().map(|at| at.rev.as_str())
     }
 
     /// The same vault's pictures for the diagram now at `key`.
@@ -57,8 +87,18 @@ impl Files {
     /// to the vault. The first time, this waits on a remote vault's host: call it on a worker,
     /// or after [`Files::fetch`].
     pub fn read(&self, src: &str) -> Option<(String, Vec<u8>)> {
-        let path = self.find(src)?;
-        let bytes = std::fs::read(&path).ok()?;
+        let (path, bytes) = match &self.at {
+            Some(at) => {
+                let key = beside(&self.key, src);
+                let bytes = (at.read)(&key)?;
+                (PathBuf::from(key), bytes)
+            }
+            None => {
+                let path = self.find(src)?;
+                let bytes = std::fs::read(&path).ok()?;
+                (path, bytes)
+            }
+        };
         let kind = gio::content_type_guess(Some(&path), Some(bytes.as_slice())).0;
         let mime = gio::content_type_get_mime_type(&kind).map_or(kind.to_string(), |m| m.into());
         Some((mime, bytes))
@@ -219,6 +259,25 @@ mod tests {
             Some("image/png")
         );
         assert_eq!(files.read("../top.png"), None);
+    }
+
+    #[test]
+    fn a_version_reads_its_pictures_beside_the_diagram_at_its_revision() {
+        let files = Files::new(Arc::new(|_: &str| None), "d/x.drawio");
+        let at = At {
+            key: "old/x.drawio".into(),
+            rev: "HEAD~1".into(),
+            read: Arc::new(|key: &str| {
+                (key == "old/pics/a.png").then(|| b"\x89PNG\r\n\x1a\n".to_vec())
+            }),
+        };
+        let old = files.at(&at);
+        assert_eq!(
+            old.read("pics/a.png").map(|r| r.0).as_deref(),
+            Some("image/png")
+        );
+        assert_eq!(old.read("pics/b.png"), None);
+        assert_eq!((files.rev(), old.rev()), (None, Some("HEAD~1")));
     }
 
     #[test]

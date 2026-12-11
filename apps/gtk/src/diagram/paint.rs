@@ -438,9 +438,9 @@ fn hash(s: &str) -> u64 {
 }
 
 /// The key in `Cache::decoded` of the picture `files` reads at `src`, which tells it from another
-/// diagram's of the same path.
+/// diagram's of the same path, and from another version's in a comparison.
 fn file_key(files: &Files, src: &str) -> u64 {
-    hash(&format!("{}\n{src}", files.key()))
+    hash(&format!("{}\n{:?}\n{src}", files.key(), files.rev()))
 }
 
 /// A picture decoded, on any thread: its pixels, an SVG's text, and whether it reads as a

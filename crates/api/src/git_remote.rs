@@ -230,6 +230,7 @@ methods! {
     git_untracked = untracked(repo: ref Repo, dir: ref str) -> Vec<String>;
     git_log = log(repo: ref Repo, skip: val usize, limit: val usize) -> Vec<git::Commit>;
     git_show = show(repo: ref Repo, rev: ref str, path: ref str) -> Option<git::Blob>;
+    git_show_bytes = show_bytes(repo: ref Repo, rev: ref str, path: ref str) -> Option<Vec<u8>>;
     git_changed_files = changed_files(repo: ref Repo, oid: ref str) -> Vec<git::ChangedFile>;
     git_submodules = submodules(repo: ref Repo) -> Vec<git::Submodule>;
     git_branches = branches(repo: ref Repo) -> git::Branches;
@@ -284,7 +285,7 @@ fn relative(path: &str) -> Result<()> {
 fn validate_git_paths(method: &str, p: &Value) -> Result<()> {
     match method {
         "git_untracked" | "git_stage_text" => relative(&rpc::arg::<String>(p, 1)?),
-        "git_show" => relative(&rpc::arg::<String>(p, 2)?),
+        "git_show" | "git_show_bytes" => relative(&rpc::arg::<String>(p, 2)?),
         "git_stage" | "git_unstage" | "git_discard" => {
             for path in rpc::arg::<Vec<String>>(p, 1)? {
                 relative(&path)?;

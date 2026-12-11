@@ -597,6 +597,9 @@ methods! {
     /// [`git::lanes`] locally because lane assignment needs all preceding commits.
     git_log = git::log(repo: ref Repo, skip: val usize, limit: val usize) -> Vec<Commit>;
     git_show = git::show(repo: ref Repo, rev: ref str, path: ref str) -> Option<git::Blob>;
+    /// A picture a diagram names, read at a revision: bytes as they are, which [`git::Blob`] has
+    /// none of for a binary.
+    git_show_bytes = git::show_bytes(repo: ref Repo, rev: ref str, path: ref str) -> Option<Vec<u8>>;
     git_changed_files = git::changed_files(repo: ref Repo, oid: ref str) -> Vec<git::ChangedFile>;
     git_submodules = git::submodules(repo: ref Repo) -> Vec<Submodule>;
     git_branches = git::branches(repo: ref Repo) -> git::Branches;

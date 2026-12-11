@@ -924,6 +924,32 @@ fn show_reads_head_index_and_reports_missing() {
 }
 
 #[test]
+fn show_bytes_reads_a_binary_as_each_revision_has_it() {
+    if !have_git() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init(dir);
+    let (one, two) = (b"\x89PNG\0one".as_slice(), b"\x89PNG\0two".as_slice());
+    std::fs::write(dir.join("a.png"), one).unwrap();
+    commit_all(dir, "first");
+    std::fs::write(dir.join("a.png"), two).unwrap();
+    commit_all(dir, "second");
+    let repo = open(dir);
+    assert_eq!(show(&repo, "HEAD", "a.png").unwrap(), Some(Blob::Binary));
+    assert_eq!(
+        show_bytes(&repo, "HEAD~1", "a.png").unwrap().as_deref(),
+        Some(one)
+    );
+    assert_eq!(
+        show_bytes(&repo, "HEAD", "a.png").unwrap().as_deref(),
+        Some(two)
+    );
+    assert_eq!(show_bytes(&repo, "HEAD~1", "b.png").unwrap(), None);
+}
+
+#[test]
 fn stage_unstage_commit_round_trip() {
     if !have_git() {
         return;

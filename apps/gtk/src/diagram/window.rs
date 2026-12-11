@@ -122,7 +122,8 @@ impl App {
     }
 
     /// A diagram comparison's drawing, `tab`'s: its pictures read as the diagram's own tab reads
-    /// them, both versions from today's files, and the status bar's zoom readout following it.
+    /// them, until the Git pane says each version's revision, and the status bar's zoom readout
+    /// following it.
     pub(crate) fn adopt_drawing(self: &Rc<Self>, tab: &difftab::DiffTab) {
         let Some(drawing) = tab.drawing_face() else {
             return;
