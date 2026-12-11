@@ -552,6 +552,7 @@ fn bench_type(app: Rc<App>, typed: Vec<String>, i: usize, all: bool) {
     // Queries for prefixes the box has moved past that are still on a worker thread.
     println!("bench search last_key running={}", sidebar.search_running());
     let frames = frames(&app.window);
+    let hold = holds();
     let seen = RefCell::new(sidebar.search_state());
     // When the rows last changed, and since when nothing has been running.
     let (changed, drained) = (Cell::new(0), Cell::new(None));
@@ -577,6 +578,7 @@ fn bench_type(app: Rc<App>, typed: Vec<String>, i: usize, all: bool) {
             drained.get()
         );
         print_frames(&app, typed_at, &frames);
+        println!("bench search hold_ms={:.1}", hold.get());
         let Some(sidebar) = app.sidebar.get().filter(|_| all) else {
             bench_quit(&app);
             return glib::ControlFlow::Break;
@@ -623,13 +625,13 @@ async fn bench_answers(app: Rc<App>, queries: Vec<String>) {
 }
 
 /// A frame phase's end: its first letter, when, and the main thread's CPU time then.
-type Mark = (char, Instant, u64);
+pub(super) type Mark = (char, Instant, u64);
 
 /// The window's frame phases from now on: connected after GTK's own handlers, a before-paint's
 /// mark is where a frame starts its animations, styling and layout (the toplevel's compute-size
 /// among them), a layout's where they end and painting starts, and a paint's where that ends.
 /// Every frame has the first, which a frame with no animation to step has no update for.
-fn frames(window: &impl IsA<gtk::Widget>) -> Rc<RefCell<Vec<Mark>>> {
+pub(super) fn frames(window: &impl IsA<gtk::Widget>) -> Rc<RefCell<Vec<Mark>>> {
     let marks = Rc::new(RefCell::new(Vec::new()));
     if let Some(clock) = window.frame_clock() {
         let mark = |phase: char| {
@@ -643,9 +645,27 @@ fn frames(window: &impl IsA<gtk::Widget>) -> Rc<RefCell<Vec<Mark>>> {
     marks
 }
 
+/// The longest the main thread has been held from now on, in milliseconds of its CPU time between
+/// two turns of its loop a millisecond apart: a frame, or work between frames that delays the
+/// next one. Kept up for as long as the cell is held.
+pub(super) fn holds() -> Rc<Cell<f64>> {
+    let longest = Rc::new(Cell::new(0.0));
+    let (held, mut last) = (longest.clone(), cpu());
+    glib::timeout_add_local(Duration::from_millis(1), move || {
+        if Rc::strong_count(&held) == 1 {
+            return glib::ControlFlow::Break;
+        }
+        let now = cpu();
+        held.set(f64::max(held.get(), (now - last) as f64 / 1e6));
+        last = now;
+        glib::ControlFlow::Continue
+    });
+    longest
+}
+
 /// Each frame that took a millisecond or more of the main thread's CPU time: when it started,
 /// and that time in milliseconds.
-fn frame_costs(marks: &[Mark]) -> Vec<(Instant, f64)> {
+pub(super) fn frame_costs(marks: &[Mark]) -> Vec<(Instant, f64)> {
     (marks.windows(3))
         .filter_map(|w| match w {
             [('b', at, b), ('l', ..), ('p', _, p)] => Some((*at, (p - b) as f64 / 1e6)),
@@ -996,6 +1016,8 @@ fn bench_more_activate(
     let file = more_note();
     bench_more_print(&app, &view, mode, "before", ("", &tail_label));
     let tabs = app.open_tabs().len();
+    let frames = frames(&app.window);
+    let hold = holds();
     let asked = Instant::now();
     let wait = match click {
         true => {
@@ -1026,8 +1048,17 @@ fn bench_more_activate(
             app.open_tabs().len() - tabs
         );
         let (app, view, query, file) = (app.clone(), view.clone(), query.clone(), file.clone());
+        let (frames, hold) = (frames.clone(), hold.clone());
         // Printed a moment later, once the list has laid the new rows out.
         glib::timeout_add_local_once(Duration::from_millis(300), move || {
+            let costs = frame_costs(&frames.borrow());
+            let shown: Vec<String> = costs.iter().map(|(_, cpu)| format!("{cpu:.0}")).collect();
+            let worst = costs.iter().map(|(_, cpu)| *cpu).fold(0.0, f64::max);
+            println!(
+                "bench search more={mode} frames_cpu_ms={shown:?} worst_cpu_ms={worst:.1} \
+                 hold_ms={:.1}",
+                hold.get()
+            );
             bench_more_print(&app, &view, mode, "after", (&file, "line 6"));
             if let Some(sidebar) = app.sidebar.get() {
                 sidebar.requery_search();

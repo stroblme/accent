@@ -771,7 +771,13 @@ impl Search {
         self.body.set_visible_child_name("results");
         let objects: Vec<glib::BoxedAnyObject> =
             rows.into_iter().map(glib::BoxedAnyObject::new).collect();
+        let t0 = Instant::now();
         self.results.splice(self.results.n_items(), 0, &objects);
+        tracing::debug!(
+            rows = objects.len(),
+            splice_ms = t0.elapsed().as_secs_f64() * 1e3,
+            "sidebar walked"
+        );
         self.reopen(&objects, bodies);
     }
 

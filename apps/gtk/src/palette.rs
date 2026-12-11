@@ -930,11 +930,13 @@ pub fn present(
                 }
             };
 
+            let t1 = Instant::now();
             let hits = show(hits);
             tracing::debug!(
                 query = raw,
                 hits,
                 ms = t0.elapsed().as_secs_f64() * 1e3,
+                show_ms = t1.elapsed().as_secs_f64() * 1e3,
                 "palette query"
             );
         }

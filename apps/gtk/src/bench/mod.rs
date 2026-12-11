@@ -90,6 +90,7 @@ mod tasks;
 mod terminal_editor;
 mod toasts;
 mod toggle;
+mod typed;
 mod user_commands;
 mod wheel;
 
@@ -197,7 +198,8 @@ use user_commands::bench_commands;
 ///   and the `Ctrl+Tab` card's), `recent:<vault>,<rel>` (Open Recent's Shift+Return and
 ///   Shift+click, XTEST, `recent::bench_recent`), `opening:<rounds>,<recents>[,<rel>…]` (Open
 ///   Recent from `Ctrl+R` to its first frame and through its opening, XTEST,
-///   `recent::bench_opening`).
+///   `recent::bench_opening`), `typed:<action>[,<recents>];<query>;…` (the frames a typed
+///   query's rows cost, `typed::bench_typed`).
 /// - `ACCENT_BENCH_GIT=1`: Git pane rows, controls and refreshes. Modes:
 ///   `press:<path>` (hold for XTEST), `init` (discover a new repository),
 ///   `init:command` (Initialize Git Repository, local or remote),
@@ -1316,6 +1318,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         }
         if let Some(query) = query.strip_prefix("symbol:") {
             return symbols::bench_symbol(&app, query);
+        }
+        if let Some(arg) = query.strip_prefix("typed:") {
+            return typed::bench_typed(&app, arg);
         }
         if query == "prefs" {
             return bench_prefs(&app);
