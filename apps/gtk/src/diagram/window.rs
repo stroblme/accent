@@ -58,14 +58,20 @@ fn parse_text(text: accent_core::fs::Text, whole: bool) -> Parsed {
 
 impl App {
     /// Draw again the pictures named by a path that the file `rel` may be now that it changed,
-    /// came (`added`) or went, in every open diagram and every note's embed of one.
+    /// came (`added`) or went, in every open diagram, diagram comparison and note's embed of one.
     pub(crate) fn diagram_pictures_changed(&self, rel: &str, added: bool) {
         for key in super::embed::forget(rel, added) {
             self.reshow_preview_image(&key);
         }
         for doc in self.docs() {
-            if let Doc::Diagram(tab) = doc {
-                tab.pictures_changed(rel, added);
+            match doc {
+                Doc::Diagram(tab) => tab.pictures_changed(rel, added),
+                Doc::Diff(tab) => {
+                    if let Some(drawing) = tab.drawing_face() {
+                        drawing.pictures_changed(rel, added);
+                    }
+                }
+                _ => {}
             }
         }
     }

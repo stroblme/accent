@@ -155,7 +155,7 @@ impl Files {
 }
 
 /// The pictures `file`'s cells name by a path, as written.
-fn named(file: &File) -> Vec<String> {
+pub fn named(file: &File) -> Vec<String> {
     let cells = file.pages.iter().flat_map(|p| &p.cells);
     let srcs = cells.filter_map(|c| c.style.get("image").filter(|src| is_file(src)));
     srcs.map(str::to_string).collect()

@@ -672,6 +672,9 @@ impl Panel {
                     Target::Diff(tab) => {
                         if let Some(tab) = tab.upgrade() {
                             tab.set_texts(&left, &right);
+                            if let Some(drawing) = tab.drawing_face() {
+                                drawing.index_changed();
+                            }
                         }
                     }
                     // Never re-read: the conflict's stages stay what they were until it ends.

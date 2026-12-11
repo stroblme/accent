@@ -568,6 +568,46 @@ impl Compare {
         self.view.set_files(self.pictures(self.side()));
     }
 
+    /// Draw again the pictures read from today's files that the file `rel` may be now that it
+    /// changed, came (`added`) or went (`Files::naming`), each found again on a worker first, as a
+    /// diagram's tab does (`DiagramTab::pictures_changed`). A revision's stay as they are.
+    pub fn pictures_changed(self: &Rc<Self>, rel: &str, added: bool) {
+        let files = self.files.borrow().clone();
+        let today = self.revisions.borrow().iter().any(Option::is_none);
+        let (Some(files), Some(read), true) = (files, self.read.borrow().clone(), today) else {
+            return;
+        };
+        let srcs = files.naming(rel, added);
+        if srcs.is_empty() {
+            return;
+        }
+        files.forget(&srcs);
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            files.fetch(&read.files[NEW]).await;
+            if let Some(compare) = weak.upgrade() {
+                compare.view.reread(&files, &srcs);
+            }
+        });
+    }
+
+    /// Draw again the pictures of the versions read from the index, which may have been staged
+    /// anew since: the Git pane read the comparison again.
+    pub fn index_changed(&self) {
+        let Some(read) = self.read.borrow().clone() else {
+            return;
+        };
+        for side in [OLD, NEW] {
+            let index = self.revisions.borrow()[side]
+                .as_ref()
+                .is_some_and(|at| at.rev.is_empty());
+            if let Some(files) = self.pictures(side).filter(|_| index) {
+                self.view
+                    .reread(&files, &super::files::named(&read.files[side]));
+            }
+        }
+    }
+
     /// Where the version `side`'s pictures are read.
     fn pictures(&self, side: usize) -> Option<Files> {
         let files = self.files.borrow().clone()?;
