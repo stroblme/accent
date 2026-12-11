@@ -4,7 +4,7 @@
 //! itself, dropped as another application drops them; a PNG through Insert Picture…, past its
 //! dialog; an image row dragged from the Files tree; an eraser pass over a picture; each against
 //! the file. A held picture is pictured light and dark into `$TMPDIR`. Last, a 12-megapixel JPEG pasted as one: the render thread's time to draw
-//! the screen again over it, and a tile's alone. Writes the file, and `picture-drill.png` into the
+//! the screen again over it, a tile's alone, and the main loop's longest hold as it is copied. Writes the file, and `picture-drill.png` into the
 //! vault.
 
 use std::time::Instant;
@@ -377,7 +377,8 @@ pub(super) fn bench_pdf_picture(app: &Rc<App>, rel: &str) {
 /// A 12-megapixel JPEG pasted onto the first page as another application's copy, its bytes as
 /// they are: the render thread's time to draw the screen again in another theme over it against
 /// without it, and the time of one 512 px tile over it at 2 px a point on a copy of the file, on
-/// a worker, against one of the same page clear of it.
+/// a worker, against one of the same page clear of it, and the longest the main loop is held by a
+/// copy of it.
 async fn timed(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, path: &std::path::Path) {
     let quiet = async || {
         let mut last = super::pdf::render_cpu_ms();
@@ -418,6 +419,20 @@ async fn timed(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, path: &std::path::Path) 
     let bytes = std::fs::read(path).unwrap_or_default();
     let dct = bytes.windows(10).filter(|w| *w == b"/DCTDecode").count();
     let with = redrawn().await;
+    // The pasted picture, held, copied once the theme's tiles are in: the longest the main loop
+    // is held until it is ours on the clipboard.
+    quiet().await;
+    let beat = super::native::Beat::start();
+    pdf.copy();
+    let ours = || (clipboard.formats()).contain_mime_type("application/x-accent-pdf-ink");
+    for _ in 0..1000 {
+        if ours() {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(5)).await;
+    }
+    let (copy_hold, _) = beat.stop();
+    let copied = ours();
     let copy = path.with_file_name("picture-render.pdf");
     let _ = std::fs::write(&copy, &bytes);
     let tile = crate::work::off_thread("time a tile", move || {
@@ -451,7 +466,7 @@ async fn timed(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, path: &std::path::Path) 
     println!(
         "bench picture render jpeg=4000x3000 jpeg_mb={megabytes:.1} dct_images={dct} \
          redraw_cpu_ms={with:.0} without_ms={without:.0} tile_ms={over:.0} \
-         tile_cpu_ms={over_cpu:.0} clear_tile_ms={clear:.0}"
+         tile_cpu_ms={over_cpu:.0} clear_tile_ms={clear:.0} copied={copied} copy_hold_ms={copy_hold:.0}"
     );
 }
 

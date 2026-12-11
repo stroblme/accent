@@ -110,9 +110,15 @@ impl PdfTab {
             || formats.contains_type(gdk::Texture::static_type())
     }
 
-    /// The render thread's copy of what the Select tool held on `page` landed. A paste asked for
-    /// while it was on its way is made now, from the clipboard it just filled.
-    pub(super) fn clipped(self: &Rc<Self>, page: usize, clips: Vec<Clip>, how: Clipping) {
+    /// The render thread's copy of what the Select tool held on `page` landed, with its `json`. A
+    /// paste asked for while it was on its way is made now, from the clipboard it just filled.
+    pub(super) fn clipped(
+        self: &Rc<Self>,
+        page: usize,
+        clips: Vec<Clip>,
+        json: Vec<u8>,
+        how: Clipping,
+    ) {
         if let Clipping::Duplicate((dx, dy)) = how {
             let step = [1.0, 0.0, 0.0, 1.0, dx, dy];
             let bounds = bounds_of(&clips);
@@ -121,10 +127,11 @@ impl PdfTab {
         }
         self.copying.set(self.copying.get().saturating_sub(1));
         if !clips.is_empty() {
-            let json = serde_json::to_string(&clips).unwrap_or_default();
+            // The first paste of a copy steps off it, of a cut lands where it was.
+            let copied = (how == Clipping::Copy).then(|| hash(&json));
             let mut providers = vec![gdk::ContentProvider::for_bytes(
                 MIME,
-                &glib::Bytes::from(json.as_bytes()),
+                &glib::Bytes::from_owned(json),
             )];
             let typed: Vec<&str> = (clips.iter())
                 .filter_map(|clip| match clip {
@@ -140,8 +147,6 @@ impl PdfTab {
             if let Err(e) = self.view.clipboard().set_content(Some(&provider)) {
                 tracing::warn!("the clipboard would not take the drawing: {e}");
             }
-            // The first paste of a copy steps off it, of a cut lands where it was.
-            let copied = (how == Clipping::Copy).then(|| hash(json.as_bytes()));
             self.pasted.replace((copied, 0));
         }
         if self.copying.get() == 0

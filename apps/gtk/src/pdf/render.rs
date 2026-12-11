@@ -401,7 +401,19 @@ fn render_loop(
                     let (copied, clips): (Vec<u32>, Vec<Vec<pdf::Clip>>) =
                         ink.clips(&mut doc, page, &ids).into_iter().unzip();
                     let clips = clips.concat();
-                    send(view, Reply::Clipped { page, clips, how });
+                    let json = match how {
+                        Clipping::Duplicate(_) => Vec::new(),
+                        _ => serde_json::to_vec(&clips).unwrap_or_default(),
+                    };
+                    send(
+                        view,
+                        Reply::Clipped {
+                            page,
+                            clips,
+                            json,
+                            how,
+                        },
+                    );
                     // What would not copy stays: a cut never loses what the clipboard lacks.
                     if how == Clipping::Cut {
                         let taken = ink.delete(&mut doc, page, &copied);

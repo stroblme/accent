@@ -109,10 +109,12 @@ pub enum Reply {
         erases: u64,
     },
     /// Strokes, texts and pictures of `page` as plain geometry, in the order they are drawn in,
-    /// for what `how` says.
+    /// for what `how` says, and for a copy or a cut the clipboard's JSON of them, made here
+    /// since a picture's is megabytes of base64.
     Clipped {
         page: usize,
         clips: Vec<Clip>,
+        json: Vec<u8>,
         how: Clipping,
     },
     /// Another editor's strokes of `page` a recolour drew again as ours: each one's name, and
