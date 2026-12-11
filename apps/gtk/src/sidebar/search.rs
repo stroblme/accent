@@ -771,8 +771,9 @@ impl Search {
         self.body.set_visible_child_name("results");
         let objects: Vec<glib::BoxedAnyObject> =
             rows.into_iter().map(glib::BoxedAnyObject::new).collect();
-        let t0 = Instant::now();
-        self.results.splice(self.results.n_items(), 0, &objects);
+        let (end, t0) = (self.results.n_items(), Instant::now());
+        self.hold_back(end, 0, objects.len());
+        self.results.splice(end, 0, &objects);
         tracing::debug!(
             rows = objects.len(),
             splice_ms = t0.elapsed().as_secs_f64() * 1e3,
@@ -911,11 +912,12 @@ impl Search {
     /// list if it was there. The window hands it on from a row that went to the first thing it
     /// can focus, and the list scrolled to its top to show it; given to the list first, it goes
     /// to the row the list keeps focused, which is in view where the one that went was.
-    fn splice(&self, at: u32, removed: u32, objects: &[glib::BoxedAnyObject]) {
+    fn splice(self: &Rc<Self>, at: u32, removed: u32, objects: &[glib::BoxedAnyObject]) {
         let focused = self
             .view
             .state_flags()
             .contains(gtk::StateFlags::FOCUS_WITHIN);
+        self.hold_back(at, removed, objects.len());
         self.results.splice(at, removed, objects);
         if focused {
             self.view.grab_focus();
@@ -956,6 +958,23 @@ impl Search {
         self.grow();
         objects.extend(added);
         objects
+    }
+
+    /// Before `added` rows go in place of `removed` at `at` on rows on screen, hand the view only
+    /// the first screenful of them now and the rest a screenful a frame ([`grow`](Self::grow)), as
+    /// a new answer's, the rows below them waiting too: made in one step, an opened "+N more" row's
+    /// hundred rows hold the frame that shows them. Not past a row selected below them, which the
+    /// view would lose.
+    fn hold_back(self: &Rc<Self>, at: u32, removed: u32, added: usize) {
+        let screenful = self.screenful();
+        let selected = (self.view.model().and_downcast::<gtk::SingleSelection>())
+            .map_or(gtk::INVALID_LIST_POSITION, |selection| selection.selected());
+        let below = selected != gtk::INVALID_LIST_POSITION && selected >= at + removed;
+        if added as u32 > screenful && self.rows_shown() && !below {
+            let size = self.slice.size().min(at.saturating_add(screenful));
+            self.slice.set_size(size);
+            self.grow();
+        }
     }
 
     /// About how many rows fill the pane: its height over the shortest row, so the rows handed
