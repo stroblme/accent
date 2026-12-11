@@ -333,8 +333,8 @@ fn file_item(ignored: &HashSet<String>, rel: &String) -> Rc<Item> {
 }
 
 /// Return row `at`'s text for restoring selection after reranking.
-fn text_at(selection: &gtk::SingleSelection, at: u32) -> Option<String> {
-    let boxed = selection.item(at).and_downcast::<glib::BoxedAnyObject>()?;
+fn text_at(rows: &impl IsA<gio::ListModel>, at: u32) -> Option<String> {
+    let boxed = rows.item(at).and_downcast::<glib::BoxedAnyObject>()?;
     Some(boxed.borrow::<Rc<Item>>().text().to_string())
 }
 
@@ -427,14 +427,17 @@ fn forget_button(key: &str, forget: &Rc<dyn Fn(&str)>) -> gtk::Button {
 ///
 /// The directory expands to align accelerators; `.navigation-sidebar` supplies row sizing.
 /// Command buttons are built in `bind` because their action names change when rows recycle.
+/// Every list item set up goes into `drawn`, whose rows `show` draws again.
 fn row_factory(
     rebind: Rc<dyn Fn(&str)>,
     forget: Rc<dyn Fn(&str)>,
     conflicts: Rc<RefCell<HashSet<String>>>,
+    drawn: Rc<RefCell<Vec<glib::WeakRef<gtk::ListItem>>>>,
 ) -> gtk::SignalListItemFactory {
     let home = glib::home_dir();
     crate::widgets::factory(
-        |_| {
+        move |item| {
+            drawn.borrow_mut().push(item.downgrade());
             let row = gtk::Box::builder()
                 .orientation(gtk::Orientation::Horizontal)
                 .spacing(6)
@@ -792,18 +795,53 @@ pub fn present(
         .child(&toolbar)
         .build();
 
+    // Every list item the factory set up, whose row `show` draws again.
+    let drawn: Rc<RefCell<Vec<glib::WeakRef<gtk::ListItem>>>> = Rc::default();
     // A query's rows into the list, the first highlighted, or the empty page; how many there are.
+    // A `GtkListView` makes a widget anew for each object it is handed, at about 0.7 ms each, so
+    // the objects listed take the first rows and are drawn again where they are, only the rows
+    // past them are spliced in or out, and of those added past a screenful the list is handed the
+    // rest a screenful a frame ([`grow`]), as the Search pane does (`Search::put`).
     let show = {
-        let (model, selection, stack) = (model.clone(), selection.clone(), stack.clone());
+        let (model, slice, selection) = (model.clone(), slice.clone(), selection.clone());
+        // Weak: the rows' rebind and forget buttons hold this, and the list holds them.
+        let (list, stack, drawn) = (list.downgrade(), stack.clone(), drawn.clone());
         move |hits: Vec<Rc<Item>>| {
-            let objects: Vec<glib::BoxedAnyObject> =
-                hits.into_iter().map(glib::BoxedAnyObject::new).collect();
-            model.splice(0, model.n_items(), &objects);
-            if !objects.is_empty() {
+            let Some(list) = list.upgrade() else {
+                return 0;
+            };
+            let (found, listed) = (hits.len(), model.n_items());
+            let kept = listed.min(found as u32);
+            let mut hits = hits.into_iter();
+            for (i, hit) in (0..kept).zip(hits.by_ref()) {
+                if let Some(object) = model.item(i).and_downcast::<glib::BoxedAnyObject>() {
+                    object.replace(hit);
+                }
+            }
+            let added: Vec<glib::BoxedAnyObject> = hits.map(glib::BoxedAnyObject::new).collect();
+            // A slice still growing, or waiting for the dialog to open, hands these over anyway.
+            let pace = added.len() as u32 > SCREENFUL && slice.size() == u32::MAX;
+            if pace {
+                slice.set_size(kept.max(SCREENFUL));
+            }
+            model.splice(kept, listed - kept, &added);
+            if let Some(factory) = list.factory() {
+                drawn.borrow_mut().retain(|item| {
+                    let Some(item) = item.upgrade() else {
+                        return false;
+                    };
+                    factory.emit_by_name::<()>("bind", &[&item]);
+                    true
+                });
+            }
+            if pace {
+                grow(&list, &slice);
+            }
+            if found > 0 {
                 selection.set_selected(0);
             }
-            stack.set_visible_child_name(if objects.is_empty() { "empty" } else { "list" });
-            objects.len()
+            stack.set_visible_child_name(if found == 0 { "empty" } else { "list" });
+            found
         }
     };
 
@@ -1065,7 +1103,7 @@ pub fn present(
             glib::Propagation::Stop
         }
     });
-    list.set_factory(Some(&row_factory(rebind, forget, clashes.clone())));
+    list.set_factory(Some(&row_factory(rebind, forget, clashes.clone(), drawn)));
 
     refresh("");
     glib::timeout_add_local_once(GROW_AFTER, {
@@ -1084,7 +1122,7 @@ pub fn present(
     let shown = Rc::new(RefCell::new(String::new()));
     entry.connect_search_changed({
         let (refresh, debounce, shown) = (refresh.clone(), debounce.clone(), shown.clone());
-        let weak_dialog = dialog.downgrade();
+        let (weak_dialog, weak_list) = (dialog.downgrade(), list.downgrade());
         move |e| {
             let query = e.text().to_string();
             if *shown.borrow() == query {
@@ -1098,8 +1136,17 @@ pub fn present(
                 dialog.set_title(typed.title());
             }
             debounce.call({
-                let refresh = refresh.clone();
-                move || refresh(&query)
+                let (refresh, list) = (refresh.clone(), weak_list.clone());
+                // A changed query shows its first row, the one Enter picks, wherever the list was
+                // scrolled: its rows are drawn into the ones listed, which keep their place.
+                move || {
+                    refresh(&query);
+                    if let Some(list) = list.upgrade()
+                        && list.model().is_some_and(|rows| rows.n_items() > 0)
+                    {
+                        list.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+                    }
+                }
             });
         }
     });
@@ -1110,6 +1157,7 @@ pub fn present(
     let refill: Refill = Box::new({
         let (files, typed, refresh) = (files.clone(), typed.clone(), Rc::downgrade(&refresh));
         let (entry, selection) = (entry.downgrade(), selection.downgrade());
+        let (model, slice) = (model.clone(), slice.clone());
         move |new: Files| {
             if *files.borrow() == new {
                 return;
@@ -1128,9 +1176,10 @@ pub fn present(
             let kept = text_at(&selection, selection.selected());
             refresh(&raw);
             if let Some(kept) = kept
-                && let Some(at) = (0..selection.n_items())
-                    .find(|&at| text_at(&selection, at).as_ref() == Some(&kept))
+                && let Some(at) =
+                    (0..model.n_items()).find(|&at| text_at(&model, at).as_ref() == Some(&kept))
             {
+                slice.set_size(slice.size().max(at + 1));
                 selection.set_selected(at);
             }
         }
@@ -1215,9 +1264,13 @@ pub fn present(
                 pick(true);
                 return glib::Propagation::Stop;
             }
-            let Some(to) = step(key, selection.selected(), selection.n_items()) else {
+            let Some(to) = step(key, selection.selected(), model.n_items()) else {
                 return glib::Propagation::Proceed;
             };
+            // A row not handed to the list yet ([`grow`]) is handed over with the rows above it.
+            if to >= slice.size() {
+                slice.set_size(to + 1);
+            }
             selection.set_selected(to);
             list.scroll_to(to, gtk::ListScrollFlags::NONE, None);
             glib::Propagation::Stop
