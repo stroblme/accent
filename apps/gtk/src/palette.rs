@@ -368,57 +368,84 @@ fn conflicts(items: &[Rc<Item>]) -> HashSet<String> {
     twice
 }
 
-/// Open rebinding from the accelerator button; command mode is also the shortcuts reference.
-pub(crate) fn accel_button(
-    action: &str,
-    accels: &[String],
-    conflicts: &HashSet<String>,
-    rebind: &Rc<dyn Fn(&str)>,
-) -> gtk::Button {
+/// What `item`'s row shows now: a row is drawn again in place for each query, so its buttons act
+/// on what it shows when clicked.
+fn bound(item: &glib::WeakRef<gtk::ListItem>) -> Option<Rc<Item>> {
+    let boxed = item
+        .upgrade()?
+        .item()
+        .and_downcast::<glib::BoxedAnyObject>()?;
+    let shown = boxed.borrow::<Rc<Item>>().clone();
+    Some(shown)
+}
+
+/// Open rebinding from the accelerator button of `item`'s Command row; command mode is also the
+/// shortcuts reference. [`show_accels`] puts the command's chord on it.
+fn accel_button(item: &gtk::ListItem, rebind: &Rc<dyn Fn(&str)>) -> gtk::Button {
+    let keys = adw::ShortcutLabel::new("");
+    // An unbound command still lists; the button is what says it can be given a shortcut.
+    keys.set_disabled_text("Set…");
+    let button = gtk::Button::builder()
+        .name("keys")
+        .child(&keys)
+        .valign(gtk::Align::Center)
+        .css_classes(["flat", "caption"])
+        .build();
+    button.connect_clicked({
+        let (rebind, item) = (rebind.clone(), item.downgrade());
+        move |_| {
+            if let Some(Item::Command { action, .. }) = bound(&item).as_deref() {
+                rebind(action);
+            }
+        }
+    });
+    button
+}
+
+/// Show `accels` on an accelerator button, marked where one of them is bound twice.
+fn show_accels(button: &gtk::Button, accels: &[String], conflicts: &HashSet<String>) {
+    let Some(keys) = button.child().and_downcast::<adw::ShortcutLabel>() else {
+        return;
+    };
     // A chord GTK cannot read shows as none, so the button still offers to set one.
     let shown = accels
         .first()
         .filter(|a| gtk::accelerator_parse(a.as_str()).is_some());
     let clashes = accels.iter().any(|a| conflicts.contains(a));
-    let keys = adw::ShortcutLabel::new(shown.map_or("", String::as_str));
-    // An unbound command still lists; the button is what says it can be given a shortcut.
-    keys.set_disabled_text("Set…");
-    let button = gtk::Button::builder()
-        .child(&keys)
-        .tooltip_text(match clashes {
-            true => "Change Shortcut (bound twice)",
-            false => "Change Shortcut",
-        })
-        .valign(gtk::Align::Center)
-        .build();
-    button.add_css_class("flat");
-    button.add_css_class("caption");
+    keys.set_accelerator(shown.map_or("", String::as_str));
+    button.set_tooltip_text(Some(match clashes {
+        true => "Change Shortcut (bound twice)",
+        false => "Change Shortcut",
+    }));
     // The label is dimmed, not the button, so its hover is every flat button's; AdwShortcutLabel
     // dims its own "Set…".
-    if clashes {
-        button.add_css_class("error");
-    } else if shown.is_some() {
-        keys.add_css_class("dimmed");
+    match clashes {
+        true => button.add_css_class("error"),
+        false => button.remove_css_class("error"),
     }
-    button.connect_clicked({
-        let (rebind, action) = (rebind.clone(), action.to_string());
-        move |_| rebind(&action)
-    });
-    button
+    match !clashes && shown.is_some() {
+        true => keys.add_css_class("dimmed"),
+        false => keys.remove_css_class("dimmed"),
+    }
 }
 
 /// Always-visible removal button for keyboard and touch access. Vault entries need
 /// no confirmation; terminal sessions confirm before ending shells (`Shell::remove_recent`).
-fn forget_button(key: &str, forget: &Rc<dyn Fn(&str)>) -> gtk::Button {
+fn forget_button(item: &gtk::ListItem, forget: &Rc<dyn Fn(&str)>) -> gtk::Button {
     let button = gtk::Button::builder()
+        .name("forget")
         .icon_name("user-trash-symbolic")
         .tooltip_text("Remove from Recents")
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
         .build();
     button.connect_clicked({
-        let (forget, key) = (forget.clone(), key.to_string());
-        move |_| forget(&key)
+        let (forget, item) = (forget.clone(), item.downgrade());
+        move |_| {
+            if let Some(Item::Vault(key)) = bound(&item).as_deref() {
+                forget(key);
+            }
+        }
     });
     button
 }
@@ -426,7 +453,10 @@ fn forget_button(key: &str, forget: &Rc<dyn Fn(&str)>) -> gtk::Button {
 /// Build a row with icon, name, dim directory and a trailing accelerator slot.
 ///
 /// The directory expands to align accelerators; `.navigation-sidebar` supplies row sizing.
-/// Command buttons are built in `bind` because their action names change when rows recycle.
+/// What the slot shows, a marker, an accelerator button or a trash button, is built the first time
+/// a row shows it and kept, hidden while the row shows something else: a row is drawn again for
+/// each query, and building its button anew each time held the main thread 36 ms for 152 recent
+/// vaults against 2 ms kept (`ACCENT_BENCH_SWITCHER=typed:open-recent,150;host;ho`).
 /// Every list item set up goes into `drawn`, whose rows `show` draws again.
 fn row_factory(
     rebind: Rc<dyn Fn(&str)>,
@@ -475,11 +505,24 @@ fn row_factory(
             ) else {
                 return;
             };
-            while let Some(child) = slot.first_child() {
-                slot.remove(&child);
-            }
             row.set_sensitive(true);
             let entry: Rc<Item> = boxed.borrow::<Rc<Item>>().clone();
+            let end = match &*entry {
+                Item::Missing(_) | Item::Ignored(_) => "marker",
+                Item::Command { .. } => "keys",
+                Item::Vault(_) => "forget",
+                _ => "",
+            };
+            let mut kept = None;
+            let mut child = slot.first_child();
+            while let Some(widget) = child {
+                let shown = widget.widget_name() == end;
+                widget.set_visible(shown);
+                if shown {
+                    kept = Some(widget.clone());
+                }
+                child = widget.next_sibling();
+            }
             // A file has the Files tree's icon, so a row reads the same in both places; a recent
             // vault has the start screen's, where it has one.
             icon.set_visible(matches!(
@@ -503,12 +546,15 @@ fn row_factory(
                         Item::Missing(_) => "Not created",
                         _ => "Ignored",
                     };
-                    slot.append(
-                        &gtk::Label::builder()
-                            .label(what)
+                    let marker = kept.and_downcast::<gtk::Label>().unwrap_or_else(|| {
+                        let marker = gtk::Label::builder()
+                            .name("marker")
                             .css_classes(["dimmed"])
-                            .build(),
-                    );
+                            .build();
+                        slot.append(&marker);
+                        marker
+                    });
+                    marker.set_text(what);
                 }
                 // The name that matched, then the file it names, whole: the name says nothing of
                 // where the file is.
@@ -518,16 +564,17 @@ fn row_factory(
                     dir.set_text(rel);
                 }
                 Item::Command {
-                    action,
-                    label,
-                    accels,
-                    why,
-                    ..
+                    label, accels, why, ..
                 } => {
                     name.set_text(label);
                     dir.set_text(why.as_deref().unwrap_or(""));
                     row.set_sensitive(why.is_none());
-                    slot.append(&accel_button(action, accels, &conflicts.borrow(), &rebind));
+                    let keys = kept.and_downcast::<gtk::Button>().unwrap_or_else(|| {
+                        let keys = accel_button(item, &rebind);
+                        slot.append(&keys);
+                        keys
+                    });
+                    show_accels(&keys, accels, &conflicts.borrow());
                 }
                 Item::Tag(tag) => {
                     name.set_text(tag);
@@ -554,7 +601,9 @@ fn row_factory(
                     }
                     name.set_text(&title);
                     dir.set_text(&subtitle);
-                    slot.append(&forget_button(key, &forget));
+                    if kept.is_none() {
+                        slot.append(&forget_button(item, &forget));
+                    }
                 }
             }
         },
@@ -588,7 +637,7 @@ const RESERVED: &str = "Super, Alt+Tab, Ctrl+Alt and F1 belong to the desktop, a
 ///
 /// `on_done` is called with the accelerators to store: one chord, an empty list for "no shortcut",
 /// or `None` to go back to the built-in default. Cancelling calls nothing.
-pub(crate) fn capture_shortcut(
+fn capture_shortcut(
     parent: &gtk::Widget,
     label: &str,
     taken: Vec<(String, String)>,

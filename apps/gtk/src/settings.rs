@@ -10,7 +10,6 @@ use accent_core::config::{
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -874,13 +873,14 @@ fn terminal_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
 // --------------------------------------------------------------------------------- commands
 
 /// The user's own commands (`[[commands]]`): a row each, its name over its command line, opening
-/// on the two, its shortcut and Remove; Add Command puts a new one at the end, opened.
+/// on the two, Run Sandboxed and Remove; Add Command puts a new one at the end, opened. A command's
+/// shortcut is set from Run Command, as any command's is.
 fn commands_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Commands").build();
     let shown: Rc<RefCell<Drawn>> = Rc::default();
     command_rows(&group, &shown, rows, None);
-    // Drawn again only once the commands or a shortcut moved elsewhere, so an opened row stays
-    // open. Weak: the rows hold this.
+    // Drawn again only once the commands moved elsewhere, so an opened row stays open. Weak: the
+    // rows hold this.
     let weak = Rc::downgrade(rows);
     rows.follow(&group, move |group, c| {
         if let Some(rows) = weak.upgrade()
@@ -896,20 +896,20 @@ fn commands_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
 #[derive(Default)]
 struct Drawn {
     rows: Vec<glib::WeakRef<gtk::Widget>>,
-    from: (Vec<CustomCommand>, BTreeMap<String, Vec<String>>),
+    from: Vec<CustomCommand>,
 }
 
-/// What the command rows show: the commands, and the shortcuts a clash is marked against.
-fn drawn_from(config: &Config) -> (Vec<CustomCommand>, BTreeMap<String, Vec<String>>) {
-    (config.commands.clone(), config.shortcuts.clone())
+/// What the command rows show: the commands.
+fn drawn_from(config: &Config) -> Vec<CustomCommand> {
+    config.commands.clone()
 }
 
 /// Change the commands, write them and draw their rows again, the one at the index opened.
 type Redo = dyn Fn(&dyn Fn(&mut Vec<CustomCommand>), Option<usize>);
 
 /// Put `group`'s rows in `shown` back from the config, the command at `open` opened: after an
-/// add, a removal or a new shortcut, so each row's index is the command's again. Weak: the rows'
-/// handlers hold what redraws them.
+/// add or a removal, so each row's index is the command's again. Weak: the rows' handlers hold
+/// what redraws them.
 fn command_rows(
     group: &adw::PreferencesGroup,
     shown: &Rc<RefCell<Drawn>>,
@@ -917,8 +917,10 @@ fn command_rows(
     open: Option<usize>,
 ) {
     let drawn = std::mem::take(&mut shown.borrow_mut().rows);
-    for row in drawn.iter().filter_map(|row| row.upgrade()) {
-        group.remove(&row);
+    let drawn: Vec<gtk::Widget> = drawn.iter().filter_map(|row| row.upgrade()).collect();
+    let focus = take_focus(&drawn);
+    for row in &drawn {
+        group.remove(row);
     }
     shown.borrow_mut().from = drawn_from(&rows.config.borrow());
     // What the rows' buttons do: change the config, write it and draw the rows again.
@@ -957,10 +959,54 @@ fn command_rows(
         .borrow_mut()
         .rows
         .push(add.upcast_ref::<gtk::Widget>().downgrade());
+    let drawn: Vec<gtk::Widget> = shown
+        .borrow()
+        .rows
+        .iter()
+        .filter_map(|r| r.upgrade())
+        .collect();
+    refocus(&drawn, focus);
 }
 
-/// The command at `i`: its name and command line edited as typed, its shortcut recorded as the
-/// palette records one, refusing a chord in use by name, and a clash from a hand edit marked.
+/// Take the keyboard from `widgets` before they are taken out and say where among them it was,
+/// `usize::MAX` for the last: the button adding a row, which stays last as rows come and go. Left
+/// to GTK, the keyboard of a widget taken out went to the dialog's first row, scrolling the page to
+/// its top, and left on a row's button it kept the dialog following that button until the row
+/// went, whose going took it back from the widget [`refocus`] gave it to.
+fn take_focus(widgets: &[gtk::Widget]) -> Option<usize> {
+    let root = widgets.first()?.root()?;
+    let focus = root.focus()?;
+    let at = widgets
+        .iter()
+        .position(|w| focus == *w || focus.is_ancestor(w))?;
+    root.set_focus(gtk::Widget::NONE);
+    Some(if at + 1 == widgets.len() {
+        usize::MAX
+    } else {
+        at
+    })
+}
+
+/// Give the keyboard to the widget at `at` among `widgets`, drawn in place of the ones
+/// [`take_focus`] took it from, or to the last. The page is not scrolled to it, as it has no place
+/// on the page until it is laid out.
+fn refocus(widgets: &[gtk::Widget], at: Option<usize>) {
+    let Some(widget) = at.and_then(|at| widgets.get(at).or(widgets.last())) else {
+        return;
+    };
+    let viewport = widget
+        .ancestor(gtk::Viewport::static_type())
+        .and_downcast::<gtk::Viewport>();
+    if let Some(viewport) = &viewport {
+        viewport.set_scroll_to_focus(false);
+    }
+    widget.grab_focus();
+    if let Some(viewport) = &viewport {
+        viewport.set_scroll_to_focus(true);
+    }
+}
+
+/// The command at `i`: its name and command line edited as typed, Run Sandboxed and Remove.
 fn command_row(
     rows: &Rc<Rows>,
     shown: &Rc<RefCell<Drawn>>,
@@ -1005,46 +1051,9 @@ fn command_row(
         row.add_row(&entry);
     }
 
-    let action = crate::commands::action(i);
-    let accels = crate::commands::accels(&config.borrow(), i);
-    let taken = crate::commands::taken(&config.borrow(), Some(i));
-    let clashes = accels
-        .iter()
-        .filter(|accel| taken.iter().any(|(a, _)| a == *accel))
-        .cloned()
-        .collect();
-    let record: Rc<dyn Fn(&str)> = Rc::new({
-        let (config, redo, row) = (config.clone(), redo.clone(), row.downgrade());
-        move |_: &str| {
-            let Some(row) = row.upgrade() else {
-                return;
-            };
-            let name = config.borrow().commands.get(i).map(|c| c.name.clone());
-            let taken = crate::commands::taken(&config.borrow(), Some(i));
-            let redo = redo.clone();
-            crate::palette::capture_shortcut(
-                row.upcast_ref(),
-                &name.unwrap_or_default(),
-                taken,
-                move |chosen| {
-                    let chord = chosen.and_then(|accels| accels.into_iter().next());
-                    redo(
-                        &|commands| {
-                            if let Some(command) = commands.get_mut(i) {
-                                command.shortcut = chord.clone();
-                            }
-                        },
-                        Some(i),
-                    );
-                },
-            );
-        }
-    });
     let sandbox = adw::SwitchRow::builder()
         .title("Run Sandboxed")
-        .subtitle(
-            "Shown only the vault's agent folders",
-        )
+        .subtitle("Shown only the vault's agent folders")
         .active(command.sandbox)
         .build();
     sandbox.connect_active_notify({
@@ -1060,12 +1069,6 @@ fn command_row(
         }
     });
     row.add_row(&sandbox);
-
-    let shortcut = adw::ActionRow::builder().title("Shortcut").build();
-    shortcut.add_suffix(&crate::palette::accel_button(
-        &action, &accels, &clashes, &record,
-    ));
-    row.add_row(&shortcut);
 
     let remove = adw::ButtonRow::builder().title("Remove Command").build();
     remove.add_css_class("destructive-action");
@@ -1172,6 +1175,7 @@ fn agent_folders(
     root: &Path,
     dialog: &glib::WeakRef<adw::PreferencesDialog>,
 ) {
+    let focus = take_focus(&shown.borrow());
     for old in shown.borrow_mut().drain(..) {
         row.remove(&old);
     }
@@ -1222,6 +1226,7 @@ fn agent_folders(
     });
     row.add_row(&add);
     shown.borrow_mut().push(add.upcast());
+    refocus(&shown.borrow(), focus);
 }
 
 /// Add the folders picked in the folder chooser, opened at the vault root, to the agent's, and

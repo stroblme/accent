@@ -9,11 +9,14 @@ use vte4::TerminalExt as _;
 /// `=run`: Pass (`true`) picked in Run Command and by its chord from a shell closes its tab; Fail
 /// (`pwd; false`) by its chord keeps its tab at the vault root, saying how it ended. `=open`
 /// then `=back`, on one scratch state: Nap (`sleep 60`) and Quick (`sleep 3`) run, the app quits,
-/// and once Quick has ended the restart puts back Nap alone. `=prefs`: Preferences → Commands
-/// lists them, marks a chord New Terminal holds, adds, renames and removes one, runs one sandboxed
-/// in a vault that does not limit agents, which a toast refuses, switches Run Sandboxed on, shows
-/// and takes out the vault's Agent Folders and turns Limit Agents to Folders off; `ACCENT_BENCH_COMMANDS_SHOT=<png>` pictures the group,
-/// and `<png>` with `.agent.png` for its extension the Agent Folders opened.
+/// and once Quick has ended the restart puts back Nap alone. `=prefs`: Run Command shows a
+/// command's chord, marking one New Terminal holds, and a rebind there is written to the command;
+/// Preferences → Commands lists them without a shortcut, adds, renames and removes one, runs one
+/// sandboxed in a vault that does not limit agents, which a toast refuses, switches Run Sandboxed
+/// on, shows, adds and takes out the vault's Agent Folders, the page staying where it was with the
+/// keyboard on the row clicked or the one in its place, and turns Limit Agents to Folders off;
+/// `ACCENT_BENCH_COMMANDS_SHOT=<png>` pictures the group, and `<png>` with `.agent.png` for its
+/// extension the Agent Folders opened.
 pub(super) fn bench_commands(app: &Rc<App>, step: &str) {
     let (app, step) = (app.clone(), step.to_string());
     glib::spawn_future_local(async move {
@@ -225,6 +228,35 @@ fn all<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Vec<T> {
     found
 }
 
+/// The page's vertical adjustment: the dialog's tallest scrolled window.
+fn page(dialog: &gtk::Widget) -> Option<gtk::Adjustment> {
+    all::<gtk::ScrolledWindow>(dialog)
+        .iter()
+        .map(|s| s.vadjustment())
+        .max_by(|a, b| a.upper().total_cmp(&b.upper()))
+}
+
+/// Whether the page is where it was at `before`, or as near as a shorter page lets it be.
+fn kept(page: &Option<gtk::Adjustment>, before: f64) -> bool {
+    page.as_ref()
+        .is_some_and(|a| (a.value() - before.min(a.upper() - a.page_size())).abs() < 1.0)
+}
+
+/// The title of the Preferences row holding the keyboard.
+fn focused(app: &Rc<App>) -> Option<String> {
+    let focus = gtk::prelude::GtkWindowExt::focus(&app.window)?;
+    let row = match focus.is::<adw::PreferencesRow>() {
+        true => focus,
+        false => focus.ancestor(adw::PreferencesRow::static_type())?,
+    };
+    Some(
+        row.downcast::<adw::PreferencesRow>()
+            .ok()?
+            .title()
+            .to_string(),
+    )
+}
+
 async fn prefs(app: &Rc<App>) {
     set(
         app,
@@ -232,6 +264,40 @@ async fn prefs(app: &Rc<App>) {
             command("Claude", "claude", Some("<Primary>j")),
             command("Build", "make -j8", None),
         ],
+    );
+    // Run Command's row shows the chord on the button that rebinds it, whose answer the palette
+    // hands `App::rebind`.
+    let _ = WidgetExt::activate_action(&app.window, "win.palette-commands", None);
+    glib::timeout_future(Duration::from_millis(800)).await;
+    let mut keys = None;
+    if let Some(palette) = app.window.visible_dialog() {
+        if let Some(entry) = find_search_entry(palette.upcast_ref()) {
+            entry.set_text("Claude");
+        }
+        glib::timeout_future(Duration::from_millis(500)).await;
+        keys = all::<gtk::Label>(palette.upcast_ref())
+            .into_iter()
+            .find(|l| l.text() == "Claude")
+            .and_then(|l| l.parent()?.last_child())
+            .and_then(|slot| {
+                all::<gtk::Button>(&slot)
+                    .into_iter()
+                    .find(|b| b.is_visible())
+            })
+            .and_then(|b| {
+                let label = b.child().and_downcast::<adw::ShortcutLabel>()?;
+                Some((label.accelerator().to_string(), b.has_css_class("error")))
+            });
+        palette.close();
+    }
+    glib::timeout_future(Duration::from_millis(500)).await;
+    let rebound = app.rebind(
+        &crate::commands::action(1),
+        Some(vec!["<Control><Shift>l".into()]),
+    );
+    println!(
+        "bench commands prefs palette keys={keys:?} rebound={rebound:?} stored={:?}",
+        app.config.borrow().commands[1].shortcut
     );
     let _ = WidgetExt::activate_action(&app.window, "win.preferences", None);
     glib::timeout_future(Duration::from_millis(800)).await;
@@ -249,12 +315,10 @@ async fn prefs(app: &Rc<App>) {
         .iter()
         .map(|r| (r.title().to_string(), r.subtitle().to_string()))
         .collect();
-    let clash = rows().first().is_some_and(|row| {
-        all::<gtk::Button>(row.upcast_ref())
-            .iter()
-            .any(|b| b.has_css_class("error"))
-    });
-    println!("bench commands prefs rows={shown:?} clash={clash}");
+    let shortcut = all::<adw::ActionRow>(&dialog)
+        .iter()
+        .any(|r| r.title() == "Shortcut");
+    println!("bench commands prefs rows={shown:?} shortcut_row={shortcut}");
     if let Some(row) = rows().first() {
         row.set_expanded(true);
     }
@@ -275,16 +339,28 @@ async fn prefs(app: &Rc<App>) {
             .into_iter()
             .find(|b| b.title() == title)
     };
+    // Clicked, a row takes the keyboard, which GTK gives the dialog's first row once that row is
+    // drawn again, scrolling the page to its top.
+    let at = page(&dialog);
+    let mut before = 0.0;
     if let Some(add) = button(&dialog, "Add Command") {
+        add.grab_focus();
+        glib::timeout_future(Duration::from_millis(300)).await;
+        before = at.as_ref().map_or(0.0, |a| a.value());
         add.emit_by_name::<()>("activated", &[]);
     }
-    glib::timeout_future(Duration::from_millis(300)).await;
+    glib::timeout_future(Duration::from_millis(800)).await;
     let names = || -> Vec<String> {
         let commands = app.config.borrow().commands.clone();
         commands.into_iter().map(|c| c.name).collect()
     };
     let opened: Vec<bool> = rows().iter().map(|r| r.is_expanded()).collect();
-    println!("bench commands prefs added={:?} opened={opened:?}", names());
+    println!(
+        "bench commands prefs added={:?} opened={opened:?} kept={} focus={:?}",
+        names(),
+        kept(&at, before),
+        focused(app)
+    );
     if let Some(row) = rows().get(2) {
         let entry = all::<adw::EntryRow>(row.upcast_ref())
             .into_iter()
@@ -298,14 +374,19 @@ async fn prefs(app: &Rc<App>) {
             row.title()
         );
         if let Some(remove) = button(row.upcast_ref(), "Remove Command") {
+            remove.grab_focus();
+            glib::timeout_future(Duration::from_millis(300)).await;
+            before = at.as_ref().map_or(0.0, |a| a.value());
             remove.emit_by_name::<()>("activated", &[]);
         }
     }
-    glib::timeout_future(Duration::from_millis(300)).await;
+    glib::timeout_future(Duration::from_millis(800)).await;
     println!(
-        "bench commands prefs removed={:?} rows={}",
+        "bench commands prefs removed={:?} rows={} kept={} focus={:?}",
         names(),
-        rows().len()
+        rows().len(),
+        kept(&at, before),
+        focused(app)
     );
 
     // Sandboxed where the vault lists no agent folders: refused in a toast, no tab opened.
@@ -367,16 +448,58 @@ async fn prefs(app: &Rc<App>) {
             super::minimap::window_png(&app.window, &png)
         );
     }
-    for _ in 0..2 {
+    // Folders picked with Add Folders…, which the chooser's answer draws again as this reload
+    // does, then one taken out by its button, each holding the keyboard as a click leaves it: more
+    // than the page shows, so the rows above them are out of sight.
+    if let Some(row) = agent() {
+        row.set_expanded(true);
+    }
+    glib::timeout_future(Duration::from_millis(300)).await;
+    if let Some(at) = &at {
+        at.set_value(at.upper() - at.page_size());
+    }
+    let add = agent().and_then(|row| button(row.upcast_ref(), "Add Folders…"));
+    if let Some(add) = add {
+        add.grab_focus();
+    }
+    glib::timeout_future(Duration::from_millis(300)).await;
+    let before = at.as_ref().map_or(0.0, |a| a.value());
+    let mut vault = app.config.borrow().vault(&root);
+    let picked = ["Daily", "Projects"].map(String::from).into_iter();
+    vault.agent_dirs = Some(
+        picked
+            .chain((1..=12).map(|i| format!("Area {i:02}")))
+            .collect(),
+    );
+    app.config.borrow_mut().set_vault(&root, vault);
+    let _ = WidgetExt::activate_action(&dialog, "preferences.reload", None);
+    glib::timeout_future(Duration::from_millis(800)).await;
+    println!(
+        "bench commands prefs agent picked={} kept={} focus={:?}",
+        folders().len(),
+        kept(&at, before),
+        focused(app)
+    );
+    for removed in 0..20 {
         let remove = agent().and_then(|row| {
             all::<gtk::Button>(row.upcast_ref())
                 .into_iter()
                 .find(|b| b.tooltip_text().as_deref() == Some("Remove"))
         });
-        if let Some(remove) = remove {
-            remove.emit_clicked();
+        let Some(remove) = remove else { break };
+        remove.grab_focus();
+        glib::timeout_future(Duration::from_millis(300)).await;
+        let before = at.as_ref().map_or(0.0, |a| a.value());
+        remove.emit_clicked();
+        glib::timeout_future(Duration::from_millis(500)).await;
+        if removed == 0 {
+            println!(
+                "bench commands prefs agent removed={} kept={} focus={:?}",
+                folders().len(),
+                kept(&at, before),
+                focused(app)
+            );
         }
-        glib::timeout_future(Duration::from_millis(100)).await;
     }
     // The last folder out leaves the limit on with nothing shown; only the switch lifts it.
     let stored = || app.config.borrow().vault(&root).agent_dirs;

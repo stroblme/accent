@@ -80,15 +80,6 @@ pub fn items(config: &Config, templates: &[String], used: &[String]) -> Vec<pale
         .collect()
 }
 
-/// Every template chord `[shortcuts]` holds, with the row holding it, which a rebind refuses.
-pub fn taken(config: &Config) -> impl Iterator<Item = (String, String)> + '_ {
-    config
-        .shortcuts
-        .iter()
-        .filter_map(|(action, accels)| Some((label(&template(action)?), accels)))
-        .flat_map(|(label, accels)| accels.iter().map(move |a| (a.clone(), label.clone())))
-}
-
 /// Whether `event` may have changed which templates in `dir` name a target: a file in it
 /// written, removed or renamed, its listing changed, or it or a folder holding it removed or
 /// renamed.
@@ -192,18 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn its_chord_is_taken_and_its_folder_watched() {
-        let mut config = Config::default();
-        let daily = action("Templates/Daily.md");
-        config
-            .shortcuts
-            .insert(daily, vec!["<Control><Shift>m".into()]);
-        config
-            .shortcuts
-            .insert("win.save".into(), vec!["<Control>w".into()]);
-        let taken: Vec<_> = taken(&config).collect();
-        assert_eq!(taken, [("<Control><Shift>m".into(), "New Daily".into())]);
-
+    fn its_folder_is_watched() {
         let dir = "Templates";
         let changed = |rel: &str| changes(dir, &Event::FileChanged(rel.into()));
         assert!(changed("Templates/Daily.md") && changed("Templates"));

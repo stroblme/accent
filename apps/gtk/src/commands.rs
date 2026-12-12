@@ -51,27 +51,6 @@ pub fn items(config: &Config, used: &[String]) -> Vec<palette::Item> {
         .collect()
 }
 
-/// Every chord in use with what holds it, but the command at `except`'s own: the table's, the
-/// other commands', the templates' and the tab bar's, which the rebind dialog refuses by name.
-pub fn taken(config: &Config, except: Option<usize>) -> Vec<(String, String)> {
-    let table = crate::actions::ACTIONS
-        .iter()
-        .flat_map(|(action, label, _)| {
-            let accels = crate::actions::accels_for(config, action);
-            accels.into_iter().map(|accel| (accel, label.to_string()))
-        });
-    let commands = config.commands.iter().enumerate();
-    let commands = commands
-        .filter(|(i, _)| Some(*i) != except)
-        .filter_map(|(_, c)| Some((c.shortcut.clone()?, c.name.clone())));
-    let tabs = crate::panes::widget_chords();
-    let tabs = tabs
-        .into_iter()
-        .map(|(a, what)| (a.to_string(), what.to_string()));
-    let templates = crate::templates::taken(config);
-    table.chain(commands).chain(templates).chain(tabs).collect()
-}
-
 impl App {
     /// Give the window an action for each command, and take away those of commands gone.
     pub(crate) fn sync_commands(self: &Rc<Self>) {
@@ -159,19 +138,5 @@ mod tests {
         };
         assert_eq!(accels(&config, 0), ["<Control><Shift>k"]);
         assert!(accels(&config, 1).is_empty() && accels(&config, 2).is_empty());
-        // Its own chord is not in its way, another command's is.
-        let holder = |except| {
-            taken(&config, except)
-                .into_iter()
-                .find(|(accel, _)| accel == "<Control><Shift>k")
-                .map(|(_, holder)| holder)
-        };
-        assert_eq!(holder(Some(0)), None);
-        assert_eq!(holder(Some(1)).as_deref(), Some("Claude"));
-        assert!(
-            taken(&config, None)
-                .iter()
-                .any(|(_, h)| h == "New Terminal")
-        );
     }
 }

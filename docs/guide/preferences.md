@@ -28,8 +28,8 @@ With **Follow Links into Other Windows** on, a link to a file that another windo
 
 ## Commands and terminals
 
-Under **Commands**, choose **Add Command** to save a name, command line and optional shortcut.
-Run it by name from the command palette or with its shortcut.
+Under **Commands**, choose **Add Command** to save a name and a command line.
+Run it by name from the command palette, or with a shortcut you [give it there](keyboard.md#change-a-shortcut) like any other command.
 It opens in a terminal at the vault root, on the host for a remote vault, and closes after a successful exit.
 An unsuccessful exit keeps the tab and its output visible.
 Closing the window leaves a running command available when the vault reopens.
