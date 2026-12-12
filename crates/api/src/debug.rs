@@ -752,24 +752,37 @@ mod tests {
         let twice = vault.debug_evaluate(7, Some(top.id), "x * 2".to_string(), Context::Repl);
         assert_eq!(wait(twice).unwrap().result, "42");
         wait(vault.debug_continue(7, thread)).unwrap();
-        // The cell's print is its own output, as without the debugger.
-        let Event::Kernel {
-            news: crate::kernel::News::Stream { text, .. },
-            ..
-        } = next(&|e| {
-            matches!(
-                e,
-                Event::Kernel {
-                    news: crate::kernel::News::Stream { run: 2, .. },
-                    ..
-                }
-            )
-        })
-        else {
-            unreachable!()
-        };
-        assert_eq!(text, "total 42\n");
-        next(&done(2));
+        // The cell's print is its own output, as without the debugger. The kernel may send it
+        // in more than one piece, so it is read as the window keeps it, every change applied
+        // until the run is done.
+        let mut printed = String::new();
+        loop {
+            let news = next(&|e| {
+                matches!(
+                    e,
+                    Event::Kernel {
+                        news: crate::kernel::News::Stream { run: 2, .. }
+                            | crate::kernel::News::Done { run: 2, .. },
+                        ..
+                    }
+                )
+            });
+            let Event::Kernel {
+                news:
+                    crate::kernel::News::Stream {
+                        at, replaced, text, ..
+                    },
+                ..
+            } = news
+            else {
+                break;
+            };
+            match at {
+                Some(at) => printed.replace_range(at..at + replaced, &text),
+                None => printed = text,
+            }
+        }
+        assert_eq!(printed, "total 42\n");
         wait(vault.debug_stop(7)).unwrap();
         let ended = next(&|e| {
             matches!(
