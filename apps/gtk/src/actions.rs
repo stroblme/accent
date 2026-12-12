@@ -109,7 +109,7 @@ impl App {
                 .as_ref()
                 .and_then(Doc::terminal)
                 .and_then(|t| t.share_state()),
-            textual: doc.as_ref().is_some_and(open::has_text_form),
+            other_way: doc.as_ref().and_then(open::other_way),
             editor: (doc.as_ref().and_then(Doc::terminal)).is_some_and(|t| t.edits().is_some()),
             editor_note: matches!(
                 doc.as_ref().and_then(rendered::Note::of),
@@ -275,7 +275,9 @@ impl App {
                 }
             },
             "open-in-accent" => self.editor_tab_in_accent(),
-            "open-as-text" => self.open_as_text(),
+            "open-as-text" | "open-as-image" | "open-as-diagram" | "open-as-notebook" => {
+                self.open_other_way()
+            }
             "close-tab" => {
                 if let Some(page) = self.tabs().selected_page() {
                     self.tabs().close_page(&page);

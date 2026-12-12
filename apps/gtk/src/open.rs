@@ -123,7 +123,7 @@ impl App {
             return self.focus_picked(&page, how);
         }
         let kind = match doc::kind_of(&key) {
-            // An SVG or a diagram asked for as the text it is ([`App::open_as_text`]).
+            // An SVG or a diagram asked for as the text it is ([`App::open_other_way`]).
             Kind::Image | Kind::Diagram if self.pending.wants_text(&key) => Kind::Text,
             kind => kind,
         };
@@ -169,9 +169,10 @@ impl App {
         }
     }
 
-    /// Open as Text: the document in front, or the one the tab menu was opened on, shown as the
-    /// text it is drawn from in a text tab in its place, its edits written first.
-    pub(crate) fn open_as_text(self: &Rc<Self>) {
+    /// Open as Text on a notebook, a diagram or an SVG, and Open as Image, Open as Diagram or Open
+    /// as Notebook on the text tab of one: the tab in front, or the one the tab menu was opened
+    /// on, shown the other way in its place, its edits written first.
+    pub(crate) fn open_other_way(self: &Rc<Self>) {
         let page = (self.menu_page.borrow().clone()).or_else(|| self.tabs().selected_page());
         let Some(doc) = page.and_then(|page| self.doc_for_page(&page)) else {
             return;
@@ -179,25 +180,40 @@ impl App {
         let saved = match &doc {
             Doc::Notebook(tab) => self.flush_model(tab),
             Doc::Diagram(tab) => self.flush_model(tab),
+            Doc::Text(tab) => self.flush_tab(tab),
             _ => Ok(()),
         };
         if let Err(e) = saved {
             return self.cannot("save", e);
         }
-        self.reopen_as_text(&doc.key(), doc.page());
+        self.reopen_in_place(&doc.key(), doc.page(), doc.tab().is_none());
     }
 
-    /// Close `page` and open `key` as text in its place, as a preview where that was one.
-    pub(crate) fn reopen_as_text(self: &Rc<Self>, key: &str, page: &adw::TabPage) {
-        let how = match self.pane_of(page).and_then(|pane| pane.preview()) {
+    /// Close `page` and open `key` in its place, as text where `as_text` says and otherwise as
+    /// its name or its bytes make it: in its pane at its place in the bar, as a preview or pinned
+    /// where it was one, as a rename to another kind does (`App::reopen_renamed`).
+    pub(crate) fn reopen_in_place(self: &Rc<Self>, key: &str, page: &adw::TabPage, as_text: bool) {
+        let Some(pane) = self.pane_of(page) else {
+            return;
+        };
+        let at = pane.tabs.page_position(page);
+        let how = match pane.preview() {
+            _ if self.is_pinned(page) => Opened::Pinned,
             Some(preview) if preview == *page => Opened::Preview,
             _ => Opened::Kept,
         };
-        self.select_survivor(page);
+        // Out of the documents first, or the open would find it open; out of the bar last, or a
+        // pane holding it alone would close with it.
         self.forget_page(page);
-        self.close_page(page);
-        self.pending.as_text(key);
+        self.pending.place(key, &pane);
+        if as_text {
+            self.pending.as_text(key);
+        }
         self.open_as(key, how);
+        if let Some(new) = self.doc_for(key) {
+            pane.tabs.reorder_page(new.page(), at);
+        }
+        self.close_page(page);
     }
 
     /// Read a held tab's file again, after its read failed: its Retry, its file opened again, or
@@ -519,21 +535,33 @@ impl App {
             }
             return;
         }
-        self.adopt_text_tab(key, text, flavour, how);
+        // What the file opens as when its text is not asked for, which the way back and the
+        // session go by.
+        let drawn = match doc::kind_of(key) {
+            _ if !as_text => None,
+            kind @ (Kind::Image | Kind::Diagram | Kind::Notebook) => Some(kind),
+            _ if doc::host_file_path(key).is_some() => None,
+            _ if accent_core::path::holds_diagram(key, &text.text) => Some(Kind::Diagram),
+            _ if accent_core::path::holds_notebook(key, &text.text) => Some(Kind::Notebook),
+            _ => None,
+        };
+        self.adopt_text_tab(key, text, flavour, drawn, how);
     }
 
-    /// A text tab of `text`, read into its held tab and wired into the window; `None` once that
-    /// tab has been closed.
+    /// A text tab of `text`, read into its held tab and wired into the window, showing what its
+    /// file is `drawn` as where Open as Text asked for it; `None` once that tab has been closed.
     pub(crate) fn adopt_text_tab(
         self: &Rc<Self>,
         key: &str,
         text: accent_core::fs::Text,
         flavour: Flavour,
+        drawn: Option<Kind>,
         how: Opened,
     ) -> Option<Rc<Tab>> {
         let held = self.take_held(key)?;
         let prefs = self.prefs();
         let tab = editor::open(&self.root(), key, text, flavour, &held, &prefs);
+        tab.drawn_as.set(drawn);
         self.watch_bibliography(&tab);
         self.adopt(tab.clone(), how);
         self.sync_conflict_banner(key, None);
@@ -1689,13 +1717,20 @@ pub(crate) fn text_flavour(key: &str) -> Option<Flavour> {
     }
 }
 
-/// Whether `doc` is drawn from text it can show instead (Open as Text): a notebook, a diagram or
-/// an SVG.
-pub(crate) fn has_text_form(doc: &Doc) -> bool {
+/// The command that shows `doc` the other way in its place: Open as Text on a notebook, a
+/// diagram or an SVG, and on the text tab of one Open as Image, Open as Diagram or Open as
+/// Notebook (`Tab::drawn_as`).
+pub(crate) fn other_way(doc: &Doc) -> Option<&'static str> {
     match doc {
-        Doc::Notebook(_) | Doc::Diagram(_) => true,
-        Doc::Image(image) => look::svg(Path::new(&image.key())),
-        _ => false,
+        Doc::Notebook(_) | Doc::Diagram(_) => Some("win.open-as-text"),
+        Doc::Image(image) if look::svg(Path::new(&image.key())) => Some("win.open-as-text"),
+        Doc::Text(tab) => match tab.drawn_as.get()? {
+            Kind::Image => Some("win.open-as-image"),
+            Kind::Diagram => Some("win.open-as-diagram"),
+            Kind::Notebook => Some("win.open-as-notebook"),
+            Kind::Note | Kind::Text | Kind::Pdf => None,
+        },
+        _ => None,
     }
 }
 

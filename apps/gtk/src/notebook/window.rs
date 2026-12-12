@@ -36,7 +36,7 @@ impl App {
             match read {
                 Ok(nb) => app.adopt_notebook(&key, nb, text, how),
                 Err(e) => {
-                    if let Some(tab) = app.adopt_text_tab(&key, text, flavour, how) {
+                    if let Some(tab) = app.adopt_text_tab(&key, text, flavour, None, how) {
                         tab.show_unread(&e.to_string());
                     }
                 }

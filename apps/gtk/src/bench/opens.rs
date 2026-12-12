@@ -14,8 +14,14 @@ use super::*;
 /// open, and of a plain `.py` a search hit opens, and `once` says
 /// whether they still stand after it: they go with the open they were asked of, so a notebook
 /// that could not be read when Open as Text asked opens as a notebook next time. Then the command
-/// Open as Text on an SVG and a diagram. Writes its files into the vault root.
+/// Open as Text on an SVG as a preview, a pinned diagram, an `.xml` diagram and a marimo `.py`,
+/// each in its tab's place, the commands it offers before and after, and whether the session keeps
+/// it as text; the SVG and the diagram taken back to what they are, and Reload Window putting back
+/// the other two as text ([`restored`]). Writes its files into the vault root.
 pub(super) fn bench_opens(app: &Rc<App>) {
+    if RELOADED.replace(true) {
+        return restored(app.clone());
+    }
     let app = app.clone();
     glib::spawn_future_local(async move {
         let root = app.root();
@@ -32,6 +38,7 @@ pub(super) fn bench_opens(app: &Rc<App>) {
                 "opens-figure.svg",
                 b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"/>",
             )
+            && write("opens-marimo.py", MARIMO)
             && std::fs::create_dir(root.join("opens-unread.ipynb")).is_ok();
         if !wrote {
             println!("bench opens wrote=false");
@@ -125,19 +132,55 @@ pub(super) fn bench_opens(app: &Rc<App>) {
         until("opens", "as_text_next", 5000, || read_in(&app, notebook)).await;
         let tab = super::terminal_editor::kind_of(&app, notebook);
         println!("bench opens as_text_next tab={tab}");
-        // Open as Text on an SVG and a diagram in front: a text tab in its place, which the
-        // session remembers.
-        for rel in ["opens-figure.svg", "opens-flow.drawio"] {
-            app.open_path(rel);
+        // Open as Text on each in front: a text tab in its place, which the session remembers,
+        // and the way back, taken for the SVG, a preview, and the diagram, pinned. A plain `.py`
+        // offers neither.
+        app.open_path(py);
+        println!("bench opens plain offers={:?}", offers(&app));
+        for (rel, back) in [
+            ("opens-figure.svg", Some("win.open-as-image")),
+            ("opens-flow.drawio", Some("win.open-as-diagram")),
+            ("opens-diagram.xml", None),
+            ("opens-marimo.py", None),
+        ] {
+            match rel {
+                "opens-figure.svg" => app.open_preview(rel),
+                _ => app.open_path(rel),
+            }
             until("opens", rel, 5000, || read_in(&app, rel)).await;
+            if let Some(doc) = app.doc_for(rel).filter(|_| rel == "opens-flow.drawio") {
+                app.set_pinned(doc.page(), true);
+            }
             let from = super::terminal_editor::kind_of(&app, rel);
+            let (before, was) = (offers(&app), at(&app, rel));
             let _ = WidgetExt::activate_action(&app.window, "win.open-as-text", None);
             until("opens", "open_as_text", 5000, || {
                 matches!(app.doc_for(rel), Some(Doc::Text(_)))
             })
             .await;
-            let kept = app.current_session().as_text.iter().any(|key| key == rel);
-            println!("bench opens open_as_text {rel} from={from} kept={kept}");
+            println!(
+                "bench opens open_as_text {rel} from={from} tab={} kept={} in_place={} offers={before:?}->{:?}",
+                how(&app, rel),
+                kept(&app, rel),
+                at(&app, rel) == was,
+                offers(&app)
+            );
+            let Some(back) = back else { continue };
+            let _ = WidgetExt::activate_action(&app.window, back, None);
+            until("opens", back, 5000, || {
+                !matches!(
+                    app.doc_for(rel),
+                    None | Some(Doc::Text(_) | Doc::Loading(_))
+                )
+            })
+            .await;
+            println!(
+                "bench opens back {rel} to={} tab={} kept={} in_place={}",
+                super::terminal_editor::kind_of(&app, rel),
+                how(&app, rel),
+                kept(&app, rel),
+                at(&app, rel) == was
+            );
         }
         let unread = root.join("opens-unread.md");
         let _ = std::fs::remove_dir(&unread).and_then(|()| std::fs::write(&unread, "# Read\n"));
@@ -147,8 +190,79 @@ pub(super) fn bench_opens(app: &Rc<App>) {
         })
         .await;
         println!("bench opens readable {}", landed(&app, "opens-unread.md"));
+        let _ = WidgetExt::activate_action(&app.window, "win.reload-window", None);
+    });
+}
+
+/// A marimo notebook, which only its bytes tell from a plain `.py`.
+const MARIMO: &[u8] =
+    b"import marimo\napp = marimo.App()\n\n\n@app.cell\ndef _():\n    x = 1\n    return\n";
+
+thread_local! {
+    /// Whether this process has reloaded its window, so the one that comes back looks at what
+    /// the session put back.
+    static RELOADED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The window Reload Window brought back: the `.xml` diagram and the marimo `.py` as text, the
+/// SVG and the diagram as what they are.
+fn restored(app: Rc<App>) {
+    glib::spawn_future_local(async move {
+        until("opens", "restored", 30_000, || app.restored.get()).await;
+        let rels = [
+            "opens-figure.svg",
+            "opens-flow.drawio",
+            "opens-diagram.xml",
+            "opens-marimo.py",
+        ];
+        let all_in = || rels.iter().all(|rel| read_in(&app, rel));
+        until("opens", "restored landed", 10_000, all_in).await;
+        let kinds: Vec<String> = rels
+            .iter()
+            .map(|rel| format!("{rel}={}", super::terminal_editor::kind_of(&app, rel)))
+            .collect();
+        println!("bench opens restored {}", kinds.join(" "));
         bench_quit(&app);
     });
+}
+
+/// Which of Open as Text and the commands back from it apply to the tab in front.
+fn offers(app: &Rc<App>) -> Vec<&'static str> {
+    let actions = [
+        "open-as-text",
+        "open-as-image",
+        "open-as-diagram",
+        "open-as-notebook",
+    ];
+    let enabled =
+        |name: &&str| (app.window.lookup_action(name)).is_some_and(|action| action.is_enabled());
+    actions.into_iter().filter(enabled).collect()
+}
+
+/// Whether the session keeps `rel` as text.
+fn kept(app: &Rc<App>, rel: &str) -> bool {
+    app.current_session().as_text.iter().any(|key| key == rel)
+}
+
+/// Whether `rel`'s tab is pinned, its pane's preview or neither.
+fn how(app: &Rc<App>, rel: &str) -> &'static str {
+    let Some(doc) = app.doc_for(rel) else {
+        return "none";
+    };
+    let preview = app.pane_of(doc.page()).and_then(|pane| pane.preview());
+    if app.is_pinned(doc.page()) {
+        "pinned"
+    } else if preview.as_ref() == Some(doc.page()) {
+        "preview"
+    } else {
+        "kept"
+    }
+}
+
+/// Where `rel`'s tab is in its pane's bar.
+fn at(app: &Rc<App>, rel: &str) -> Option<i32> {
+    let doc = app.doc_for(rel)?;
+    Some(app.pane_of(doc.page())?.tabs.page_position(doc.page()))
 }
 
 /// Whether `rel`'s document is in its tab, its read landed.

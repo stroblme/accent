@@ -345,6 +345,9 @@ pub struct Tab {
     alerts: RefCell<Vec<Alert>>,
     /// Why the notebook this tab holds did not read as one ([`Alert::Unread`]).
     unread: RefCell<Option<String>>,
+    /// What its file opens as, which Open as Text showed as this text instead: what Open as
+    /// Image, Diagram or Notebook shows it as again, and what the session keeps it as text over.
+    pub(crate) drawn_as: Cell<Option<crate::doc::Kind>>,
     /// The find bar's query over the editor, and where it matches.
     pub find: Rc<Finder>,
     /// A muted tag for other occurrences of the selection, below find highlighting.

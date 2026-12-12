@@ -97,11 +97,6 @@ impl Tab {
         self.show_alert(Alert::Unread);
     }
 
-    /// Whether this tab holds a notebook that did not read as one.
-    pub fn unread(&self) -> bool {
-        self.unread.borrow().is_some()
-    }
-
     /// What the visible banner is asking for, for the handler of its button.
     pub fn alert(&self) -> Option<Alert> {
         banner_alert(&self.alerts.borrow())

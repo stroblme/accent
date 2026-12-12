@@ -266,6 +266,7 @@ fn assemble(
         save: body.save,
         alerts: RefCell::new(Vec::new()),
         unread: RefCell::default(),
+        drawn_as: Cell::new(None),
         find,
         occurrence_tag,
         occurrence_query: RefCell::new(None),

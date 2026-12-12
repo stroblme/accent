@@ -189,12 +189,11 @@ pub fn wire_pane(app: &Rc<App>, pane: &Rc<Pane>) {
                     movable: doc.as_ref().is_some_and(|doc| shell::movable(&app, doc)),
                     pinned: page.is_some_and(|page| app.is_pinned(page)),
                     view: match &doc {
-                        Some(doc) if open::has_text_form(doc) => Some("win.open-as-text"),
                         Some(Doc::Terminal(t)) if t.edits().is_some() => Some("win.open-in-accent"),
                         Some(Doc::Diff(d)) if d.changes_shown().is_some() => {
                             Some("win.diff-show-changes")
                         }
-                        _ => None,
+                        doc => doc.as_ref().and_then(open::other_way),
                     },
                     file: tab_file(&app, doc),
                 };

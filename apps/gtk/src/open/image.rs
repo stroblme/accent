@@ -217,7 +217,7 @@ impl App {
     /// text tab in the image tab's place, as a preview where that was one, and a toast says why.
     fn open_html_svg(self: &Rc<Self>, image: &doc::Viewer) {
         let key = image.key();
-        self.reopen_as_text(&key, &image.page);
+        self.reopen_in_place(&key, &image.page, true);
         let name = doc::file_name(&key);
         self.toast(&format!(
             "{name} holds HTML, which Accent does not draw, so it opened as text"

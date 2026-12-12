@@ -1142,7 +1142,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Any other change, a note becoming code or a text becoming a PDF, opens the file anew in the tab's place, a text tab's caret going along and its undo starting over.
   A shell, a comparison, a note's preview, the graph and a file that would not open keep an icon of their own, and a terminal editor's tab is its file's (Terminal).
 - **Open as Text** shows a notebook, a diagram or an SVG as the text it is drawn from, in a text tab in its place with its edits written first (user request 2026-12-10).
-  The session remembers that tab as text, and closing it and opening the file again shows the file as its kind again.
+  Its place is its pane and its spot in the bar, kept as a preview or pinned where it was one, and Open as Image, Open as Diagram or Open as Notebook on that text tab shows the file as its kind again in the same way.
+  The session remembers the tab as text, an `.xml` diagram's and a marimo notebook's as well, and closing it and opening the file again shows the file as its kind again.
   A note, an org file and a table open as text already, and a raster image or a PDF has no text to show, so the command is offered on neither.
 - A pane is split from the tab or tree menu, `win.split-*`, or by dropping a tab or a tree row on one of its four edges.
   A tab dropped on the middle of another pane moves to the end of its bar, taking the keyboard.
@@ -1903,7 +1904,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A kernel that ends on its own says so ("The kernel ended: <why>", its last words), and a link that drops ends it in the window; the cells it ran or held keep what they had.
 - A marimo notebook is not run — its cells are a reactive program marimo runs itself — nor a notebook outside a vault, nor a presented one: the run commands say why.
 - In the Flatpak a local vault's kernel is the host's, through `flatpak-spawn --host --watch-bus` with the user's login `PATH` as a language server's (Language servers), as a shell is; its sockets are in `$XDG_RUNTIME_DIR/app/<id>`, the one folder the sandbox and the host share, and a venv's `python`, a link into the host's `/usr`, is found by its link.
-- A file that does not read as a notebook opens as text, its banner saying why; Open as Text on a notebook's tab menu shows its file as text (Tabs).
+- A file that does not read as a notebook opens as text, its banner saying why; Open as Text on a notebook's tab menu shows its file as text, and Open as Notebook there shows it as a notebook again (Tabs).
 
 ### Graph
 
@@ -2243,7 +2244,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A remote vault has no trash, so there Move to Trash is Delete… on every file menu and in the palette, and asks before it deletes (user decision 2026-11-03).
   Each item is a `fileops` action on the file's path, one group on the window, and takes its label from the palette's command where there is one, so the two cannot disagree.
   The tree's own commands are palette entries too (Principle 3), each named there by what it acts on, which a menu item leaves to its row: Cut File, Reload Folder (Keyboard, Files).
-- **A tab's menu leads with Split ▸ and Move Tab ▸**, each side an item of its submenu, then Move to New Window and Pin Tab or Unpin Tab, then the document's own view (Open as Text, a terminal editor's Open in Accent's Editor, a commit's file's Show Changes), then the file part with Reveal in Sidebar after Show in Files.
+- **A tab's menu leads with Split ▸ and Move Tab ▸**, each side an item of its submenu, then Move to New Window and Pin Tab or Unpin Tab, then the document's own view (Open as Text and the command back from it, a terminal editor's Open in Accent's Editor, a commit's file's Show Changes), then the file part with Reveal in Sidebar after Show in Files.
   A preview tab's file part is its note's, a terminal editor's is its file's, and a shell or a comparison has no file part at all.
 - A file's row in the Files tree offers Open in Accent's Editor under Open while a terminal editor is picked (Terminal).
   A file from outside the vault has Copy Name, Copy Absolute Path, Show in Files and its prints, which are the window's own commands, and nothing the vault does to its files.
@@ -2851,7 +2852,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 
 ### Tab menu
 
-- Copy Name, Copy Relative Path, Copy Absolute Path, Show in Files, Reveal in Sidebar, Move to New Window, Pin Tab and Unpin Tab, Open as Text and a terminal editor's Open in Accent's Editor, all unbound: what a tab's menu offers, from the palette on the active tab.
+- Copy Name, Copy Relative Path, Copy Absolute Path, Show in Files, Reveal in Sidebar, Move to New Window, Pin Tab and Unpin Tab, Open as Text with Open as Image, Open as Diagram and Open as Notebook, and a terminal editor's Open in Accent's Editor, all unbound: what a tab's menu offers, from the palette on the active tab.
 
 ### Tabs and panes
 

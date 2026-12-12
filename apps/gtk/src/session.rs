@@ -496,14 +496,8 @@ impl App {
                 .docs
                 .borrow()
                 .iter()
-                .filter_map(|d| d.tab().filter(|tab| !tab.unread()))
+                .filter_map(|d| d.tab().filter(|tab| tab.drawn_as.get().is_some()))
                 .map(|tab| tab.rel())
-                .filter(|key| {
-                    matches!(
-                        doc::kind_of(key),
-                        Kind::Image | Kind::Diagram | Kind::Notebook
-                    )
-                })
                 .collect(),
             web_images: {
                 let mut keys: Vec<String> = self.web_images.borrow().iter().cloned().collect();

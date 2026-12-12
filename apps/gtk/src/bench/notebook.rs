@@ -45,7 +45,7 @@ pub(super) fn bench_notebook(app: &Rc<App>, arg: &str) {
         lazy_drill(&app, &big).await;
         zoom_drill(&app, &big).await;
         present_drill(&app).await;
-        text_drill(&app, &ipynb).await;
+        text_drill(&app, &ipynb, &marimo).await;
         parity_drill(&app, &marimo).await;
         bench_quit(&app);
     });
@@ -802,8 +802,8 @@ pub(super) fn rss_mb() -> u64 {
 }
 
 /// A notebook that does not read as one opens as text, saying why; Open as Text shows any
-/// notebook's file.
-async fn text_drill(app: &Rc<App>, ipynb: &str) {
+/// notebook's file, and Open as Notebook shows it as one again, the marimo notebook's too.
+async fn text_drill(app: &Rc<App>, ipynb: &str, marimo: &str) {
     let broken = "Notebooks/broken.ipynb";
     let _ = std::fs::write(app.root().join(broken), "{\"cells\": [");
     glib::timeout_future(Duration::from_millis(1500)).await;
@@ -853,6 +853,30 @@ async fn text_drill(app: &Rc<App>, ipynb: &str) {
         u8::from(as_text),
         u8::from(selected)
     );
+    let ipynb = there_and_back(app, ipynb).await;
+    let marimo = there_and_back(app, marimo).await;
+    println!("bench notebook back ipynb={ipynb:?} marimo={marimo:?}");
+}
+
+/// `rel` shown as text, if it is not already, and as a notebook again by Open as Notebook:
+/// whether the session kept it as text, and whether it is a notebook again the session forgot.
+async fn there_and_back(app: &Rc<App>, rel: &str) -> (bool, bool) {
+    let shows = |text: bool| match app.doc_for(rel) {
+        Some(Doc::Text(_)) => text,
+        Some(Doc::Notebook(_)) => !text,
+        _ => false,
+    };
+    let kept = || app.current_session().as_text.iter().any(|key| key == rel);
+    app.open_path(rel);
+    until("notebook", "there", 5000, || shows(true) || shows(false)).await;
+    if shows(false) {
+        let _ = WidgetExt::activate_action(&app.window, "win.open-as-text", None);
+        until("notebook", "as text", 5000, || shows(true)).await;
+    }
+    let was = kept();
+    let _ = WidgetExt::activate_action(&app.window, "win.open-as-notebook", None);
+    until("notebook", "back", 5000, || shows(false)).await;
+    (was, shows(false) && !kept())
 }
 
 /// A picture of the window under `ACCENT_BENCH_NOTEBOOK_SHOT`, named after it with `-<what>`.

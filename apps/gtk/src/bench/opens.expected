@@ -7,6 +7,12 @@ bench opens again once=(false, false)
 bench opens hit tab=text once=(false, false)
 bench opens as_text said=[] once=(false, false)
 bench opens as_text_next tab=notebook
-bench opens open_as_text opens-figure.svg from=image kept=true
-bench opens open_as_text opens-flow.drawio from=diagram kept=true
+bench opens plain offers=[]
+bench opens open_as_text opens-figure.svg from=image tab=preview kept=true in_place=true offers=["open-as-text"]->["open-as-image"]
+bench opens back opens-figure.svg to=image tab=preview kept=false in_place=true
+bench opens open_as_text opens-flow.drawio from=diagram tab=pinned kept=true in_place=true offers=["open-as-text"]->["open-as-diagram"]
+bench opens back opens-flow.drawio to=diagram tab=pinned kept=false in_place=true
+bench opens open_as_text opens-diagram.xml from=diagram tab=kept kept=true in_place=true offers=["open-as-text"]->["open-as-diagram"]
+bench opens open_as_text opens-marimo.py from=notebook tab=kept kept=true in_place=true offers=["open-as-text"]->["open-as-notebook"]
 bench opens readable tabs=1 preview=Some(false)
+bench opens restored opens-figure.svg=image opens-flow.drawio=diagram opens-diagram.xml=text opens-marimo.py=text
