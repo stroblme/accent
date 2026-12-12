@@ -2,6 +2,8 @@ package io.github.stroblme.accent.ui
 
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -59,6 +61,10 @@ fun ImageScreen(model: VaultModel, image: OpenImage, chrome: Chrome) {
             modifier = Modifier.fillMaxSize().onTap(chrome),
             factory = { ctx ->
                 WebView(ctx).apply {
+                    // The screen's size, not AndroidView's default wrap_content: a WebView whose
+                    // height wraps its content lays the page out zero pixels tall, and the image,
+                    // at 100 % of that, is not drawn at all.
+                    layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
                     settings.javaScriptEnabled = false
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
