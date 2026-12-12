@@ -1173,10 +1173,16 @@ fn stop_and_resume_reach_the_hosts_worker_over_the_wire() {
         "the host's walk was not stopped"
     );
     w.client.call::<()>("resume_indexing", json!([])).unwrap();
-    assert!(
-        w.wait(|e| matches!(e, Event::Reconciled(s) if !s.stopped)),
-        "the host's walk did not finish after a resume"
-    );
+    // However long the walk takes, which on a tenth of a CPU is about 17 s: what fails is a walk
+    // that ends unfinished, or one that goes 10 s without saying how far it has got.
+    let finished = loop {
+        match w._events.recv_timeout(Duration::from_secs(10)) {
+            Ok(Event::Reconciled(s)) => break !s.stopped,
+            Ok(_) => {}
+            Err(_) => break false,
+        }
+    };
+    assert!(finished, "the host's walk did not finish after a resume");
 }
 
 /// A program run without its debugger takes the host's checkout and venv, as a session would.
