@@ -239,6 +239,12 @@ private fun Rendered(
     // what a tap on one opens and a long press inverts. Written on the loading thread, read on the
     // main one.
     val images = remember { ConcurrentHashMap<String, OpenImage>() }
+
+    /**
+     * The file behind the image at [url]. One the views' shared cache answered was never asked
+     * for, as on a note come back to from its image, and is looked up as the page would have.
+     */
+    fun imageAt(url: String): OpenImage? = images[url] ?: accentFile(url)?.let { model.image(it) }
     // What the reader has typed into the find bar, and where in the page it got them: which match
     // of how many, straight off the view's own find listener. Reset every time the bar opens.
     var query by remember(open.finding) { mutableStateOf("") }
@@ -313,7 +319,7 @@ private fun Rendered(
                 chrome,
                 // Not an image inside a link: the WebView follows that one on the same tap.
                 claimed = { _ ->
-                    val image = view?.imageHit(HitTestResult.IMAGE_TYPE)?.let { images[it] }
+                    val image = view?.imageHit(HitTestResult.IMAGE_TYPE)?.let(::imageAt)
                     // Nor a link to a heading of this note, which the view follows on the same
                     // tap: a jump brings the bar up rather than putting it away.
                     val link = view?.imageHit(HitTestResult.SRC_ANCHOR_TYPE)
@@ -398,7 +404,7 @@ private fun Rendered(
                     // whose long press is the selection.
                     setOnLongClickListener {
                         val hit = imageHit(HitTestResult.IMAGE_TYPE, HitTestResult.SRC_IMAGE_ANCHOR_TYPE)
-                        val image = hit?.let { images[it] }?.takeUnless { it.animated }
+                        val image = hit?.let(::imageAt)?.takeUnless { it.animated }
                         image?.let { Inverted.toggle(it.path) } != null
                     }
                     setOnScrollChangeListener { _, _, y, _, was ->
