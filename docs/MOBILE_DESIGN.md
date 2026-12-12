@@ -24,7 +24,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   A file whose path is gone, or whose grant was taken back, is left out when the screen is built.
   A tap on a vault's file opens the vault and then the file as a tab in front of the ones the vault was left with, and a tap on another app's file opens it as one sent by that app, with Back returning here.
   When it cannot be opened the `Snackbar` says why, and the entry goes only once the file is gone from its path or its grant was taken back, so a provider that is offline keeps it.
-- A start from the launcher skips this screen for the vault used last, opened straight onto its tabs, and Close Vault comes back to it.
+- A start from the launcher skips this screen for the vault opened last, straight onto its tabs, even when it was closed before the app was left, and Close Vault comes back to it.
 - A pick leaves it on the next frame, for the vault's own screen reading "Opening vault…" over the indeterminate bar while the core is still opening the index; a folder that cannot be opened comes back here and says why in a `Snackbar`.
   A picker that stays put after a tap reads as a tap that was lost.
 
@@ -72,7 +72,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 ### Tabs
 
 - Every file opened from Browse becomes a tab of its own, a row of the tree, Search, Files or Tags as much as a note made there, and so does a file opened from the start screen's Recent files (user decision 2026-12-12).
-  What the document in front leads to takes its place instead, so a link, an image in a note, a highlight on a page or a row of Links opens there, and Back returns from it as before.
+  What the document in front leads to takes its place instead, whether a link, an image in a note, a highlight on a page or a row of Links, and Back from any but a link returns to it where the reader left it.
 - A file that a tab already holds brings that tab forward where it was left, the front going behind it, so no file is ever open twice.
 - The count of open tabs is a second segment of the Browse button, `Browse │ 3`, which opens the tabs over the document from the foot of the screen, as Browse comes up.
 - They are listed as plain rows, each by its file's whole name with its folder under it, the one in front at the foot in the accent and the others above it by when each was last used, as Files lists the recent files.
@@ -84,7 +84,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - A tab whose file a sync deleted or renamed goes once the rescan on the app's return finds it gone, and a tap on it before then closes it and says why in the `Snackbar`.
 - A vault keeps its tabs on the phone, each where the reader left it, so they are back whenever it opens.
   It holds 20 at most (`MAX_TABS`), and past them the tab used longest ago closes without a word (user decision 2026-12-12).
-- A PDF from another app keeps its own viewer outside the tabs, since it belongs to no vault.
+- A PDF from another app keeps its own viewer outside the tabs, since it belongs to no vault, and a tap on the launcher's icon leaves it for the vault, as that viewer has no way back of its own.
 
 ### Note
 

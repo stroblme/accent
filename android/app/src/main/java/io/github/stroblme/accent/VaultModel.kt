@@ -110,6 +110,7 @@ data class OpenPdf(
     val at: PdfPlace? = null,
     val finding: Boolean = false,
     val printing: Boolean = false,
+    override val back: Back? = null,
 ) : Doc
 
 /** Open image path and animation flag. Animated images cannot be recoloured or inverted. */
@@ -218,6 +219,25 @@ data class VaultState(
     /** A blank page in front, for a new tab, the document there kept as the tab used last. */
     fun blank(here: Back.File?): VaultState =
         copy(doc = null, tabs = (listOfNotNull(frontTab(here)) + tabs).take(MAX_TABS - 1))
+
+    /**
+     * [rel] could not be shown: no tab holds it any more, and Back from the front no longer tries
+     * to go to it, so the next Back gets past it.
+     */
+    fun lost(rel: String): VaultState {
+        val front = doc
+        val to = (front?.back as? Back.File)?.rel
+        return copy(
+            tabs = tabs.filter { it.rel != rel },
+            doc = when {
+                to != rel -> front
+                front is Open -> front.copy(back = null)
+                front is OpenPdf -> front.copy(back = null)
+                front is OpenImage -> front.copy(back = null)
+                else -> front
+            },
+        )
+    }
 
     /**
      * The document in front closed: back to the PDF the note was reached from, which no tab holds
@@ -845,16 +865,23 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         // What is in the buffer belongs to the note it was typed into, and the buffer is about to
         // hold another note's text: a write left pending across the swap would put these words in
         // that file.
-        leave {
-            // A tab holding the file comes forward as it was left, with its own way back, unless
-            // the open says where in the file to go.
-            val held = _state.value.tabs.find { it.rel == rel }
-                ?: return@leave show(rel, ticket, find, at, back, anchor = anchor, how = how)
-            if (find != null || at != null || anchor != null) {
-                show(rel, ticket, find, at, held.back, anchor = anchor, how = how)
-            } else {
-                show(rel, ticket, at = held.at, back = held.back, scroll = held.scroll, how = how)
-            }
+        leave { bring(rel, ticket, find, at, back, anchor, how) }
+    }
+
+    /**
+     * [show] [rel], a tab holding it coming forward as it was left, with its own way back, unless
+     * the open says where in the file to go.
+     */
+    private suspend fun bring(
+        rel: String, ticket: Int, find: String? = null, at: PdfPlace? = null, back: Back? = null,
+        anchor: String? = null, how: Arrival,
+    ) {
+        val held = _state.value.tabs.find { it.rel == rel }
+            ?: return show(rel, ticket, find, at, back, anchor = anchor, how = how)
+        if (find != null || at != null || anchor != null) {
+            show(rel, ticket, find, at, held.back, anchor = anchor, how = how)
+        } else {
+            show(rel, ticket, at = held.at, back = held.back, scroll = held.scroll, how = how)
         }
     }
 
@@ -879,7 +906,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         val read = withContext(Dispatchers.IO) {
             runCatching {
                 when {
-                    pdf -> OpenPdf(rel, v.pathOf(rel), at)
+                    pdf -> OpenPdf(rel, v.pathOf(rel), at, back = back)
                     image -> imageAt(rel, v.pathOf(rel)).copy(back = back)
                     else -> v.read(rel).let {
                         // Without them the note still opens; the banner waits for the next look.
@@ -901,7 +928,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         if (!current()) return
         val doc = read.getOrElse {
             // A tab that cannot be shown goes, so Back gets past it to the next. The front stays.
-            retab { s -> s.copy(tabs = s.tabs.filter { t -> t.rel != rel }) }
+            retab { s -> s.lost(rel) }
             if (!withContext(Dispatchers.IO) { v.exists(rel) }) {
                 return said("\"${rel.substringAfterLast('/')}\" is no longer in this vault")
             }
@@ -943,7 +970,11 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                 // [leave] again would ask again about edits the reader has just chosen to drop.
                 is Back.File ->
                     show(to.rel, ticket, at = to.at, scroll = to.scroll, how = Arrival.Closing)
-                is Back.Pdf -> if (shown.holds(ticket)) retab { it.closed() }
+                is Back.Pdf -> if (shown.holds(ticket)) {
+                    _state.update { it.closed() }
+                    here = Back.File(to.pdf.rel, to.pdf.at)
+                    keepTabs()
+                }
                 null -> closeFront(ticket)
             }
         }
@@ -959,11 +990,8 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     private suspend fun closeFront(ticket: Int) {
         val next = _state.value.tabs.firstOrNull()
         when {
-            next != null -> show(
-                next.rel, ticket, at = next.at, back = next.back, scroll = next.scroll,
-                how = Arrival.Closing,
-            )
-            shown.holds(ticket) -> retab { it.copy(doc = null) }
+            next != null -> bring(next.rel, ticket, how = Arrival.Closing)
+            shown.holds(ticket) -> blanked { it.copy(doc = null) }
         }
     }
 
@@ -973,19 +1001,28 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     /** Close every tab, the front's edits written first. */
     fun closeAll() {
         val ticket = shown.next()
-        leave { if (shown.holds(ticket)) retab { it.copy(doc = null, tabs = emptyList()) } }
+        leave { if (shown.holds(ticket)) blanked { it.copy(doc = null, tabs = emptyList()) } }
     }
 
     /** A blank page in front for a file Browse opens next, the front's edits written first. */
     fun newTab() {
         val ticket = shown.next()
-        leave { if (shown.holds(ticket)) retab { it.blank(here) } }
+        leave { if (shown.holds(ticket)) blanked { it.blank(here) } }
     }
 
     /** Change the front or the tabs with [f], and write them down for the next start ([keepTabs]). */
     private fun retab(f: (VaultState) -> VaultState) {
         _state.update(f)
         keepTabs()
+    }
+
+    /**
+     * [retab] for a blank page in front, which nobody is reading: a file opened next starts where
+     * it opens, not where it was read before.
+     */
+    private fun blanked(f: (VaultState) -> VaultState) {
+        retab(f)
+        here = null
     }
 
     /**
@@ -1258,7 +1295,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     private suspend fun makeNote(v: Vault, rel: String, ticket: Int) {
         val made = withContext(Dispatchers.IO) { runCatching { v.createNote(rel, null) } }
         if (!shown.holds(ticket) || vault !== v) return
-        made.onSuccess { leave { show(rel, ticket, how = Arrival.Tab) } }
+        made.onSuccess { leave { bring(rel, ticket, how = Arrival.Tab) } }
             .onFailure { fail("Cannot create this note", it) }
     }
 
@@ -1278,7 +1315,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
             made.onSuccess { rel ->
                 // The file changed since the list was read; nothing was made.
                 if (rel == null) return@onSuccess said("This template has no destination")
-                leave { show(rel, ticket, how = Arrival.Tab) }
+                leave { bring(rel, ticket, how = Arrival.Tab) }
             }.onFailure { fail("Cannot create this note", it) }
         }
     }
@@ -1293,7 +1330,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val exists = withContext(Dispatchers.IO) { v.exists(rel) }
             if (!shown.holds(ticket) || vault !== v) return@launch
-            if (exists) leave { show(rel, ticket, how = Arrival.Tab) } else makeNote(v, rel, ticket)
+            if (exists) leave { bring(rel, ticket, how = Arrival.Tab) } else makeNote(v, rel, ticket)
         }
     }
 

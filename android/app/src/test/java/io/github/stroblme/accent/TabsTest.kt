@@ -73,6 +73,16 @@ class TabsTest {
     }
 
     @Test
+    fun `a file that cannot be shown leaves no tab and no way back to it`() {
+        val note = Open("a.md", back = Back.File(c.rel, scroll = 80))
+        val state = VaultState(doc = note, tabs = listOf(b, c)).lost(c.rel)
+        assertEquals(listOf(b), state.tabs)
+        assertNull("the next Back closes the tab", state.doc?.back)
+        val other = VaultState(doc = note, tabs = listOf(b, c)).lost(b.rel)
+        assertEquals("a way back elsewhere stays", note, other.doc)
+    }
+
+    @Test
     fun `tabs are written down and read back`() {
         val selected = b.copy(at = b.at?.copy(selection = listOf(1u, 2u)))
         val tabs = listOf(a, selected, c.copy(back = Back.File("x.md")))
