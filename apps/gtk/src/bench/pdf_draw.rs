@@ -118,6 +118,7 @@ pub(super) fn bench_ring_panes(app: &Rc<App>) {
             app.reveal_page(&a.page);
             glib::timeout_future(Duration::from_millis(300)).await;
             let pressed = press(&app, &b_ring, label).await;
+            landed(&app, &b.page, case).await;
             println!(
                 "bench ring panes pdfs {case} {label} pressed={pressed} a={:?} b={:?} {}",
                 a.mode(),
@@ -149,6 +150,7 @@ pub(super) fn bench_ring_panes(app: &Rc<App>) {
         glib::timeout_future(Duration::from_millis(300)).await;
         println!("bench ring panes diagram held {}", greyed(&d_ring));
         let pressed = press(&app, &d_ring, "Delete Selection").await;
+        landed(&app, &d.page, "Delete Selection").await;
         println!(
             "bench ring panes diagram Delete Selection pressed={pressed} a={:?} deleted={} {}",
             a.mode(),
@@ -159,6 +161,7 @@ pub(super) fn bench_ring_panes(app: &Rc<App>) {
         glib::timeout_future(Duration::from_millis(300)).await;
         println!("bench ring panes diagram {}", greyed(&d_ring));
         let pressed = press(&app, &d_ring, "Add Rectangle").await;
+        landed(&app, &d.page, "Add Rectangle").await;
         println!(
             "bench ring panes diagram Add Rectangle pressed={pressed} a={:?} tool={:?} {}",
             a.mode(),
@@ -167,17 +170,20 @@ pub(super) fn bench_ring_panes(app: &Rc<App>) {
         );
         println!("bench ring panes beside diagram {}", greyed(&a_ring));
         let pressed = press(&app, &a_ring, "Highlighter").await;
+        landed(&app, &a.page, "Highlighter").await;
         println!(
             "bench ring panes beside diagram Highlighter pressed={pressed} a={:?} tool={:?} {}",
             a.mode(),
             d.tool(),
             active(&app, &a.page)
         );
-        // Each in a pane of its own, A's the active one, put back by Reload Window.
+        // Each in a pane of its own, A's the active one, put back by Reload Window. The split
+        // hands its pane the keyboard from an idle, which would take that pane back to the front
+        // if it came after A's reveal below.
         if let Some(right) = app.pane_of(&d.page) {
             app.split_page(&right, Side::Right, &d.page);
         }
-        glib::timeout_future(Duration::from_millis(500)).await;
+        landed(&app, &d.page, "split").await;
         for page in [&a.page, &b.page, &d.page] {
             app.promote(page);
         }
@@ -260,15 +266,26 @@ pub(super) async fn press(app: &Rc<App>, ring: &gtk::Widget, label: &str) -> boo
     true
 }
 
-/// Whether the pane holding `page` is the active one and has the keyboard.
+/// [`holds`] as the drill prints it.
 fn active(app: &Rc<App>, page: &adw::TabPage) -> String {
+    let (active, keyboard) = holds(app, page);
+    format!("active={active} keyboard={keyboard}")
+}
+
+/// Whether the pane holding `page` is the active one, and whether it has the keyboard.
+fn holds(app: &Rc<App>, page: &adw::TabPage) -> (bool, bool) {
     let pane = app.pane_of(page);
     let on = |p: Option<Rc<Pane>>| p.zip(pane.as_ref()).is_some_and(|(p, q)| Rc::ptr_eq(&p, q));
-    format!(
-        "active={} keyboard={}",
-        on(Some(app.pane())),
-        on(app.keyboard_pane())
-    )
+    (on(Some(app.pane())), on(app.keyboard_pane()))
+}
+
+/// Until the pane holding `page` is the active one with the keyboard: a press or a split hands it
+/// the keyboard from idles, which a loaded main loop comes round to hundreds of ms late.
+async fn landed(app: &Rc<App>, page: &adw::TabPage, what: &str) {
+    until("ring panes", what, 10_000, || {
+        holds(app, page) == (true, true)
+    })
+    .await;
 }
 
 /// The pen drawing 24 strokes on `rel` through XTEST, a motion every 10 ms, while the PDF text pass
