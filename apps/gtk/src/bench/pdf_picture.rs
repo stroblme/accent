@@ -463,10 +463,20 @@ async fn timed(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, path: &std::path::Path) 
     .flatten()
     .unwrap_or_default();
     let ((over, over_cpu), (clear, _)) = tile;
+    // That copy pasted back: the longest the main loop is held until it is on the page.
+    quiet().await;
+    let placed = filed(path).len();
+    let beat = super::native::Beat::start();
+    let _ = WidgetExt::activate_action(&app.window, "win.pdf-paste", None);
+    pdf.flush();
+    written(app).await;
+    let (paste_hold, _) = beat.stop();
+    let pasted = filed(path).len() > placed;
     println!(
         "bench picture render jpeg=4000x3000 jpeg_mb={megabytes:.1} dct_images={dct} \
          redraw_cpu_ms={with:.0} without_ms={without:.0} tile_ms={over:.0} \
-         tile_cpu_ms={over_cpu:.0} clear_tile_ms={clear:.0} copied={copied} copy_hold_ms={copy_hold:.0}"
+         tile_cpu_ms={over_cpu:.0} clear_tile_ms={clear:.0} copied={copied} copy_hold_ms={copy_hold:.0} \
+         pasted={pasted} paste_hold_ms={paste_hold:.0}"
     );
 }
 

@@ -181,14 +181,23 @@ impl PdfTab {
                 let Some(json) = read(&clipboard, MIME).await else {
                     return;
                 };
-                let clips: Vec<Clip> = match serde_json::from_slice(&json) {
-                    Ok(clips) => clips,
-                    Err(e) => return tracing::warn!("the clipboard's drawing does not read: {e}"),
+                // Read on a worker: a picture's is megabytes of base64, and a 4.3 MB JPEG's 5.8 MB
+                // took 17 to 23 ms to read and hash (2026-12-12).
+                let parse = move || {
+                    let clips: Vec<Clip> = serde_json::from_slice(&json)?;
+                    Ok::<_, serde_json::Error>((clips, hash(&json)))
+                };
+                let (clips, key) = match crate::work::off_thread("read the drawing", parse).await {
+                    Some(Ok(read)) => read,
+                    Some(Err(e)) => {
+                        return tracing::warn!("the clipboard's drawing does not read: {e}");
+                    }
+                    None => return,
                 };
                 if let Some(tab) = tab.upgrade()
                     && !clips.is_empty()
                 {
-                    tab.land(clips, &json, page);
+                    tab.land(clips, key, page);
                 }
                 return;
             }
@@ -208,10 +217,10 @@ impl PdfTab {
         });
     }
 
-    /// Where `clips`, `json` on the clipboard, go: see [`PdfTab::paste`].
-    fn land(&self, clips: Vec<Clip>, json: &[u8], page: Option<usize>) {
+    /// Where `clips`, the copy `key` on the clipboard, go: see [`PdfTab::paste`].
+    fn land(&self, clips: Vec<Clip>, key: u64, page: Option<usize>) {
         let page = page.unwrap_or_else(|| self.current_page());
-        let d = self.step(hash(json));
+        let d = self.step(key);
         let size = self.page_size(page).unwrap_or((f32::MAX, f32::MAX));
         let m = clamp_move(bounds_of(&clips), [1.0, 0.0, 0.0, 1.0, d, d], size);
         self.paste_clips(page, clips, m);
