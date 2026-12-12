@@ -29,7 +29,7 @@ pub use crate::page_edit::PageEdit;
 pub use accent_pdf::{Form, Ref};
 pub use annot::{LinkHighlights, highlight_quads, link_annotations};
 pub use clip::Clip;
-pub use doc::{A4, PdfDoc, blank_pdf};
+pub use doc::{A4, PdfDoc, TexPage, blank_pdf};
 pub use form::{Da, FieldAction, FieldKind, FieldValue, Filled, FormField, Reset};
 pub use ink::{
     Drawn, IDENTITY, Matrix, apply, catmull_rom, cut, hit, invert, lassoed, rotation, swept, then,

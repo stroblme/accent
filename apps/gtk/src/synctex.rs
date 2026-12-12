@@ -114,8 +114,10 @@ impl App {
         let (Some(file), Some((page, x, y))) = (self.synctex_of(&pdf), pdf.source_point()) else {
             return;
         };
+        let answer = pdf.tex_page(page);
         let app = Rc::downgrade(self);
         glib::spawn_future_local(async move {
+            let tex = work::off_thread("SyncTeX", move || answer.recv().ok()).await;
             let synctex = match read(file).await {
                 Ok(synctex) => synctex,
                 Err(why) => {
@@ -125,7 +127,10 @@ impl App {
                     return;
                 }
             };
-            let hit = work::off_thread("SyncTeX", move || synctex.edit(page, x, y)).await;
+            let hit = match tex.flatten().map(|tex| tex.tex((x, y))) {
+                Some((x, y)) => work::off_thread("SyncTeX", move || synctex.edit(page, x, y)).await,
+                None => None,
+            };
             let Some(app) = app.upgrade() else {
                 return;
             };
@@ -192,13 +197,8 @@ impl App {
             app.mark();
             app.open_as(&key, Opened::Preview);
             if let Some(Doc::Pdf(pdf)) = app.doc_for(&key) {
-                let rect = accent_core::pdf::Rect {
-                    left: spot.left,
-                    top: spot.top,
-                    right: spot.right,
-                    bottom: spot.bottom,
-                };
-                pdf.show_spot(spot.page, rect);
+                let corners = [(spot.left, spot.top), (spot.right, spot.bottom)];
+                pdf.show_tex(spot.page, corners);
             }
         });
     }

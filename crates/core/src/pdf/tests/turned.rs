@@ -203,6 +203,34 @@ fn a_note_that_does_not_turn_answers_where_pdfium_draws_it() {
     }
 }
 
+/// SyncTeX's point for where "Hello" starts, 250 250 of the page's space, taken from the top
+/// left of the `/MediaBox` as TeX sets a page, is where pdfium draws its baseline begin on the
+/// page as it is shown, and that point is SyncTeX's again.
+#[test]
+fn synctex_points_go_through_the_media_box_onto_the_page_as_shown() {
+    for (rotate, crop) in TURNS {
+        let case = format!("/Rotate {rotate} crop={crop}");
+        let Some((_dir, doc)) = open_pdf(&turned(rotate, crop, true, &[], &[])) else {
+            return;
+        };
+        let [left, _, _, top] = if crop {
+            [0.0, 0.0, 600.0, 500.0]
+        } else {
+            SHOWN
+        };
+        let start = (250.0 - left, top - 250.0);
+        let tex = doc.tex_page(0).unwrap();
+        let (x, y) = tex.shown(start);
+        // Helvetica's H stands 1.9 points right of where its text starts at 24 points.
+        let ink = drawn(&doc, red).unwrap();
+        let on = (x + 1.9 - ink.left).abs() < 1.0 && (y - ink.bottom).abs() < 1.0;
+        assert!(on, "{case}: {:?}, drawn {ink:?}", (x, y));
+        let (u, v) = tex.tex((x, y));
+        let back = (u - start.0).abs() < 0.01 && (v - start.1).abs() < 0.01;
+        assert!(back, "{case}: {:?}", (u, v));
+    }
+}
+
 /// Another editor's green line down the page's space from (320, 150) to (320, 190), 4 points
 /// wide with round caps.
 const LINE: &str = "0 1 0 RG 4 w 1 J 320 150 m 320 190 l S";

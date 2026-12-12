@@ -1,4 +1,5 @@
-//! SyncTeX both ways through the window's own commands (`ACCENT_BENCH_PDF=synctex:<rel_pdf>`).
+//! SyncTeX both ways through the window's own commands (`ACCENT_BENCH_PDF=synctex:<rel_pdf>`,
+//! or `synctex:<rel_pdf>,<word>,…` to go from the words instead of an article's points).
 
 use super::*;
 
@@ -21,8 +22,9 @@ const WAIT: u64 = 12_000;
 /// and reverse PDF highlights. Use a scratch LaTeX build with `-synctex=1`; external
 /// `\input` targets produce a toast. [`without_synctex`] checks unavailable-command
 /// labels when no SyncTeX file exists.
-pub(super) fn bench_synctex(app: &Rc<App>, rel: &str) {
-    let (app, rel) = (app.clone(), rel.to_string());
+pub(super) fn bench_synctex(app: &Rc<App>, arg: &str) {
+    let (rel, words) = arg.split_once(',').unwrap_or((arg, ""));
+    let (app, rel, words) = (app.clone(), rel.to_string(), words.to_string());
     glib::spawn_future_local(async move {
         let Some(pdf) = super::pdf::opened(&app, &rel).await else {
             println!("bench synctex no_tab");
@@ -34,6 +36,10 @@ pub(super) fn bench_synctex(app: &Rc<App>, rel: &str) {
         println!("bench synctex pdf {} menu={items:?}", offered(&app));
         if app.synctex_missing(app.active_doc().as_ref()).0 {
             without_synctex(&app, &rel).await;
+            return bench_quit(&app);
+        }
+        if !words.is_empty() {
+            from_words(&app, &rel, &words).await;
             return bench_quit(&app);
         }
         for (page, x, y) in POINTS {
@@ -108,6 +114,60 @@ pub(super) fn bench_synctex(app: &Rc<App>, rel: &str) {
         accent_writes(&app, &rel).await;
         bench_quit(&app);
     });
+}
+
+/// Go to Source from the middle of each of `words` (comma-separated) as Find finds it, and Show
+/// in PDF back from the line it lands on: whether that line holds the word and whether the mark
+/// covers it, which a page turned by `/Rotate` or cropped by a `/CropBox` must answer as any other.
+async fn from_words(app: &Rc<App>, rel: &str, words: &str) {
+    for word in words.split(',') {
+        app.open_path(rel);
+        let Some(pdf) = until("synctex", "pdf", WAIT, || app.active_pdf()).await else {
+            return println!("bench synctex no_pdf");
+        };
+        pdf.find(word, Default::default(), false);
+        let found = || pdf.matches_found().first().copied();
+        let Some((page, at)) = until("synctex", "found", WAIT, found).await else {
+            println!("bench synctex word {word} not_found");
+            continue;
+        };
+        let middle = ((at.left + at.right) / 2.0, (at.top + at.bottom) / 2.0);
+        let toasted = app.toasted.get();
+        pdf.point_at(page, middle.0, middle.1);
+        let _ = WidgetExt::activate_action(&app.window, "win.pdf-go-to-source", None);
+        let landed = until("synctex", "source", WAIT, || {
+            match app.toasted.get() == toasted {
+                true => app.active().map(Some),
+                false => Some(None),
+            }
+        });
+        let Some(Some(tab)) = landed.await else {
+            let said = until("synctex", "toast", WAIT, || bench_said(app)).await;
+            println!("bench synctex word {word} page={page} said={said:?}");
+            continue;
+        };
+        let line = tab.cursor_line();
+        let start = tab.buffer.iter_at_line(line as i32 - 1);
+        let holds = start.is_some_and(|start| {
+            let mut end = start;
+            if !end.ends_line() {
+                end.forward_to_line_end();
+            }
+            tab.buffer.text(&start, &end, false).contains(word)
+        });
+        let _ = WidgetExt::activate_action(&app.window, "win.show-in-pdf", None);
+        let mark = || app.active_pdf().and_then(|pdf| pdf.marked());
+        let marked = until("synctex", "view", WAIT, mark).await;
+        let covers = marked.is_some_and(|(back, rect)| back == page && rect.contains(middle));
+        println!(
+            "bench synctex word {word} page={page} -> {}:{line} holds={holds} covers={covers} \
+             word={at:?} marked={marked:?}",
+            tab.rel()
+        );
+        // The mark lasts a second and a half; the next word's must not be taken for it.
+        let unmarked = || mark().is_none().then_some(());
+        until("synctex", "unmarked", WAIT, unmarked).await;
+    }
 }
 
 /// Ink edits must preserve SyncTeX trust across reopening. Page insertion and its

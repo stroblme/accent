@@ -1,12 +1,14 @@
 //! PDF-side SyncTeX (`crate::synctex`): Go to Source points and temporary Show in PDF marks.
 
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use accent_core::pdf;
 use adw::prelude::*;
 use gtk::glib;
 
+use super::protocol::Request;
 use super::tab::PdfTab;
 
 /// How long Show in PDF's mark stays on the line of text it went to.
@@ -22,6 +24,29 @@ impl PdfTab {
         })
     }
 
+    /// Where page `page` as it is shown has SyncTeX's points, asked of the render thread: the
+    /// receiver hears it once the document is open, or finds its sender gone for a page it has
+    /// not.
+    pub fn tex_page(&self, page: usize) -> Receiver<pdf::TexPage> {
+        let (done, answer) = channel();
+        self.ask(Request::TexPage { page, done });
+        answer
+    }
+
+    /// Mark SyncTeX's box from `(left, top)` to `(right, bottom)` of `page` as `show_spot` does,
+    /// where the page as it is shown has it.
+    pub fn show_tex(self: &Rc<Self>, page: usize, corners: [(f32, f32); 2]) {
+        let answer = self.tex_page(page);
+        let tab = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let tex = crate::work::off_thread("SyncTeX", move || answer.recv().ok()).await;
+            if let (Some(tex), Some(tab)) = (tex.flatten(), tab.upgrade()) {
+                let [a, b] = corners.map(|p| tex.shown(p));
+                tab.show_spot(page, pdf::Rect::from_corners(a, b));
+            }
+        });
+    }
+
     /// Whether the window found this a LaTeX build with no SyncTeX file, which the page's menu
     /// then says rather than leaving Go to Source out.
     pub fn set_without_synctex(&self, missing: bool) {
@@ -33,7 +58,7 @@ impl PdfTab {
     /// document still opening does it once its pages are known ([`PdfTab::show_pending_spot`]),
     /// and pages not laid out yet, the view never having had a size (it was behind the spinner),
     /// on the first frame after it has one.
-    pub fn show_spot(self: &Rc<Self>, page: usize, rect: pdf::Rect) {
+    fn show_spot(self: &Rc<Self>, page: usize, rect: pdf::Rect) {
         if self.opening() {
             return self.spot.set(Some((page, rect)));
         }

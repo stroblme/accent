@@ -272,10 +272,24 @@ impl PdfDoc {
         Ok((rect.width().value, rect.height().value))
     }
 
-    /// How page `page`'s own space lies on it as it is shown ([`Space`]): its `/CropBox` within its
-    /// `/MediaBox`, US Letter for none, turned by its `/Rotate`, each inherited, as pdfium reads
-    /// them (`CPDF_Page`).
+    /// How page `page`'s own space lies on it as it is shown ([`Space`]).
     pub(super) fn space(&self, page: usize) -> Result<Space> {
+        Ok(self.boxes(page)?.1)
+    }
+
+    /// Where page `page` as it is shown has SyncTeX's points ([`TexPage`]).
+    pub fn tex_page(&self, page: usize) -> Result<TexPage> {
+        let ([left, _, _, top], space) = self.boxes(page)?;
+        Ok(TexPage {
+            space,
+            corner: (left, top),
+        })
+    }
+
+    /// Page `page`'s `/MediaBox`, `[left, bottom, right, top]`, US Letter for none, and how its
+    /// own space lies on it as it is shown: its `/CropBox` within that box, turned by its
+    /// `/Rotate`, each inherited, as pdfium reads them (`CPDF_Page`).
+    fn boxes(&self, page: usize) -> Result<([f32; 4], Space)> {
         let at = self.cos.page(page)?;
         let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let [media, crop, rotate] = self.given(at, &mut nodes, 0)?;
@@ -291,7 +305,8 @@ impl PdfDoc {
         });
         let rotate = rotate.and_then(|o| number(&self.cos.resolve(&o).ok()?));
         let rotate = rotate.map_or(0, |n| n as i64);
-        Ok(Space::new(shown, (rotate / 90).rem_euclid(4) as u16 * 90))
+        let turn = (rotate / 90).rem_euclid(4) as u16 * 90;
+        Ok((media, Space::new(shown, turn)))
     }
 
     /// The `/MediaBox`, `/CropBox` and `/Rotate` the page tree's node `at` gives a page under it,
@@ -719,6 +734,33 @@ impl Space {
         self.turn
             .is_multiple_of(180)
             .then(|| self.shown((0.0, y)).1)
+    }
+}
+
+/// How SyncTeX's points lie on a page as it is shown. TeX sets a page from the top left of its
+/// `/MediaBox` with the y down, which is where SyncTeX gives and takes points, so a `/CropBox` or
+/// a `/Rotate` shows them elsewhere, and a point goes through the page's own space and [`Space`]
+/// as everything else on the page does.
+///
+/// What TeX turned itself is recorded unturned, since SyncTeX knows nothing of `\rotatebox`, so the
+/// body `pdflscape` turns that way before its `/Rotate` turns it back stays where TeX set it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TexPage {
+    space: Space,
+    /// The `/MediaBox`'s top left in the page's own space.
+    corner: (f32, f32),
+}
+
+impl TexPage {
+    /// Where the page as it is shown has SyncTeX's point `(x, y)`.
+    pub fn shown(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        self.space.shown((self.corner.0 + x, self.corner.1 - y))
+    }
+
+    /// SyncTeX's point for `p` of the page as it is shown.
+    pub fn tex(&self, p: (f32, f32)) -> (f32, f32) {
+        let (x, y) = self.space.own(p);
+        (x - self.corner.0, self.corner.1 - y)
     }
 }
 

@@ -1090,6 +1090,12 @@ impl PdfTab {
         self.find_from(text, options, jump, from);
     }
 
+    /// Every match of the last search found so far, in page order. Only drills ask.
+    #[cfg(feature = "bench")]
+    pub fn matches_found(&self) -> Vec<(usize, pdf::Rect)> {
+        self.matches.borrow().clone()
+    }
+
     /// Go to `page` and find `text` there with the find's own marks, as a Search pane row for that
     /// page asks: the first match from its top is the current one, and F3 steps on from it. A
     /// document still opening shows it once it has.

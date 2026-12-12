@@ -262,6 +262,11 @@ fn render_loop(
                     let found = doc.destination(&dest).ok().flatten();
                     send(view, Reply::Destination(dest, found));
                 }
+                Request::TexPage { page, done } => {
+                    if let Ok(tex) = doc.tex_page(page) {
+                        let _ = done.send(tex);
+                    }
+                }
                 Request::Outline => {
                     if let Ok(outline) = doc.outline() {
                         send(view, Reply::Outline(outline, doc.info()));

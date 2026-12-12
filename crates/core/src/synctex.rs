@@ -45,7 +45,8 @@ pub struct Hit {
 }
 
 /// Where a source line was typeset: a page, from 0, and the box of the line of text it went into,
-/// in PDF points from the page's top-left corner.
+/// in PDF points from the top left of the page TeX set (`pdf::TexPage` puts them on the page as
+/// it is shown).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot {
     pub page: usize,
@@ -167,9 +168,9 @@ impl Synctex {
         }
     }
 
-    /// The source line typeset at `(x, y)` on `page` (from 0), in PDF points from its top-left
-    /// corner. The innermost box under the point, or the nearest one; in it, the last record at
-    /// or left of the point (the first of several at one place), or its first.
+    /// The source line typeset at `(x, y)` on `page` (from 0), in PDF points from the top left of
+    /// the page TeX set. The innermost box under the point, or the nearest one; in it, the last
+    /// record at or left of the point (the first of several at one place), or its first.
     pub fn edit(&self, page: usize, x: f32, y: f32) -> Option<Hit> {
         let containers = self.containers(page)?;
         let area = |c: &&Container| {
@@ -334,7 +335,7 @@ impl Synctex {
         }
     }
 
-    /// A record's position in PDF points from the page's top-left corner.
+    /// A record's position in PDF points from the top left of the page TeX set.
     fn point(&self, record: &Record) -> (f32, f32) {
         (
             record.h as f32 * self.unit + self.offset.0,

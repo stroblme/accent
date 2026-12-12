@@ -190,6 +190,12 @@ pub enum Request {
     Text(usize),
     /// Where a link from another PDF leads in this one.
     Destination(pdf::Remote),
+    /// Where page `page` as it is shown has SyncTeX's points, which `done` hears, or finds its
+    /// sender gone for a page the document has not.
+    TexPage {
+        page: usize,
+        done: Sender<pdf::TexPage>,
+    },
     Outline,
     Search {
         query: u64,
