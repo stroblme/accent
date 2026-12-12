@@ -89,22 +89,31 @@ fn read_sections(src: &dyn Source) -> Result<Xref> {
             return Err(Error::Broken("the xref's /Prev chain loops".into()));
         }
         let section = section(src, at, &mut budget)?;
-        let mut revision: HashMap<u32, Entry> = HashMap::new();
-        for (num, entry) in section.entries {
-            revision.entry(num).or_insert(entry);
-        }
-        // A hybrid file's hidden xref stream: what its table leaves out or frees for older readers.
-        if let Some(stm) = section.dict.get(b"XRefStm").and_then(Object::as_int) {
-            let hidden = section_at(src, stm, &mut budget)?;
-            for (num, entry) in hidden.entries {
-                let slot = revision.entry(num).or_insert(entry);
-                if *slot == Entry::Free {
-                    *slot = entry;
+        match section.dict.get(b"XRefStm").and_then(Object::as_int) {
+            // The first entry of a number wins within a section as across them.
+            None => {
+                for (num, entry) in section.entries {
+                    entries.entry(num).or_insert(entry);
                 }
             }
-        }
-        for (num, entry) in revision {
-            entries.entry(num).or_insert(entry);
+            // A hybrid file's hidden xref stream: what its table leaves out or frees for older
+            // readers, so the two make one revision before the older ones are read.
+            Some(stm) => {
+                let mut revision: HashMap<u32, Entry> = HashMap::new();
+                for (num, entry) in section.entries {
+                    revision.entry(num).or_insert(entry);
+                }
+                let hidden = section_at(src, stm, &mut budget)?;
+                for (num, entry) in hidden.entries {
+                    let slot = revision.entry(num).or_insert(entry);
+                    if *slot == Entry::Free {
+                        *slot = entry;
+                    }
+                }
+                for (num, entry) in revision {
+                    entries.entry(num).or_insert(entry);
+                }
+            }
         }
         next = section
             .dict
