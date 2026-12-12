@@ -60,12 +60,8 @@ pub(super) fn bench_memory(app: &Rc<App>, arg: &str) {
             tab.buffer
                 .insert(&mut tab.buffer.end_iter(), "\nchanged for the comparison\n");
             app.compare_with_disk(&tab);
-            for _ in 0..40 {
-                wait(100).await;
-                if tab.comparison().is_some() {
-                    break;
-                }
-            }
+            let comparison = || tab.comparison().is_some();
+            until_every("memory", "comparison", 4000, 100, First::Sleep, comparison).await;
             wait(500).await;
             let mut watch = watch(&Doc::Text(tab.clone()));
             if let Some(view) = tab
@@ -180,12 +176,8 @@ async fn read_through(app: &Rc<App>, pdf: &str, note: &str) {
             break;
         }
         tab.scroll_by(1.0);
-        for _ in 0..100 {
-            wait(20).await;
-            if tab.unrendered().0.is_empty() {
-                break;
-            }
-        }
+        let landed = || tab.unrendered().0.is_empty();
+        until_every("memory", "pdf-read tiles", 2000, 20, First::Sleep, landed).await;
     }
     let read = heap();
     open(app, note).await;

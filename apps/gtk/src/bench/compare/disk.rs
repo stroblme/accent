@@ -456,36 +456,28 @@ pub(in crate::bench) fn bench_compare_left(app: &Rc<App>, rel: &str) {
 /// Wait for `tab`'s comparison, scroll it half a page, leave it once its overlay scrollbar has
 /// faded out, and scroll the editor the moment the other column is freed.
 async fn bench_left(tab: &Tab) -> String {
-    let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
-    let mut column = None;
-    for _ in 0..40 {
-        wait(100).await;
-        column = tab.comparison().and_then(|compare| {
-            let views = [false, true].map(|end| pane_view(compare.widget(), end));
-            let other = views
-                .into_iter()
-                .flatten()
-                .find(|v| v != tab.view.upcast_ref::<gtk::TextView>())?;
-            let adj = compare.vadjustment();
-            adj.set_value(adj.value() + adj.page_size() / 2.0);
-            Some(other.parent()?.downgrade())
-        });
-        if column.is_some() {
-            break;
-        }
-    }
-    let Some(column) = column else {
+    let scrolled = || {
+        let compare = tab.comparison()?;
+        let views = [false, true].map(|end| pane_view(compare.widget(), end));
+        let other = views
+            .into_iter()
+            .flatten()
+            .find(|v| v != tab.view.upcast_ref::<gtk::TextView>())?;
+        let adj = compare.vadjustment();
+        adj.set_value(adj.value() + adj.page_size() / 2.0);
+        Some(other.parent()?.downgrade())
+    };
+    let column = until_every("compare_left", "column", 4000, 100, First::Sleep, scrolled);
+    let Some(column) = column.await else {
         return "none".to_string();
     };
     // Faded out two seconds after the last scroll, on a half-second tick.
-    wait(3000).await;
+    glib::timeout_future(Duration::from_millis(3000)).await;
     tab.leave_compare();
-    for _ in 0..200 {
-        if column.upgrade().is_none() {
-            break;
-        }
-        wait(10).await;
-    }
+    until_every("compare_left", "column gone", 2000, 10, First::Look, || {
+        column.upgrade().is_none()
+    })
+    .await;
     let Some(adj) = tab.view.vadjustment() else {
         return "no_scroll".to_string();
     };
@@ -592,14 +584,8 @@ pub(in crate::bench) fn bench_compare_gap(app: &Rc<App>, rel: &str) {
         }
         tab.set_text(&edited);
         app.compare_with_disk(&tab);
-        for _ in 0..100 {
-            if tab.comparison().is_some() {
-                break;
-            }
-            wait(50).await;
-        }
-        let Some(compare) = tab.comparison() else {
-            println!("bench compare_gap none");
+        let comparison = || tab.comparison();
+        let Some(compare) = until("compare_gap", "comparison", 5000, comparison).await else {
             return bench_quit(&app);
         };
         let view: &gtk::TextView = tab.view.upcast_ref();
@@ -689,14 +675,8 @@ pub(in crate::bench) fn bench_compare_unfold(app: &Rc<App>, rel: &str) {
         }
         tab.set_text(&edited);
         app.compare_with_disk(&tab);
-        for _ in 0..100 {
-            if tab.comparison().is_some() {
-                break;
-            }
-            wait(50).await;
-        }
-        let Some(compare) = tab.comparison() else {
-            println!("bench compare_unfold none");
+        let comparison = || tab.comparison();
+        let Some(compare) = until("compare_unfold", "comparison", 5000, comparison).await else {
             return bench_quit(&app);
         };
         let view: &gtk::TextView = tab.view.upcast_ref();
@@ -1106,16 +1086,11 @@ pub(in crate::bench) fn bench_compare_press(app: &Rc<App>, rel: &str) {
         }
         tab.set_text(&text(true));
         app.compare_with_disk(&tab);
-        for _ in 0..100 {
-            if tab.comparison().is_some() {
-                break;
-            }
-            wait(50).await;
-        }
-        let (Some(compare), Some(theirs)) = (
-            tab.comparison(),
-            tab.comparison().and_then(|c| pane_view(c.widget(), true)),
-        ) else {
+        let comparison = || tab.comparison();
+        let Some(compare) = until("compare_press", "comparison", 5000, comparison).await else {
+            return bench_quit(&app);
+        };
+        let Some(theirs) = pane_view(compare.widget(), true) else {
             println!("bench compare_press none");
             return bench_quit(&app);
         };
@@ -1165,12 +1140,11 @@ pub(in crate::bench) fn bench_compare_press(app: &Rc<App>, rel: &str) {
                 );
             }
             let counts = compare.counts();
-            for _ in 0..100 {
-                wait(100).await;
-                if compare.counts() != counts {
-                    break;
-                }
-            }
+            let waited = format!("{what} counts");
+            until_every("compare_press", &waited, 10_000, 100, First::Sleep, || {
+                compare.counts() != counts
+            })
+            .await;
             wait(300).await;
             say(what, compare.counts() != counts);
         }
@@ -1226,16 +1200,11 @@ pub(in crate::bench) fn bench_compare_reader(app: &Rc<App>, rel: &str) {
             }
             wait(300).await;
             app.compare_with_disk(&tab);
-            let mut compare = None;
-            for _ in 0..500 {
-                compare = tab.comparison();
-                if compare.is_some() {
-                    break;
-                }
-                wait(10).await;
-            }
-            let Some(compare) = compare else {
-                println!("bench compare_reader {what} none");
+            let waited = format!("{what} comparison");
+            let compared = until_every("compare_reader", &waited, 5000, 10, First::Look, || {
+                tab.comparison()
+            });
+            let Some(compare) = compared.await else {
                 continue;
             };
             let (said, got) = reader(&app, &tab, &compare, what).await;
@@ -1423,12 +1392,8 @@ pub(in crate::bench) fn bench_compare_folds(app: &Rc<App>, rel: &str) {
         let folded = |tab: &Tab| crate::fold::is_folded(tab.buffer.upcast_ref(), 0);
         let before = folded(&tab);
         app.compare_with_disk(&tab);
-        for _ in 0..40 {
-            wait(100).await;
-            if tab.comparison().is_some() {
-                break;
-            }
-        }
+        let comparison = || tab.comparison().is_some();
+        until("compare_folds", "comparison", 4000, comparison).await;
         wait(500).await;
         let Some(compare) = tab.comparison() else {
             println!("bench compare_folds none");
