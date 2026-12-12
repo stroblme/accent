@@ -454,8 +454,9 @@ async fn xtest_now(steps: &str) {
     }
 }
 
-/// The second page's thumbnail, scrolled to the middle of the strip, under the pointer: the
-/// number it shows, and whether that sits in its bottom-left quarter.
+/// The second page's thumbnail, scrolled to the middle of the strip, under the pointer once a drag
+/// of it was prepared and never begun: the number it shows, whether that sits in its bottom-left
+/// quarter, and whether the drag was prepared.
 async fn hover_thumbnail(app: &Rc<App>, rel: &str) {
     let Some(strip) = strip_number(app) else {
         return;
@@ -465,7 +466,7 @@ async fn hover_thumbnail(app: &Rc<App>, rel: &str) {
     };
     let canvas = (app.sidebar.get().and_then(|s| s.outline_child()))
         .and_then(|c| find_widget(&c, &|w| w.has_css_class("accent-page-strip")));
-    let scroller = canvas.and_then(|c| c.ancestor(gtk::ScrolledWindow::static_type()));
+    let scroller = (canvas.as_ref()).and_then(|c| c.ancestor(gtk::ScrolledWindow::static_type()));
     if let Some(scroller) = scroller.and_downcast::<gtk::ScrolledWindow>() {
         let adjustment = scroller.vadjustment();
         adjustment.set_value(adjustment.value() + my - (top + height / 2.0));
@@ -474,6 +475,19 @@ async fn hover_thumbnail(app: &Rc<App>, rel: &str) {
     let Some((mx, my)) = strip_number(app).and_then(|s| s.middles.get(1).copied()) else {
         return;
     };
+    // A drag of the page prepared and never begun, as GTK leaves one whose X11 pointer grab
+    // failed, keeps no buttons away.
+    let source = canvas.as_ref().and_then(|c| {
+        (c.observe_controllers().into_iter().flatten())
+            .find_map(|c| c.downcast::<gtk::DragSource>().ok())
+    });
+    let middle = graphene::Point::new(mx as f32, my as f32);
+    let at = canvas.and_then(|c| app.window.compute_point(&c, &middle));
+    let prepared = (source.zip(at)).is_some_and(|(source, at)| {
+        let (x, y) = (f64::from(at.x()), f64::from(at.y()));
+        let content = source.emit_by_name::<Option<gdk::ContentProvider>>("prepare", &[&x, &y]);
+        content.is_some()
+    });
     let (sx, sy) = app.window.surface_transform();
     xtest(&format!("move {} {}", mx + sx, my + sy)).await;
     let shot = std::env::temp_dir().join(format!("outline-hover-{rel}-thumb.png"));
@@ -483,7 +497,10 @@ async fn hover_thumbnail(app: &Rc<App>, rel: &str) {
     };
     let corner = (strip.at).is_some_and(|(x, y, w, h)| x + w / 2.0 < mx && y + h / 2.0 > my);
     let number = strip.number;
-    println!("bench outline hover {rel} thumb page=2 number={number:?} corner={corner}");
+    println!(
+        "bench outline hover {rel} thumb page=2 number={number:?} corner={corner} \
+         prepared={prepared}"
+    );
 }
 
 /// The pointer parked on the row `title` while a line is typed at the top of the note in front:

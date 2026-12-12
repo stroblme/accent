@@ -532,9 +532,19 @@ impl Organize {
                 let gy = grip(cy - rect.y, rect.h, icon.height());
                 source.set_icon(Some(&icon), gx, gy);
             }
-            *o.dragged.borrow_mut() = o.taking(page);
-            o.hover();
             Some(gdk::ContentProvider::for_value(&(page as u32).to_value()))
+        });
+        // The pages are dragged from the drag's beginning and not from its prepare: GTK ends no
+        // drag it prepared and then failed to begin, as on X11 when the pointer grab fails, and
+        // the buttons would stay away for the strip's life (`gtk_drag_source_drag_begin`).
+        let weak = Rc::downgrade(self);
+        source.connect_drag_begin(move |_, drag| {
+            let value = drag.content().value(u32::static_type());
+            let page = value.ok().and_then(|v| v.get::<u32>().ok());
+            if let (Some(o), Some(page)) = (weak.upgrade(), page) {
+                *o.dragged.borrow_mut() = o.taking(page as usize);
+                o.hover();
+            }
         });
         let weak = Rc::downgrade(self);
         source.connect_drag_end(move |_, _, _| {

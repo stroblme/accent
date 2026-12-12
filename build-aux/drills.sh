@@ -1075,11 +1075,11 @@ drill_outline_hover() {
 	launch 90 ACCENT_BENCH_OUTLINE=hover >"$dir/outline-hover"
 	long='"A title that runs on well past the width of the sidebar"'
 	has "$dir/outline-hover" \
-		'bench outline hover hover.pdf thumb page=2 number=Some("2") corner=true' \
+		'bench outline hover hover.pdf thumb page=2 number=Some("2") corner=true prepared=true' \
 		'bench outline hover hover.pdf row="Introduction" hovered=true number=Some("2") drawn=true matched=true kept=true' \
 		"bench outline hover hover.pdf row=$long hovered=true number=Some(\"3\") drawn=true matched=true kept=true" \
 		'bench outline hover hover.pdf away thumb=Some(None) row="Introduction" drawn=Some(false) left_matched=Some(true)' \
-		'bench outline hover hover.drawio thumb page=2 number=Some("2") corner=true' \
+		'bench outline hover hover.drawio thumb page=2 number=Some("2") corner=true prepared=true' \
 		'bench outline hover hover.drawio row="First" hovered=true number=Some("1") drawn=true matched=true kept=true' \
 		"bench outline hover hover.drawio row=$long hovered=true number=Some(\"2\") drawn=true matched=true kept=true" \
 		'bench outline hover hover.drawio away thumb=Some(None) row="First" drawn=Some(false) left_matched=Some(true)' \
