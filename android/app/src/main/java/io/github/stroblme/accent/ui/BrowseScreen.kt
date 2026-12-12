@@ -83,9 +83,9 @@ fun BrowseScreen(
     onClose: () -> Unit,
 ) {
     // Only what applies to the document in front: Find and Print… want a note or a PDF, Close
-    // Note a document.
+    // Tab a document.
     val palette = Commands.filter {
-        (it !== Find || printable) && (it !== CloseNote || front != null)
+        (it !== Find || printable) && (it !== CloseTab || front != null)
     } + listOfNotNull(Print.takeIf { printable })
     val pager = rememberPagerState(if (openTag != null) Mode.Tags.ordinal else 0) { Mode.entries.size }
     val scope = rememberCoroutineScope()
@@ -794,8 +794,8 @@ private suspend fun pickable(command: Command, model: VaultModel, onClose: () ->
 /** Open find for the front note or PDF, searching within that document. */
 val Find = Command("Find") { it.finding(true) }
 
-/** Close the document in front. */
-val CloseNote = Command("Close Note") { it.close() }
+/** Close the tab in front, the one used before it coming forward. */
+val CloseTab = Command("Close Tab") { it.closeTab() }
 
 val Commands = listOf(
     Command("New Note") { it.newNote(newName()) },
@@ -803,7 +803,7 @@ val Commands = listOf(
     TodaysNote,
     Find,
     Command("Reload Vault") { it.reloadVault() },
-    CloseNote,
+    CloseTab,
     Command("Close Vault") { it.closeVault() },
 )
 

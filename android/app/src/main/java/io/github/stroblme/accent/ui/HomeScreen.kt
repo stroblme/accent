@@ -6,12 +6,15 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.stroblme.accent.Arrival
@@ -20,8 +23,8 @@ import io.github.stroblme.accent.OpenImage
 import io.github.stroblme.accent.OpenPdf
 import io.github.stroblme.accent.VaultModel
 
-/** Current vault screen: Browse or one open document. */
-private enum class Screen { Home, Browse }
+/** Current vault screen: Browse, the tabs, or one open document. */
+private enum class Screen { Home, Browse, Tabs }
 
 /** Show the current document with Browse as the route to files, search, and commands. */
 @Composable
@@ -37,6 +40,10 @@ fun HomeScreen(model: VaultModel) {
 
     // Whatever opens arrives with its chrome up, however the last thing read was left.
     LaunchedEffect(state.doc?.rel) { chrome.show() }
+
+    // The overview goes with the last tab: a list of none is nothing to look at.
+    val count = state.tabCount
+    LaunchedEffect(count) { if (count == 0 && screen == Screen.Tabs) screen = Screen.Home }
 
     // Back undoes the last thing that opened, in the order it opened: the screen over the note
     // (Browse's handler is its own, below), then the note, then its tab, for the one used before
@@ -99,6 +106,7 @@ fun HomeScreen(model: VaultModel) {
                 )
             }
             BrowseButton(
+                tabs = count,
                 // Not while the document's own find is open: that bar has the foot of the screen,
                 // and a pill over it would offer the vault's search to a reader already searching
                 // the page in front.
@@ -117,6 +125,7 @@ fun HomeScreen(model: VaultModel) {
                     browseQuery = null
                     screen = Screen.Browse
                 },
+                onTabs = { screen = Screen.Tabs },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
 
@@ -158,6 +167,27 @@ fun HomeScreen(model: VaultModel) {
                     onClose = { screen = Screen.Home },
                 )
             }
+
+            // The tabs come and go as Browse does, from the same button.
+            AnimatedVisibility(
+                visible = screen == Screen.Tabs,
+                enter = slideInVertically(arriving()) { it } + fadeIn(arriving()),
+                exit = slideOutVertically(leaving()) { it } + fadeOut(leaving()),
+            ) {
+                BackHandler(enabled = screen == Screen.Tabs) { screen = Screen.Home }
+                TabsScreen(
+                    model = model,
+                    front = doc,
+                    tabs = state.tabs,
+                    onNewTab = {
+                        model.newTab()
+                        browseTag = null
+                        browseQuery = null
+                        screen = Screen.Browse
+                    },
+                    onClose = { screen = Screen.Home },
+                )
+            }
         }
     }
 }
@@ -179,11 +209,16 @@ private fun GoneBanner(onReopen: () -> Unit) {
     }
 }
 
-/** Show Browse over the document chrome and hide it while the keyboard is open. */
+/**
+ * Show Browse over the document chrome and hide it while the keyboard is open, with the count of
+ * open [tabs] as a second segment of the pill, which opens the tabs, once there are any.
+ */
 @Composable
 private fun BrowseButton(
+    tabs: Int,
     visible: Boolean,
     onBrowse: () -> Unit,
+    onTabs: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -193,7 +228,39 @@ private fun BrowseButton(
         exit = fadeOut(),
         modifier = modifier.padding(bottom = 24.dp),
     ) {
-        Pill("Browse", onBrowse)
+        if (tabs == 0) {
+            Pill("Browse", onBrowse)
+            return@AnimatedVisibility
+        }
+        // [Pill]'s surface, each segment a target of its own and the pill's ends where they were.
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shadowElevation = 6.dp,
+        ) {
+            Row(Modifier.height(IntrinsicSize.Min)) {
+                val label = MaterialTheme.typography.labelLarge
+                Text(
+                    "Browse",
+                    style = label,
+                    modifier = Modifier.clickable(onClick = onBrowse)
+                        .padding(start = 32.dp, end = 24.dp, top = 18.dp, bottom = 18.dp),
+                )
+                VerticalDivider(
+                    Modifier.padding(vertical = 16.dp),
+                    thickness = Dp.Hairline,
+                    color = LocalContentColor.current.copy(alpha = 0.4f),
+                )
+                Text(
+                    "$tabs",
+                    style = label,
+                    modifier = Modifier.clickable(onClick = onTabs)
+                        .semantics { contentDescription = if (tabs == 1) "1 tab" else "$tabs tabs" }
+                        .padding(start = 24.dp, end = 32.dp, top = 18.dp, bottom = 18.dp),
+                )
+            }
+        }
     }
 }
 
