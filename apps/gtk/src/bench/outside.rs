@@ -13,8 +13,9 @@ use super::*;
 /// and prints the Search pane's rows (`search`), follows a shell's link to `<dir>/sub`, which is
 /// revealed in the folder listed (`nested`), shows the vault's `notes` and the folder holding
 /// the vault, which reveals the one and refuses the other (`vault`), reveals `<dir>/a.md` from its
-/// tab (`reveal`), follows a note's link to `<dir>/sub` in the preview (`preview`), and last clicks the
-/// folder's × through XTEST and prints whether the heading and the folder are gone (`removed`).
+/// tab (`reveal`), follows a note's link to `<dir>/sub` in the preview (`preview`) and the same link
+/// in a notebook's markdown cell (`cell`), and last clicks the folder's × through XTEST and prints
+/// whether the heading and the folder are gone (`removed`).
 pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
     let app = app.clone();
     let dir = std::fs::canonicalize(dir).map_or(dir.to_string(), |d| d.display().to_string());
@@ -162,6 +163,35 @@ pub(super) fn bench_outside(app: &Rc<App>, dir: &str) {
         until("outside", "preview", 5_000, sub_row).await;
         println!(
             "bench outside preview followed={followed} selected={:?}",
+            tree.selected().map(|r| r.rel.replace(&dir, "~"))
+        );
+
+        // The same link in a notebook's markdown cell, followed from its caret once the tree has
+        // moved off the folder.
+        app.open_outside_folder(&root.join("notes").display().to_string());
+        until("outside", "off sub", 5_000, || {
+            tree.selected().filter(|r| r.rel == "notes")
+        })
+        .await;
+        let book = "notes/link.ipynb";
+        let cells = concat!(
+            r#"{"cells": [{"cell_type": "markdown", "id": "a", "metadata": {}, "#,
+            r#""source": ["[sub](../../out/sub)"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}"#
+        );
+        let _ = std::fs::write(root.join(book), cells);
+        app.open_path(book);
+        let opened = || app.doc_for(book).and_then(|d| d.notebook().cloned());
+        if let Some(tab) = until("outside", "notebook", 5_000, opened).await {
+            tab.bench_select(0);
+            if let Some(view) = tab.bench_view(0) {
+                let buffer = view.buffer();
+                buffer.place_cursor(&buffer.iter_at_offset(3));
+            }
+        }
+        app.go_to_definition();
+        until("outside", "cell", 5_000, sub_row).await;
+        println!(
+            "bench outside cell selected={:?}",
             tree.selected().map(|r| r.rel.replace(&dir, "~"))
         );
 

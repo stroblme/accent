@@ -268,13 +268,14 @@ impl App {
 
     /// Follow a markdown cell's `link` as a note's Ctrl+click does: out to the system, to a
     /// heading of the notebook's own, or to the file it names, a markdown path read from the
-    /// notebook's folder.
+    /// notebook's folder, and one climbing out of the vault left unresolved for
+    /// [`App::open_elsewhere`] as the preview leaves it.
     fn follow_cell_link(
         self: &Rc<Self>,
         notebook: &Rc<crate::notebook::NotebookTab>,
         link: &accent_core::markdown::Link,
     ) {
-        use accent_core::markdown::LinkKind;
+        use accent_core::markdown::{LinkKind, outside_href};
         use accent_core::path;
         let anchor = link.anchor.as_deref().unwrap_or_default();
         if link.kind == LinkKind::External {
@@ -289,8 +290,10 @@ impl App {
             }
             return;
         }
+        let key = notebook.key();
         let target = match link.kind {
-            LinkKind::Markdown => path::resolve(path::parent_dir(&notebook.key()), &link.target),
+            LinkKind::Markdown => outside_href(&key, &link.target)
+                .unwrap_or_else(|| path::resolve(path::parent_dir(&key), &link.target)),
             _ => link.target.clone(),
         };
         match anchor.is_empty() {

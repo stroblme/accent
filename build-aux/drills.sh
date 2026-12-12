@@ -1332,6 +1332,7 @@ drill_outside() {
 		'bench outside vault selected=Some("notes") roots=1' \
 		'bench outside reveal selected=Some("~/a.md")' \
 		'bench outside preview followed=true selected=Some("~/sub")' \
+		'bench outside cell selected=Some("~/sub")' \
 		'bench outside removed heading=false roots=0'
 }
 
