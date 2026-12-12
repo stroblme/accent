@@ -970,9 +970,9 @@ fn command_rows(
 
 /// Take the keyboard from `widgets` before they are taken out and say where among them it was,
 /// `usize::MAX` for the last: the button adding a row, which stays last as rows come and go. Left
-/// to GTK, the keyboard of a widget taken out went to the dialog's first row, scrolling the page to
-/// its top, and left on a row's button it kept the dialog following that button until the row
-/// went, whose going took it back from the widget [`refocus`] gave it to.
+/// to GTK, the keyboard of a widget taken out went on to another row, the first of its list under
+/// Xvfb, and the page scrolled to that row; left on a row's button, it kept the dialog following
+/// that button until the row went, whose going took it back from the widget [`refocus`] gave it to.
 fn take_focus(widgets: &[gtk::Widget]) -> Option<usize> {
     let root = widgets.first()?.root()?;
     let focus = root.focus()?;

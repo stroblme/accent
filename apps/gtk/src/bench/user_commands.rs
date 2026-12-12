@@ -468,7 +468,7 @@ async fn prefs(app: &Rc<App>) {
     let picked = ["Daily", "Projects"].map(String::from).into_iter();
     vault.agent_dirs = Some(
         picked
-            .chain((1..=12).map(|i| format!("Area {i:02}")))
+            .chain((1..=28).map(|i| format!("Area {i:02}")))
             .collect(),
     );
     app.config.borrow_mut().set_vault(&root, vault);
@@ -480,26 +480,35 @@ async fn prefs(app: &Rc<App>) {
         kept(&at, before),
         focused(app)
     );
-    for removed in 0..20 {
-        let remove = agent().and_then(|row| {
-            all::<gtk::Button>(row.upcast_ref())
-                .into_iter()
-                .find(|b| b.tooltip_text().as_deref() == Some("Remove"))
-        });
-        let Some(remove) = remove else { break };
+    // The last folder's button, at the foot of the list, then the others.
+    let removes = || -> Vec<gtk::Button> {
+        let Some(row) = agent() else {
+            return Vec::new();
+        };
+        all::<gtk::Button>(row.upcast_ref())
+            .into_iter()
+            .filter(|b| b.tooltip_text().as_deref() == Some("Remove"))
+            .collect()
+    };
+    if let Some(remove) = removes().pop() {
         remove.grab_focus();
         glib::timeout_future(Duration::from_millis(300)).await;
         let before = at.as_ref().map_or(0.0, |a| a.value());
         remove.emit_clicked();
-        glib::timeout_future(Duration::from_millis(500)).await;
-        if removed == 0 {
-            println!(
-                "bench commands prefs agent removed={} kept={} focus={:?}",
-                folders().len(),
-                kept(&at, before),
-                focused(app)
-            );
-        }
+        glib::timeout_future(Duration::from_millis(800)).await;
+        println!(
+            "bench commands prefs agent removed={} kept={} focus={:?}",
+            folders().len(),
+            kept(&at, before),
+            focused(app)
+        );
+    }
+    for _ in 0..40 {
+        let Some(remove) = removes().pop() else {
+            break;
+        };
+        remove.emit_clicked();
+        glib::timeout_future(Duration::from_millis(100)).await;
     }
     // The last folder out leaves the limit on with nothing shown; only the switch lifts it.
     let stored = || app.config.borrow().vault(&root).agent_dirs;

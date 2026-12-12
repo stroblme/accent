@@ -346,8 +346,9 @@ pub(crate) fn accel_label(accel: &str) -> Option<String> {
 }
 
 /// Find shortcut clashes from effective rows, including conflicts introduced by hand-edited config.
-/// A chord is a clash only between holders that may not share it ([`actions::may_share`]).
-fn conflicts(items: &[Rc<Item>]) -> HashSet<String> {
+/// A chord is a clash only between holders that may not share it ([`actions::may_share`]), and
+/// always with one of `widgets`, the chords the tab bar keeps ([`Sources::taken`]).
+fn conflicts(items: &[Rc<Item>], widgets: &[(String, String)]) -> HashSet<String> {
     let mut seen: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut twice = HashSet::new();
     for item in items {
@@ -356,9 +357,10 @@ fn conflicts(items: &[Rc<Item>]) -> HashSet<String> {
         };
         for accel in accels {
             let holders = seen.entry(accel).or_default();
-            if holders
-                .iter()
-                .any(|other| !actions::may_share(other, action))
+            if widgets.iter().any(|(held, _)| held == accel)
+                || holders
+                    .iter()
+                    .any(|other| !actions::may_share(other, action))
             {
                 twice.insert(accel.clone());
             }
@@ -455,8 +457,8 @@ fn forget_button(item: &gtk::ListItem, forget: &Rc<dyn Fn(&str)>) -> gtk::Button
 /// The directory expands to align accelerators; `.navigation-sidebar` supplies row sizing.
 /// What the slot shows, a marker, an accelerator button or a trash button, is built the first time
 /// a row shows it and kept, hidden while the row shows something else: a row is drawn again for
-/// each query, and building its button anew each time held the main thread 36 ms for 152 recent
-/// vaults against 2 ms kept (`ACCENT_BENCH_SWITCHER=typed:open-recent,150;host;ho`).
+/// each query, and building its button anew each time held the main thread 33–40 ms for 152 recent
+/// vaults against at most 9 ms kept (`ACCENT_BENCH_SWITCHER=typed:open-recent,150;host;ho`).
 /// Every list item set up goes into `drawn`, whose rows `show` draws again.
 fn row_factory(
     rebind: Rc<dyn Fn(&str)>,
@@ -771,7 +773,8 @@ pub fn present(
             })
             .collect(),
     );
-    let clashes = Rc::new(RefCell::new(conflicts(&commands.borrow())));
+    let widget_taken = Rc::new(taken);
+    let clashes = Rc::new(RefCell::new(conflicts(&commands.borrow(), &widget_taken)));
     let files = Rc::new(RefCell::new(files));
     // What a typed query ranks ([`with_history`], then the aliases), where its files and its paths
     // end, and where each file sits in the window's most-recent list. Built on the first keystroke
@@ -1036,7 +1039,7 @@ pub fn present(
         let (entry, selection) = (entry.clone(), selection.clone());
         let dialog = dialog.downgrade();
         let on_rebind = Rc::new(on_rebind);
-        let widget_taken = Rc::new(taken);
+        let widget_taken = widget_taken.clone();
         move |action: &str| {
             let Some(dialog) = dialog.upgrade() else {
                 return;
@@ -1070,6 +1073,7 @@ pub fn present(
                     (commands.clone(), clashes.clone(), refresh.clone());
                 let (entry, selection, on_rebind) =
                     (entry.clone(), selection.clone(), on_rebind.clone());
+                let widget_taken = widget_taken.clone();
                 let action = action.to_string();
                 move |chosen| {
                     let accels = on_rebind(&action, chosen);
@@ -1091,7 +1095,7 @@ pub fn present(
                         why,
                         listed,
                     });
-                    *clashes.borrow_mut() = conflicts(&commands.borrow());
+                    *clashes.borrow_mut() = conflicts(&commands.borrow(), &widget_taken);
                     let selected = selection.selected();
                     refresh(&entry.text());
                     if selected < selection.n_items() {
@@ -1124,6 +1128,9 @@ pub fn present(
                 if selected < selection.n_items() {
                     selection.set_selected(selected);
                 }
+                // A click on the trash button leaves the keyboard on its row, and the entry is
+                // what drives the list.
+                entry.grab_focus();
             };
             on_forget(key, Box::new(removed));
         }
@@ -1513,7 +1520,7 @@ mod tests {
             command("win.about", &[]),
             Rc::new(Item::File("a.md".to_string())),
         ];
-        let twice = conflicts(&items);
+        let twice = conflicts(&items, &[]);
         assert_eq!(twice.len(), 1);
         assert!(twice.contains("<Control>s"));
         // A chord only one command claims is not a conflict, and neither is being unbound.
@@ -1524,8 +1531,11 @@ mod tests {
             command("win.present", &["F5"]),
             command("win.debug-continue", &["F5"]),
         ];
-        assert!(conflicts(&shared).is_empty());
+        assert!(conflicts(&shared, &[]).is_empty());
         shared.push(command("win.debug-pause", &["F5"]));
-        assert!(conflicts(&shared).contains("F5"));
+        assert!(conflicts(&shared, &[]).contains("F5"));
+        // A chord the tab bar keeps is a clash for the one command holding it.
+        let tabs = [("<Control>f".to_string(), "Tab bar".to_string())];
+        assert!(conflicts(&items, &tabs).contains("<Control>f"));
     }
 }

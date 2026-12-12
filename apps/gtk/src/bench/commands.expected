@@ -13,7 +13,7 @@ bench commands prefs renamed=["Claude", "Build", "Lint"] title=Lint
 bench commands prefs removed=["Claude", "Build"] rows=2 kept=true focus=Some("Add Command")
 bench commands prefs sandbox=[true, false] toast=Some("Cannot run Claude sandboxed: this vault does not limit agents to folders (Preferences, This Vault)") tabs=0
 bench commands prefs agent=["Daily", "Projects"]
-bench commands prefs agent picked=14 kept=true focus=Some("Add Folders…")
-bench commands prefs agent removed=13 kept=true focus=Some("Projects")
+bench commands prefs agent picked=30 kept=true focus=Some("Add Folders…")
+bench commands prefs agent removed=29 kept=true focus=Some("Add Folders…")
 bench commands prefs agent=[] stored=Some([]) says="An agent over MCP or in a sandboxed command sees nothing of the vault"
 bench commands prefs limit off stored=None says="Off, an agent over MCP or in a sandboxed command sees the whole vault"
