@@ -33,15 +33,20 @@ impl PdfTab {
         answer
     }
 
-    /// Mark SyncTeX's box from `(left, top)` to `(right, bottom)` of `page` as `show_spot` does,
-    /// where the page as it is shown has it.
-    pub fn show_tex(self: &Rc<Self>, page: usize, corners: [(f32, f32); 2]) {
+    /// Mark SyncTeX's box `line` of `page`, in its points, as `show_spot` does, where the page as
+    /// it is shown has it, and for a document still opening once its pages are known
+    /// ([`PdfTab::show_pending_spot`]), its render thread perhaps not started yet.
+    pub fn show_tex(self: &Rc<Self>, page: usize, line: pdf::Rect) {
+        if self.opening() {
+            return self.spot.set(Some((page, line)));
+        }
         let answer = self.tex_page(page);
         let tab = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let tex = crate::work::off_thread("SyncTeX", move || answer.recv().ok()).await;
             if let (Some(tex), Some(tab)) = (tex.flatten(), tab.upgrade()) {
-                let [a, b] = corners.map(|p| tex.shown(p));
+                let a = tex.shown((line.left, line.top));
+                let b = tex.shown((line.right, line.bottom));
                 tab.show_spot(page, pdf::Rect::from_corners(a, b));
             }
         });
@@ -54,14 +59,10 @@ impl PdfTab {
     }
 
     /// Bring `rect` of `page` into view and mark it as the find bar's current match is drawn,
-    /// until [`MARK`] has passed. A jump, so Back returns to where the reader was; a
-    /// document still opening does it once its pages are known ([`PdfTab::show_pending_spot`]),
-    /// and pages not laid out yet, the view never having had a size (it was behind the spinner),
-    /// on the first frame after it has one.
+    /// until [`MARK`] has passed. A jump, so Back returns to where the reader was; pages not laid
+    /// out yet, the view never having had a size (it was behind the spinner), do it on the first
+    /// frame after it has one.
     fn show_spot(self: &Rc<Self>, page: usize, rect: pdf::Rect) {
-        if self.opening() {
-            return self.spot.set(Some((page, rect)));
-        }
         if self.view.width() <= 1 {
             self.view.add_tick_callback(glib::clone!(
                 #[weak(rename_to = tab)]
@@ -124,9 +125,9 @@ impl PdfTab {
     /// What Show in PDF asked for while the document was opening, now its pages are there.
     pub fn show_pending_spot(self: &Rc<Self>) {
         if self.page_count() > 0
-            && let Some((page, rect)) = self.spot.take()
+            && let Some((page, line)) = self.spot.take()
         {
-            self.show_spot(page, rect);
+            self.show_tex(page, line);
         }
     }
 }

@@ -197,8 +197,13 @@ impl App {
             app.mark();
             app.open_as(&key, Opened::Preview);
             if let Some(Doc::Pdf(pdf)) = app.doc_for(&key) {
-                let corners = [(spot.left, spot.top), (spot.right, spot.bottom)];
-                pdf.show_tex(spot.page, corners);
+                let line = accent_core::pdf::Rect {
+                    left: spot.left,
+                    top: spot.top,
+                    right: spot.right,
+                    bottom: spot.bottom,
+                };
+                pdf.show_tex(spot.page, line);
             }
         });
     }

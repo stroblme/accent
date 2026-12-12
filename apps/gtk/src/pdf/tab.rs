@@ -176,7 +176,8 @@ pub struct PdfTab {
     /// The window found this a LaTeX build with no SyncTeX file: the page's menu shows Go to
     /// Source greyed, saying why, rather than not at all.
     pub(super) without_synctex: Cell<bool>,
-    /// The line of text Show in PDF asked for while the document was still opening.
+    /// The line of text Show in PDF asked for while the document was still opening, in SyncTeX's
+    /// points ([`PdfTab::show_tex`]).
     pub(super) spot: Cell<Option<(usize, pdf::Rect)>>,
     /// The write a stroke schedules, which a burst of strokes shares.
     pub(super) autosave: Debounce,
