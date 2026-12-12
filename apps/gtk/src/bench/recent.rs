@@ -307,3 +307,55 @@ pub(super) fn bench_opening(app: &Rc<App>, arg: &str) {
         bench_quit(&app);
     });
 }
+
+/// `ACCENT_BENCH_SWITCHER=forget` puts three of the vault's folders in the recent list, opens Open
+/// Recent and presses Delete through XTEST on the first row: with the entry empty, with a query
+/// typed and the caret before its end, and with the query selected. Then End and Home in the empty
+/// entry. `bench forget <case> text=<the entry's> caret=<its position> row=<the highlight>
+/// recent=<vaults in the list>` as it opens and after each, where only the empty entry's Delete
+/// forgets a vault.
+pub(super) fn bench_forget(app: &Rc<App>) {
+    for name in ["alpha", "beta", "gamma"] {
+        let dir = app.root().join(name);
+        let _ = std::fs::create_dir_all(&dir);
+        app.config.borrow_mut().touch_recent(&dir);
+    }
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        glib::timeout_future(Duration::from_millis(1500)).await;
+        super::git::xtest("move 700 450; focus").await;
+        let _ = WidgetExt::activate_action(&app.window, "win.open-recent", None);
+        let find = |is: &dyn Fn(&gtk::Widget) -> bool| {
+            find_widget(app.window.visible_dialog()?.upcast_ref(), is)
+        };
+        let palette = || {
+            let entry = find(&|w| w.is::<gtk::SearchEntry>() && w.is_mapped())?;
+            let list = find(&|w| w.is::<gtk::ListView>()).and_downcast::<gtk::ListView>()?;
+            let selection = list.model().and_downcast::<gtk::SingleSelection>()?;
+            Some((entry.downcast::<gtk::SearchEntry>().ok()?, selection))
+        };
+        let Some((entry, selection)) = until("forget", "palette", 5000, palette).await else {
+            return bench_quit(&app);
+        };
+        for (case, keys) in [
+            ("open", ""),
+            ("empty", "key Delete"),
+            ("typed", "type be; key Left; key Delete"),
+            ("selected", "key ctrl+a; key Delete"),
+            ("end", "key End"),
+            ("home", "key Home"),
+        ] {
+            if !keys.is_empty() {
+                super::git::xtest(keys).await;
+            }
+            println!(
+                "bench forget {case} text={:?} caret={} row={} recent={}",
+                entry.text(),
+                entry.position(),
+                selection.selected(),
+                app.config.borrow().recent_vaults.len()
+            );
+        }
+        bench_quit(&app);
+    });
+}

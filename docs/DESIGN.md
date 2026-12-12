@@ -1230,6 +1230,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - Open Recent is the same dialog over the recent vaults, read as the start screen reads them, ending with Open Local… and Open Remote…, so one surface reaches every way of changing vault and is never empty; a query that names one of the two puts it first, so typing "remote" and Enter opens Open Remote….
   The window's own vault is left out: picking it could only raise this window.
   Shift+Return or a Shift+click opens the vault picked in place of the window's own.
+  Delete forgets the highlighted vault as its trash button does, unless the entry holds a selection or text after the caret for it to delete.
   Once that vault has its window, newly opened or raised, this one closes as Close Vault closes it and writes or asks about its unsaved files first, while a window with no vault stays open.
 
 ### Find bar

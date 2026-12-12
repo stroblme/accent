@@ -198,8 +198,9 @@ use user_commands::bench_commands;
 ///   and the `Ctrl+Tab` card's), `recent:<vault>,<rel>` (Open Recent's Shift+Return and
 ///   Shift+click, XTEST, `recent::bench_recent`), `opening:<rounds>,<recents>[,<rel>…]` (Open
 ///   Recent from `Ctrl+R` to its first frame and through its opening, XTEST,
-///   `recent::bench_opening`), `typed:<action>[,<recents>];<query>;…` (the frames a typed
-///   query's rows cost, `typed::bench_typed`).
+///   `recent::bench_opening`), `forget` (Delete on an Open Recent row, XTEST,
+///   `recent::bench_forget`), `typed:<action>[,<recents>];<query>;…` (the frames a typed query's
+///   rows cost, `typed::bench_typed`).
 /// - `ACCENT_BENCH_GIT=1`: Git pane rows, controls and refreshes. Modes:
 ///   `press:<path>` (hold for XTEST), `init` (discover a new repository),
 ///   `init:command` (Initialize Git Repository, local or remote),
@@ -1309,6 +1310,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         }
         if let Some(arg) = query.strip_prefix("opening:") {
             return recent::bench_opening(&app, arg);
+        }
+        if query == "forget" {
+            return recent::bench_forget(&app);
         }
         if let Some(rel) = query.strip_prefix("ignored:") {
             return ignored::bench_ignored(&app, rel);

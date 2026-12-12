@@ -1136,13 +1136,15 @@ pub fn present(
         }
     });
     // Delete on a highlighted Open Recent row does what its trash button does — but only where
-    // the key is free: in a text entry Delete takes the character after the caret, so it is the
-    // list's only when there is none to take.
+    // the key is free: in a text entry Delete takes the selection or the character after the
+    // caret, so it is the list's only when there is neither to take.
     let forget_row: Rc<dyn Fn(&gtk::SearchEntry) -> glib::Propagation> = Rc::new({
         let (forget, selection) = (forget.clone(), selection.clone());
         move |entry: &gtk::SearchEntry| {
             let text = entry.text();
-            if (entry.position() as usize) < text.chars().count() {
+            if entry.selection_bounds().is_some()
+                || (entry.position() as usize) < text.chars().count()
+            {
                 return glib::Propagation::Proceed;
             }
             let Some(boxed) = selection
@@ -1303,34 +1305,41 @@ pub fn present(
     });
     dialog.add_controller(escape);
 
-    // The list is driven from the entry, which keeps the focus: the arrows, a page and the two
-    // ends move the highlight, Delete forgets the recent vault under it and Shift+Return picks.
-    let keys = gtk::EventControllerKey::new();
-    keys.connect_key_pressed({
-        let (entry, forget) = (entry.clone(), forget_row.clone());
-        move |_, key, _, state| {
-            if key == gdk::Key::Delete || key == gdk::Key::KP_Delete {
-                return forget(&entry);
-            }
-            if matches!(
-                key,
-                gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
-            ) && state.contains(gdk::ModifierType::SHIFT_MASK)
-            {
-                pick(true);
-                return glib::Propagation::Stop;
-            }
-            let Some(to) = step(key, selection.selected(), model.n_items()) else {
-                return glib::Propagation::Proceed;
-            };
-            // A row not handed to the list yet ([`grow`]) is handed over with the rows above it.
-            if to >= slice.size() {
-                slice.set_size(to + 1);
-            }
-            selection.set_selected(to);
-            list.scroll_to(to, gtk::ListScrollFlags::NONE, None);
-            glib::Propagation::Stop
+    // Delete forgets the recent vault under the highlight, caught on the way down as well: the
+    // entry's text binds the key, so it took it even with nothing to delete.
+    let delete = gtk::EventControllerKey::new();
+    delete.set_propagation_phase(gtk::PropagationPhase::Capture);
+    delete.connect_key_pressed({
+        let entry = entry.clone();
+        move |_, key, _, _| match key {
+            gdk::Key::Delete | gdk::Key::KP_Delete => forget_row(&entry),
+            _ => glib::Propagation::Proceed,
         }
+    });
+    entry.add_controller(delete);
+
+    // The list is driven from the entry, which keeps the focus: the arrows, a page and the two
+    // ends move the highlight and Shift+Return picks.
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(move |_, key, _, state| {
+        if matches!(
+            key,
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
+        ) && state.contains(gdk::ModifierType::SHIFT_MASK)
+        {
+            pick(true);
+            return glib::Propagation::Stop;
+        }
+        let Some(to) = step(key, selection.selected(), model.n_items()) else {
+            return glib::Propagation::Proceed;
+        };
+        // A row not handed to the list yet ([`grow`]) is handed over with the rows above it.
+        if to >= slice.size() {
+            slice.set_size(to + 1);
+        }
+        selection.set_selected(to);
+        list.scroll_to(to, gtk::ListScrollFlags::NONE, None);
+        glib::Propagation::Stop
     });
     entry.add_controller(keys);
 

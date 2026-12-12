@@ -70,6 +70,18 @@ drill_goto() {
 	launch 60 ACCENT_BENCH_SWITCHER=goto:alpha.md,beta.md
 }
 
+# Delete on Open Recent's highlighted row forgets that vault while the entry has nothing to delete,
+# and leaves the list alone while it takes the character after the caret or the selection
+# (DESIGN.md, Palette).
+drill_forget() {
+	launch 60 ACCENT_BENCH_SWITCHER=forget >"$dir/forget"
+	has "$dir/forget" \
+		'bench forget open text="" caret=0 row=0 recent=4' \
+		'bench forget empty text="" caret=0 row=0 recent=3' \
+		'bench forget typed text="b" caret=1 row=0 recent=3' \
+		'bench forget selected text="" caret=0 row=0 recent=3'
+}
+
 drill_toggle() {
 	echo "# Alpha" >"$vault/alpha.md"
 	echo "# Beta" >"$vault/beta.md"
