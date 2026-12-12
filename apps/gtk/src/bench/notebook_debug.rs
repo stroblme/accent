@@ -4,7 +4,9 @@
 use super::*;
 use crate::debug::breakpoints;
 
-/// How long each step may take, in ms: a kernel's start is given a minute.
+/// How long each step may take, in ms: a kernel's start is given a minute. `make drills` gives the
+/// drill a loaded run's time and this on top (`build-aux/drills.sh`), so that a step that never
+/// comes is said before the launch is ended.
 const WAIT: u64 = 90_000;
 
 /// The notebook the drill writes: a function, a call of it that prints, the result it left, and a

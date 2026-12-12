@@ -143,13 +143,15 @@ drill_kernel() {
 	expect kernel kernel
 }
 
-# A notebook's cells debugged in its kernel, under a scratch HOME as the kernel's drill is.
+# A notebook's cells debugged in its kernel, under a scratch HOME as the kernel's drill is. Its
+# budget is a run on a loaded host (38 s on AMCOMP beside 20 spinning loops in a 10-CPU scope) and
+# then a step's own 90 s wait, as the kernel drill's is.
 drill_notebook_debug() {
 	export HOME="$dir/home"
 	mkdir "$HOME"
 	python3 -c "import ipykernel, debugpy" 2>/dev/null ||
 		{ echo "SKIPPED the notebook debugger drill: no ipykernel or debugpy"; return 0; }
-	launch 120 ACCENT_BENCH_NOTEBOOK_DEBUG=nbdebug.ipynb >"$dir/notebook-debug"
+	launch 150 ACCENT_BENCH_NOTEBOOK_DEBUG=nbdebug.ipynb >"$dir/notebook-debug" || { cat "$dir/notebook-debug"; return 1; }
 	expect notebook-debug nbdebug
 }
 
