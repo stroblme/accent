@@ -3065,7 +3065,7 @@ MOBILE_DESIGN.md says what to build; this says what each desktop surface became.
 | Sidebar panes and the palette | the Browse panel: Search, Files, Tags, Backlinks and Command chips over a `HorizontalPager` |
 | `sourceview5::View` in `AdwClampScrollable` | `BasicTextField(TextFieldState)` styled from the same core spans |
 | The preview | `WebView` over `markdown::to_html`, the same blocks written as HTML |
-| `AdwTabView` + `AdwTabBar` | none: one document at a time |
+| `AdwTabView` + `AdwTabBar` | the tabs overview, a pull-down panel the count on the Browse button opens, one document composed at a time |
 | `AdwStatusPage` | a centred `Column`: icon, `headlineSmall`, `bodyMedium`, one `FilledTonalButton` |
 | The toasts / `AdwBanner` / `AdwAlertDialog` | `Snackbar` / an inline row above the content / `AlertDialog` |
 | `AdwPreferencesDialog` | none: the app has no settings screen |

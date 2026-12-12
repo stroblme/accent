@@ -5,7 +5,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 
 ## Principles, restated for a phone
 
-1. **One thing at a time:** show one document or its navigation, without splits or tabs.
+1. **One thing at a time:** show one document or its navigation, without splits, with the other open files waiting behind it as tabs.
 2. **Flat pages:** use rows and sheets without cards, elevation or tonal containers; `ui/Theme.kt` maps container colours to the surface.
 3. **Typographic hierarchy:** use size and weight for emphasis and the system accent for interaction.
 4. **Touch for navigation:** reserve drawing for a stylus when PDF annotation tools are enabled.
@@ -22,8 +22,9 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   A file from another app is listed only when it can be opened again, by its own path where all-files access reaches it and otherwise by a grant the sending app let Accent keep.
   A link of the sending app's own that offers neither is listed by a path spelled out inside it, once the file there has the name and size the app gives for it, and never by a name alone.
   A file whose path is gone, or whose grant was taken back, is left out when the screen is built.
-  A tap on a vault's file opens the vault and then the file, with Back returning to the vault's own screen, and a tap on another app's file opens it as one sent by that app, with Back returning here.
+  A tap on a vault's file opens the vault and then the file as a tab in front of the ones the vault was left with, and a tap on another app's file opens it as one sent by that app, with Back returning here.
   When it cannot be opened the `Snackbar` says why, and the entry goes only once the file is gone from its path or its grant was taken back, so a provider that is offline keeps it.
+- A start from the launcher skips this screen for the vault used last, opened straight onto its tabs, and Close Vault comes back to it.
 - A pick leaves it on the next frame, for the vault's own screen reading "Opening vault…" over the indeterminate bar while the core is still opening the index; a folder that cannot be opened comes back here and says why in a `Snackbar`.
   A picker that stays put after a tap reads as a tap that was lost.
 
@@ -36,7 +37,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   A scrolling row rather than shorter labels or icons, because each is the one word for its page and the platform's own chips scroll the same way.
 - Search is the default: the tree until there is a query, then what the notes say.
   Files is the switcher — the recent files, then names ranked against the query — and Command the palette; both lay their rows out from the bottom up, so the best match is nearest the thumb, and both put the keyboard up when their page lands.
-  Command lists what applies to the document in front, as the desktop's palette does (DESIGN.md, Palette): Find and Print… while a note or a PDF is, Close Note while any document is.
+  Command lists what applies to the document in front, as the desktop's palette does (DESIGN.md, Palette): Find and Print… while a note or a PDF is, Close Tab while any document is.
   Files lists the index's names at once, and the notes in the folders git ignores join when their walk lands, which over shared storage is a walk of the whole vault; the names are ranked on the core's side, so a key sends the query and not them.
 - The tree opens under the vault's name, as the desktop's Files pane does, and a chip at that row's end names the order it is listed in ("Name A–Z ▾") and opens the orders as a menu, file name or modified time each either way, with Folders Among Files under them (user decision 2026-11-10).
   The vault's name gives way to the chip on a narrow screen, so the chip is never cut.
@@ -67,6 +68,23 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 - Tags and Links keep the keyboard down when they land: each is a list to read, as the tree is, and the field is there to narrow it.
 - A handle at the top, and a pull down anywhere in it closes it.
   No Close button: Back already does that, and a second way out costing a corner of the screen is a corner spent twice.
+
+### Tabs
+
+- Every file opened from Browse becomes a tab of its own, a row of the tree, Search, Files or Tags as much as a note made there, and so does a file opened from the start screen's Recent files (user decision 2026-12-12).
+  What the document in front leads to takes its place instead, so a link, an image in a note, a highlight on a page or a row of Links opens there, and Back returns from it as before.
+- A file that a tab already holds brings that tab forward where it was left, the front going behind it, so no file is ever open twice.
+- The count of open tabs is a second segment of the Browse button, `Browse │ 3`, which opens the tabs over the document from the foot of the screen, as Browse comes up.
+- They are listed as plain rows, each by its file's whole name with its folder under it, the one in front at the foot in the accent and the others above it by when each was last used, as Files lists the recent files.
+  A tap brings one forward, and ✕ at a row's end or a swipe sideways closes it.
+  Close All and New Tab sit under the rows, and New Tab opens Browse over a blank page for the file to go in it.
+- Back first returns to what the document in front was reached from, then closes its tab for the one used before it.
+  After the last tab Back shows the vault's own screen and then leaves the app.
+- A switch keeps where the reader was, a note's scroll and a PDF's page, zoom and pan, and starts the rest afresh, editing, a find, a selection and undo among them.
+- A tab whose file a sync deleted or renamed goes once the rescan on the app's return finds it gone, and a tap on it before then closes it and says why in the `Snackbar`.
+- A vault keeps its tabs on the phone, each where the reader left it, so they are back whenever it opens.
+  It holds 20 at most (`MAX_TABS`), and past them the tab used longest ago closes without a word (user decision 2026-12-12).
+- A PDF from another app keeps its own viewer outside the tabs, since it belongs to no vault.
 
 ### Note
 
@@ -103,7 +121,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
 ### Image
 
 - An image file — from the files, the switcher, a link, or a tap on it in a note — opens on a screen of its own rather than as a note: the image fitted whole to the screen on the page colour, under the document's bar.
-  A pinch zooms it, the WebView's own.
+  A pinch zooms it, the WebView's own, and Back from one tapped in a note returns to the note where it was left.
 - It is drawn by the note's rule (Colour), and the bar's one action is Invert, which sends this file to the other theme's page for as long as the app runs, as a long press on the image in a note does.
 - A TIFF is not an image here (`imageKind`), unlike on the desktop: neither `BitmapFactory` nor the WebView reads one, so it opens as any other file, and an embed of one in a note, which the shared markdown makes an image, shows as one that did not load.
 
@@ -139,7 +157,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
 
 | Gesture | What it does | Its visible twin |
 |---|---|---|
-| Pull the panel down | Closes Browse | The handle at its top |
+| Pull the panel down | Closes Browse or the tabs | The handle at its top |
 | Swipe across the panel | Steps between Search, Files, Tags, Links and Command | The chips, which travel with it |
 | Tap the content | Puts the chrome up or takes it down | — |
 | Scroll on | Takes the chrome down; scrolling back brings it up | — |
@@ -148,6 +166,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
 | Tap a highlight on a page | Opens the note whose link makes it; Back returns to the page | The highlight |
 | Tap another reader's comment on a page | Shows it with its author in a dialog | The mark pdfium paints |
 | Back on a tag's notes | Returns to the tags | The tag's heading |
+| Swipe a tab's row sideways | Closes that tab | ✕ at the row's end |
 | Tap a tag in a note | Opens Browse on that tag's notes | The tag, in the accent |
 | Tap a task's box in a note | Opens a done box and ticks an open or in-progress one | The box |
 | Long press on a PDF page | Selects the word under the finger; a drag grows it, and the handles move either end | The handles and the floating toolbar it raises |
@@ -160,7 +179,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
   Elsewhere, a tap toggles chrome and a long press selects text.
 - Pull Browse down from a stationary list to close it; a list drag that reaches its edge must stop before a second pull can close the panel.
   Back also closes it.
-- Open Browse with its floating button, which hides with the chrome or keyboard; avoid an undiscoverable edge gesture.
+- Open Browse with its floating button, and the tabs with the count beside it, which hide with the chrome or keyboard; avoid an undiscoverable edge gesture.
 - Feed both axes of PDF panning to one gesture handler so diagonal drags follow the hand.
 - During a pinch, scale the page layer without relaying out the column; commit the zoom on release while keeping the point beneath the fingers fixed.
 
@@ -183,7 +202,7 @@ Provide a visible control for each action that otherwise depends on a gesture.
 
 ## Chrome
 
-- Hide the document bar and Browse button on forward scroll; restore them on reverse scroll or tap, and hide Browse while the keyboard is up.
+- Hide the document bar and Browse button, its tab count with it, on forward scroll; restore them on reverse scroll or tap, and hide Browse while the keyboard is up.
   Share this state through `Chrome` (`ui/Common.kt`).
 - A jump to a heading in a note, in the same note or another, is no scroll of the reader's, so it brings the bar up and leaves it there, as Back and a PDF's Contents do.
 - Two things never fade: the bar while the editor is open, Done being the only way out of it; and the content, a message, or anything holding a decision.
@@ -232,6 +251,9 @@ The shared architecture is in [DESIGN.md](DESIGN.md).
   That stand-in comes from the page cache, or is rendered once after the tile when the cache has let it go, and costs one fit-width bitmap per page on screen.
 - **A PDF from another app is read from a copy** in `cacheDir/pdf`, deleted as soon as the core has it open, so the document never sits in memory whole and the session reads its own file until it closes.
   The provider's descriptor is not read directly, because a pipe has no offsets to read at and the write-back truncates the file pdfium would be reading.
+- **A tab is a descriptor** (`Tab`), a file's path and the place the reader left it, and only the front is composed, made again from its descriptor on a switch, through the path Back from a backlink takes.
+  A PDF holds a pdfium session, an executor and a page cache of an eighth of the heap, and a note's editing runs on one buffer and its autosave, so several kept composed would cost memory and a second writer.
+  Each vault's tabs are kept in the `tabs` preferences by its root, apart from the desktop's sessions, the way back from each kept only while the app runs.
 - **Recents are Android-local** (`Recents.kt`, `SharedPreferences`); vault and file, note and command history is kept separately from desktop window sessions.
   Recent files keeps each vault's file by the vault's root and its path in it, since the switcher's notes are kept by their paths alone and cannot say which vault they are in.
   A file a resume's rescan finds new, a sync's or a download's, counts as used in Files as on the desktop (`Event::FilesUsed`), and since one rescan is one burst, more than ten found together count as none.
