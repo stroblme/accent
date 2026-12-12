@@ -674,7 +674,7 @@ fn read_mixed(row: &adw::SpinRow) -> Option<Result<f64, ()>> {
     if !mixed(row) {
         return None;
     }
-    let Ok(typed) = row.text().trim().parse::<f64>() else {
+    let Some(typed) = read_number(&row.text()) else {
         return Some(Ok(row.value()));
     };
     let range = row.adjustment();
@@ -1542,7 +1542,7 @@ fn typed(row: &adw::SpinRow) -> Option<f64> {
     if !row.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) {
         return None;
     }
-    let typed = row.text().trim().parse::<f64>().ok()?;
+    let typed = read_number(&row.text())?;
     let value = row.value();
     if (typed - value).abs() <= 0.5 / 10f64.powi(row.digits() as i32) {
         return Some(value);
@@ -1551,6 +1551,24 @@ fn typed(row: &adw::SpinRow) -> Option<f64> {
     typed
         .is_finite()
         .then(|| typed.clamp(range.lower(), range.upper()))
+}
+
+/// `text` as a spin row's own reading takes it without an error (`gtk_spin_button_default_input`):
+/// a number to its end by `g_strtod`, which reads the locale's decimal separator and the point
+/// both, so `12,5` typed under a comma locale is what Return lands, spaces round it aside.
+/// `None` for empty text, which GTK reads as 0, and for text with more after its number, where GTK
+/// takes what it could read.
+fn read_number(text: &str) -> Option<f64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let text = std::ffi::CString::new(text).ok()?;
+    let mut end = std::ptr::null_mut();
+    // SAFETY: `text` is NUL-terminated and outlives the call, which points `end` into it.
+    let value = unsafe { glib::ffi::g_strtod(text.as_ptr(), &mut end) };
+    // SAFETY: `end` points at the first byte of `text` not read, its NUL where all was.
+    (unsafe { *end } == 0).then_some(value)
 }
 
 /// Style pairs as a [`Change`] carries them.
@@ -1633,6 +1651,18 @@ mod tests {
         assert_eq!(super::number(0.1 + 0.01 * 5.0), "0.15");
         let c = gtk::gdk::RGBA::new(0.0, 150.0 / 255.0, 130.0 / 255.0, 1.0);
         assert_eq!(super::hex(c), "#009682");
+    }
+
+    /// The point reads under any locale, and a comma reads only where it is the locale's
+    /// separator, never as the 12 before it.
+    #[test]
+    fn a_spin_rows_text_reads_as_gtk_reads_it_whole() {
+        assert_eq!(super::read_number("12.5"), Some(12.5));
+        assert_eq!(super::read_number(" -1e3 "), Some(-1000.0));
+        assert!(matches!(super::read_number("12,5"), None | Some(12.5)));
+        for partial in ["", " ", "-", "12px"] {
+            assert_eq!(super::read_number(partial), None, "{partial:?}");
+        }
     }
 
     #[test]

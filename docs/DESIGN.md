@@ -623,6 +623,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Below them, whatever is selected, Layers: the page's layers, the topmost first, an unnamed one reading "Background" as in draw.io's Layers dialog.
 - Every row is one undo step; spin rows wait for a burst of steps to settle, the four geometry rows read together when it does and so do an end's two, and what a row still holds lands first, on the cells it was made on, when another row changes, an edit or an undo comes, or the selection or the page changes.
   The geometry rows show a number as the file writes it, with a point under any locale, since GTK's numeric spin button refused that point under a comma locale and left the row empty (2026-11-22).
+  A number typed reads as GTK reads it, with the point or the locale's own separator, so `12,5` typed under a comma locale shows on the canvas as it is typed and not only once it lands.
   The keyboard passing through a geometry row writes nothing, so a value finer than the hundredth the row shows stays as the file has it.
   The entry rows — the page's Name, the Style and a Custom dash pattern — have no apply button: what is typed is held until Enter or the keyboard leaving the row, as a layer's name is, and Escape leaves it as typed.
   The canvas shows what Position, Size and Rotation hold for one shape, and Line Start and Line End for one line, at once, as it shows a drag, digits typed into them included, which land as one step with Enter or as the keyboard leaves the row, and at the latest as a drag on the canvas begins.
