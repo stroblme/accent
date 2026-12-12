@@ -83,14 +83,15 @@ impl DiagramTab {
     }
 
     /// Write the editor's `text` to the cell at `place` as one step, unless it reads as the style
-    /// the cell has once a key still being typed is left out ([`Style::settled`]).
-    fn apply_style(self: &Rc<Self>, place: &Place, text: &str) {
+    /// the cell has once a key still being typed is left out ([`Style::typed`]), the caret on line
+    /// `typing` while typing has only paused; `false` while that line waits.
+    fn apply_style(self: &Rc<Self>, place: &Place, text: &str, typing: Option<usize>) -> bool {
         let Some((_, had)) = self.style_of(place) else {
-            return;
+            return true;
         };
-        let style = Style::from_lines(text).settled(&had);
+        let (style, held) = Style::typed(text, &had, typing);
         if had == style {
-            return;
+            return !held;
         }
         let index = {
             let editor = self.editor.borrow();
@@ -102,9 +103,10 @@ impl DiagramTab {
                 None => Some(place.index),
             }
         };
-        let Some(index) = index else { return };
+        let Some(index) = index else { return true };
         let written = style.to_string();
         self.edit(|e, _| e.set_style_string(index, &place.cell, &written));
+        !held
     }
 
     /// The style editors still `open` on this diagram, the others let go of.
@@ -151,10 +153,8 @@ impl App {
         let (weak, applied) = (Rc::downgrade(diagram), place.clone());
         let scratch = Scratch {
             name: std::cell::RefCell::new(diagram.style_title(&name)),
-            apply: Box::new(move |text| {
-                if let Some(diagram) = weak.upgrade() {
-                    diagram.apply_style(&applied, text);
-                }
+            apply: Box::new(move |text, typing| {
+                (weak.upgrade()).is_none_or(|diagram| diagram.apply_style(&applied, text, typing))
             }),
         };
         let language = sourceview5::LanguageManager::default().language(LANGUAGE);

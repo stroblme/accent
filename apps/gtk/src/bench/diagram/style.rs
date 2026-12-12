@@ -1,6 +1,7 @@
 //! The style editor on the sample: Edit Style opens a tab of the cell's style an item a line,
 //! what is typed there reaches the cell once typing pauses, a name on its way to a key waiting
-//! for its `=`, a change elsewhere shows in the tab, Edit Style again comes back to it,
+//! for its `=` and a named style a key starts with for the caret to leave its line, a change
+//! elsewhere shows in the tab, Edit Style again comes back to it,
 //! completion offers keys and values, the star sets and clears the Default Style, Save writes no
 //! file and the session keeps no tab, and the tab closes with its cell and, what was typed handed
 //! over first, with its diagram.
@@ -130,6 +131,35 @@ pub(super) fn style(app: &Rc<App>, rel: &str) {
             tab.undo();
             glib::timeout_future(Duration::from_millis(100)).await;
             println!("bench diagram style keyed undone a={:?}", style("a"));
+
+            // A named style a key starts with waits on the caret's line through the pause, as
+            // `label` on its way to `labelPosition=`, which lands as one step; `label` alone
+            // lands once Return takes the caret off its line, or as the tab is left.
+            let end = || editor.buffer.place_cursor(&editor.buffer.end_iter());
+            end();
+            xtest("key Return; type label; sleep 0.7").await;
+            println!("bench diagram style named paused a={:?}", style("a"));
+            xtest("type Position; key equal; type left; sleep 0.7").await;
+            println!(
+                "bench diagram style named keyed a={:?} history={:?}",
+                style("a"),
+                tab.history()
+            );
+            tab.undo();
+            glib::timeout_future(Duration::from_millis(100)).await;
+            end();
+            xtest("key Return; type label; key Return; sleep 0.7").await;
+            println!("bench diagram style named returned a={:?}", style("a"));
+            tab.undo();
+            glib::timeout_future(Duration::from_millis(100)).await;
+            end();
+            xtest("key Return; type label; sleep 0.7").await;
+            app.reveal_page(&tab.page);
+            glib::timeout_future(Duration::from_millis(100)).await;
+            println!("bench diagram style named left a={:?}", style("a"));
+            tab.undo();
+            app.reveal_page(&editor.page);
+            glib::timeout_future(Duration::from_millis(100)).await;
         }
 
         // A key typed, then the pause that applies it as one step.

@@ -1725,6 +1725,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   It is a text tab over no file (`editor::Scratch`), so it finds, zooms and edits as any code tab does, while the session does not keep it and closing it never asks.
   What is typed reaches the cell 400 ms after typing stops, as one undo step unless it reads as the style the cell already has, and leaving or closing the tab hands it over at once.
   A bare name that is no named style and that the cell does not carry yet, such as `fil` on its way to `fillColor=`, is left out until its `=` comes, so it is neither applied nor an undo step of its own.
+  A named style that a longer key starts with, such as `label` on its way to `labelPosition=`, waits the same way while the caret is on its line, and lands once Return takes the caret off it or the tab is left or closed, while `ellipse` lands at the pause.
   A change made elsewhere, on the canvas, in the Properties pane or by Undo, shows in the tab while nothing typed there is still on its way, and the tab closes once its cell or its diagram goes.
   Its title names the cell by its label, or by its id where it has none, beside the diagram, and Edit Style on the same cell brings the tab back to the front.
   At the start of a line the popup offers the keys the renderer reads (`style::keys`), and after a key's `=` its values, such as shapes, edge styles, perimeters, arrows, alignments and switches, while `drawio-style.lang` colours a key apart from its value.

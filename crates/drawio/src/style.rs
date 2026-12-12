@@ -97,6 +97,29 @@ impl Style {
         }
     }
 
+    /// The style editor's `text` as it reads over `had` ([`from_lines`](Self::from_lines),
+    /// [`settled`](Self::settled)) while typing has paused with the caret on line `typing`, and
+    /// whether that line was left out: a named style a longer key starts with, as `label` starts
+    /// `labelPosition`, waits there for the typing to go on unless `had` carries it already.
+    /// With `None`, the typing is over and nothing waits.
+    pub fn typed(text: &str, had: &Style, typing: Option<usize>) -> (Style, bool) {
+        let starts_key = |name: &str| {
+            (keys::KEYS.iter()).any(|(key, _)| key.len() > name.len() && key.starts_with(name))
+        };
+        let waits = |line: &str| {
+            let name = line.trim();
+            keys::NAMED.contains(&name) && !had.names(name) && starts_key(name)
+        };
+        let held = typing.filter(|&n| text.lines().nth(n).is_some_and(waits));
+        let lines = text.lines().enumerate();
+        let kept: Vec<&str> = lines
+            .filter(|&(n, _)| Some(n) != held)
+            .map(|(_, line)| line)
+            .collect();
+        let style = Style::from_lines(&kept.join("\n")).settled(had);
+        (style, held.is_some())
+    }
+
     /// Whether the style carries the named style `name` (`text`, `ellipse`) as a bare token.
     pub fn names(&self, name: &str) -> bool {
         self.items.iter().any(|(k, v)| k == name && v.is_none())
@@ -786,6 +809,33 @@ mod tests {
             settled("ellipse\nrounded=1\nmine"),
             "ellipse;rounded=1;mine;"
         );
+    }
+
+    #[test]
+    fn a_named_style_a_key_starts_with_waits_on_the_caret_line() {
+        let had = Style::parse("rounded=1;");
+        let typed = |text: &str, typing| {
+            let (style, held) = Style::typed(text, &had, typing);
+            (style.to_string(), held)
+        };
+        // `label` may be on its way to `labelPosition=`, while no key starts with `ellipse`.
+        let waiting = ("rounded=1;".into(), true);
+        assert_eq!(typed("rounded=1\nlabel", Some(1)), waiting);
+        let ellipse = ("rounded=1;ellipse;".into(), false);
+        assert_eq!(typed("rounded=1\nellipse", Some(1)), ellipse);
+        // Off the caret's line, or once the typing is over, it reads.
+        let label = ("rounded=1;label;".into(), false);
+        assert_eq!(typed("rounded=1\nlabel\n", Some(2)), label);
+        assert_eq!(typed("rounded=1\nlabel", None), label);
+        // The named styles a key the editor completes starts with.
+        let none = Style::default();
+        let waits = |name: &&str| Style::typed(name, &none, Some(0)).1;
+        let waiting: Vec<&str> = keys::NAMED.iter().copied().filter(waits).collect();
+        assert_eq!(waiting, ["text", "label", "image", "swimlane"]);
+        // A cell that carries it keeps it.
+        let had = Style::parse("label;rounded=1;");
+        let (style, held) = Style::typed("label\nrounded=1", &had, Some(0));
+        assert_eq!((style, held), (had.clone(), false));
     }
 
     #[test]

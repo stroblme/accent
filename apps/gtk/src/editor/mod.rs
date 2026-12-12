@@ -274,8 +274,13 @@ impl Flavour {
 /// kept by the session, never written, and closed without asking, its text taken first.
 pub struct Scratch {
     pub name: RefCell<String>,
-    pub apply: Box<dyn Fn(&str)>,
+    pub apply: Box<TakeText>,
 }
+
+/// What takes a [`Scratch`] tab's text, given the caret's line while typing has only paused, and
+/// says whether it took it all: what it leaves for the typing to go on is handed over again, at
+/// the latest when the typing is over.
+pub type TakeText = dyn Fn(&str, Option<usize>) -> bool;
 
 /// Named construction preferences, avoiding a growing positional argument list.
 pub struct Prefs {
@@ -501,12 +506,19 @@ impl Tab {
     /// Hand a scratch tab's text to its owner where a save would write it, if it holds any not
     /// handed over yet; `false` for a tab over a file, which the caller saves.
     pub fn apply_scratch(&self) -> bool {
+        self.hand_over(None)
+    }
+
+    /// [`apply_scratch`](Self::apply_scratch), `typing` on the caret's line while typing has only
+    /// paused; what the owner leaves keeps the tab modified.
+    fn hand_over(&self, typing: Option<usize>) -> bool {
         let Some(scratch) = &self.scratch else {
             return false;
         };
         self.autosave.cancel();
-        if self.save.modified.replace(false) {
-            (scratch.apply)(&self.text());
+        if self.save.modified.get() {
+            let taken = (scratch.apply)(&self.text(), typing);
+            self.save.modified.set(!taken);
         }
         true
     }
@@ -1318,10 +1330,17 @@ impl Tab {
         if self.save.disk_changed.get() {
             return;
         }
+        // A scratch's pause hands its text over with the caret's line, which its owner may hold
+        // while the typing goes on; leaving the view hands all of it over.
         self.autosave.call(glib::clone!(
             #[weak(rename_to = tab)]
             self,
-            move || tab.autosave_now()
+            move || match tab.is_scratch() {
+                true => {
+                    tab.hand_over(Some(caret(&tab.buffer).line() as usize));
+                }
+                false => tab.autosave_now(),
+            }
         ));
     }
 
