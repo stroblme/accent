@@ -7,18 +7,20 @@
 //!
 //! A block is highlighted again only when its code changes, the runs being kept by its language and
 //! its code, and a pass highlights for [`BUDGET`] at most, the blocks nearest the caret first: the
-//! rest are highlighted in idle time and coloured by one more pass. A theme change copies the
-//! looks again, GtkSourceView restyling its own tags in place. The native preview colours its code
-//! blocks with the same runs and tags (`preview/code.rs`).
+//! rest are highlighted in idle time, [`BUDGET`] a turn, each coloured where the pass found it
+//! once it is done, unless the note has changed since, which leaves them to the pass that change
+//! brings. A theme change copies the looks again, GtkSourceView restyling its own tags in place.
+//! The native preview colours its code blocks with the same runs and tags (`preview/code.rs`).
 
 use crate::highlight::Offsets;
 use accent_core::markdown::CodeBlock;
+#[cfg(feature = "bench")]
 use accent_core::note::Syntax;
 use gtk::glib;
 use gtk::prelude::*;
 use sourceview5::prelude::*;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -40,8 +42,8 @@ struct State {
     looks: Vec<(String, gtk::TextTag)>,
     /// A block's runs, by its language and a hash of its code.
     runs: HashMap<(String, u64), Runs>,
-    /// The buffers an idle job is highlighting blocks for, by address.
-    pending: HashSet<usize>,
+    /// The blocks an idle job is highlighting for a buffer, by the buffer's address.
+    pending: HashMap<usize, Rc<Waiting>>,
     /// The language each name a block gave stands for, `None` for one GtkSourceView has not.
     languages: HashMap<String, Option<sourceview5::Language>>,
 }
@@ -50,15 +52,46 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::default();
 }
 
-/// Colour `blocks` of `text`, whose characters `offsets` counts, in `buffer`, a note in `syntax`,
-/// and take the colour off code that is no longer a block's.
-pub fn apply(
-    buffer: &sourceview5::Buffer,
-    syntax: Syntax,
-    text: &str,
-    offsets: &Offsets,
-    blocks: &[CodeBlock],
-) {
+#[cfg(feature = "bench")]
+thread_local! {
+    /// The longest turn of an idle job so far, in ms, for `ACCENT_BENCH_STYLE=blocks:`.
+    static WORST_TURN: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// The longest turn of an idle job since the last call, in ms.
+#[cfg(feature = "bench")]
+pub fn take_worst_turn() -> f64 {
+    WORST_TURN.take()
+}
+
+/// Count a turn that began at `started` towards [`take_worst_turn`].
+#[cfg(feature = "bench")]
+fn turned(started: Instant) {
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    WORST_TURN.set(WORST_TURN.get().max(ms));
+}
+
+/// A block a pass found no runs kept for: its language, its code, each range of the code's
+/// characters as the block holds them with where that range starts in the buffer (one range but
+/// in a quote, whose `>` markers break it up), and how many of its runs are tagged already, a
+/// long block's being tagged over several turns.
+struct Block {
+    language: sourceview5::Language,
+    code: String,
+    pieces: Vec<(Range<i32>, i32)>,
+    tagged: usize,
+}
+
+/// What a buffer's idle job has left: the last pass's blocks with no runs kept, the nearest the
+/// caret last, and whether the buffer has changed since that pass, which moves them.
+struct Waiting {
+    blocks: RefCell<Vec<Block>>,
+    stale: Cell<bool>,
+}
+
+/// Colour `blocks` of `text`, whose characters `offsets` counts, in `buffer`, and take the colour
+/// off code that is no longer a block's.
+pub fn apply(buffer: &sourceview5::Buffer, text: &str, offsets: &Offsets, blocks: &[CodeBlock]) {
     let caret = buffer.iter_at_mark(&buffer.get_insert()).offset();
     let mut nearest: Vec<&CodeBlock> = blocks.iter().collect();
     nearest.sort_by_key(|b| {
@@ -74,30 +107,17 @@ pub fn apply(
             continue;
         };
         let code: String = block.code.iter().map(|r| &text[r.clone()]).collect();
-        let Some(runs) = runs(&language, &code, started.elapsed() < BUDGET) else {
-            later.push((language, code));
-            continue;
-        };
-        // The code's characters as the block's ranges hold them, each with where it starts in
-        // the buffer: one range but in a quote, whose `>` markers break it up.
-        let mut at = 0;
-        let pieces: Vec<(Range<i32>, i32)> = block
-            .code
-            .iter()
-            .map(|r| {
-                let chars = offsets.char_of(r.end) - offsets.char_of(r.start);
-                at += chars;
-                (at - chars..at, offsets.char_of(r.start))
-            })
-            .collect();
-        for (run, name) in runs.iter() {
-            for (piece, start) in &pieces {
-                let (from, to) = (run.start.max(piece.start), run.end.min(piece.end));
-                if from < to {
-                    let range = start + from - piece.start..start + to - piece.start;
-                    wanted.entry(name.clone()).or_default().push(range);
-                }
-            }
+        let pieces = pieces(block, offsets);
+        match runs(&language, &code, started.elapsed() < BUDGET) {
+            Some(runs) => place(&runs, &pieces, |name, range| {
+                wanted.entry(name.to_string()).or_default().push(range);
+            }),
+            None => later.push(Block {
+                language,
+                code,
+                pieces,
+                tagged: 0,
+            }),
         }
     }
     let table = buffer.tag_table();
@@ -115,29 +135,183 @@ pub fn apply(
         tags
     });
     crate::highlight::sync_tags(buffer, tags);
-    if !later.is_empty() {
-        highlight_later(buffer, syntax, later);
+    // Taken from the end, so the nearest goes first.
+    later.reverse();
+    highlight_later(buffer, later);
+}
+
+/// The ranges of `block`'s code in characters as its ranges of `offsets`' text hold them, each
+/// with where it starts in the buffer.
+fn pieces(block: &CodeBlock, offsets: &Offsets) -> Vec<(Range<i32>, i32)> {
+    let mut at = 0;
+    (block.code.iter())
+        .map(|r| {
+            let chars = offsets.char_of(r.end) - offsets.char_of(r.start);
+            at += chars;
+            (at - chars..at, offsets.char_of(r.start))
+        })
+        .collect()
+}
+
+/// Call `put` with each of `runs`' tag names and the buffer's range it covers in a block made of
+/// `pieces`.
+fn place(
+    runs: &[(Range<i32>, String)],
+    pieces: &[(Range<i32>, i32)],
+    mut put: impl FnMut(&str, Range<i32>),
+) {
+    for (run, name) in runs.iter() {
+        for (piece, start) in pieces {
+            let (from, to) = (run.start.max(piece.start), run.end.min(piece.end));
+            if from < to {
+                put(name, start + from - piece.start..start + to - piece.start);
+            }
+        }
     }
 }
 
-/// Highlight `blocks` in idle time and style `buffer` again once they all are: one job a buffer,
-/// whose last pass sets off another for whatever is still not highlighted.
-fn highlight_later(
-    buffer: &sourceview5::Buffer,
-    syntax: Syntax,
-    blocks: Vec<(sourceview5::Language, String)>,
-) {
+/// Highlight `blocks` in idle time, [`BUDGET`] a turn, and colour each in `buffer` once it is
+/// done, a long one over as many turns as its tags take: one job a buffer, whose blocks every
+/// later pass replaces with its own. After an edit the blocks are only highlighted, the places the
+/// pass found them in having moved, until the pass the edit brings hands the job its own.
+fn highlight_later(buffer: &sourceview5::Buffer, blocks: Vec<Block>) {
     let address = buffer.as_ptr() as usize;
-    if !STATE.with_borrow_mut(|state| state.pending.insert(address)) {
+    if let Some(waiting) = STATE.with_borrow(|state| state.pending.get(&address).cloned()) {
+        waiting.blocks.replace(blocks);
+        waiting.stale.set(false);
         return;
     }
-    let buffer = buffer.downgrade();
-    later(blocks, move || {
-        STATE.with_borrow_mut(|state| state.pending.remove(&address));
-        if let Some(buffer) = buffer.upgrade() {
-            crate::highlight::apply(&buffer, syntax);
-        }
+    if blocks.is_empty() {
+        return;
+    }
+    let waiting = Rc::new(Waiting {
+        blocks: RefCell::new(blocks),
+        stale: Cell::new(false),
     });
+    STATE.with_borrow_mut(|state| state.pending.insert(address, waiting.clone()));
+    // Told ahead of the edit: `changed` comes after a pass run in its own emission, a short
+    // note's, which would then be taken for stale with no pass to follow it.
+    let (inserted, deleted) = (waiting.clone(), waiting.clone());
+    let mut edited = Some([
+        buffer.connect_insert_text(move |_, _, _| inserted.stale.set(true)),
+        buffer.connect_delete_range(move |_, _, _| deleted.stale.set(true)),
+    ]);
+    let buffer = buffer.downgrade();
+    glib::idle_add_local(move || {
+        let started = Instant::now();
+        let alive = buffer.upgrade();
+        while let Some(buffer) = &alive
+            && started.elapsed() < BUDGET
+        {
+            let Some(mut block) = waiting.blocks.borrow_mut().pop() else {
+                break;
+            };
+            let runs = runs(&block.language, &block.code, true).unwrap_or_default();
+            if waiting.stale.get() {
+                continue;
+            }
+            block.tagged = colour(buffer, &runs, &block, started);
+            if block.tagged < runs.len() {
+                waiting.blocks.borrow_mut().push(block);
+            }
+        }
+        #[cfg(feature = "bench")]
+        turned(started);
+        if alive.is_some() && !waiting.blocks.borrow().is_empty() {
+            return glib::ControlFlow::Continue;
+        }
+        STATE.with_borrow_mut(|state| state.pending.remove(&address));
+        if let (Some(buffer), Some(edited)) = (alive, edited.take()) {
+            edited.into_iter().for_each(|id| buffer.disconnect(id));
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+/// Tag `block`'s `runs` in `buffer` from the first not tagged yet, one at least and the rest until
+/// `started` is [`BUDGET`] behind: how many of them are tagged then. The block carries no code tags
+/// past those.
+fn colour(buffer: &sourceview5::Buffer, runs: &Runs, block: &Block, started: Instant) -> usize {
+    let table = buffer.tag_table();
+    let mut tagged = block.tagged;
+    while tagged < runs.len() && (tagged == block.tagged || started.elapsed() < BUDGET) {
+        place(&runs[tagged..=tagged], &block.pieces, |name, range| {
+            if let Some(tag) = tag(&table, name) {
+                let (start, end) = (
+                    buffer.iter_at_offset(range.start),
+                    buffer.iter_at_offset(range.end),
+                );
+                buffer.apply_tag(&tag, &start, &end);
+            }
+        });
+        tagged += 1;
+    }
+    tagged
+}
+
+/// Whether blocks of `buffer` are waiting to be highlighted, for `ACCENT_BENCH_STYLE=blocks:`.
+#[cfg(feature = "bench")]
+pub fn busy(buffer: &sourceview5::Buffer) -> bool {
+    STATE.with_borrow(|state| state.pending.contains_key(&(buffer.as_ptr() as usize)))
+}
+
+/// How many code tags lie anywhere other than where colouring every block of `buffer`, a note in
+/// `syntax`, at once puts them, for `ACCENT_BENCH_STYLE=blocks:`.
+#[cfg(feature = "bench")]
+pub fn mismatches(buffer: &sourceview5::Buffer, syntax: Syntax) -> usize {
+    let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+    let offsets = Offsets::new(&text);
+    let mut wanted: HashMap<String, Vec<Range<i32>>> = HashMap::new();
+    for block in syntax.code_blocks(&text) {
+        let Some(language) = language(&block.lang) else {
+            continue;
+        };
+        let code: String = block.code.iter().map(|r| &text[r.clone()]).collect();
+        let runs = runs(&language, &code, true).unwrap_or_default();
+        place(&runs, &pieces(&block, &offsets), |name, range| {
+            wanted.entry(name.to_string()).or_default().push(range);
+        });
+    }
+    let table = buffer.tag_table();
+    looks()
+        .iter()
+        .filter(|name| {
+            let have = table
+                .lookup(name)
+                .map(|tag| crate::highlight::runs(buffer, &tag))
+                .unwrap_or_default();
+            crate::highlight::merged(wanted.remove(*name).unwrap_or_default()) != have
+        })
+        .count()
+}
+
+/// How many code tags lie outside every block of `buffer`, a note in `syntax`, in part at least:
+/// where a block was before an edit moved it. Nothing is highlighted to tell, for
+/// `ACCENT_BENCH_STYLE=blocks:`.
+#[cfg(feature = "bench")]
+pub fn stray(buffer: &sourceview5::Buffer, syntax: Syntax) -> usize {
+    let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+    let offsets = Offsets::new(&text);
+    let code = (syntax.code_blocks(&text).iter())
+        .flat_map(|block| block.code.iter())
+        .map(|r| offsets.char_of(r.start)..offsets.char_of(r.end))
+        .collect();
+    let code = crate::highlight::merged(code);
+    let table = buffer.tag_table();
+    looks()
+        .iter()
+        .filter_map(|name| table.lookup(name))
+        .filter(|tag| {
+            let have = crate::highlight::runs(buffer, tag);
+            !crate::highlight::minus(&have, &code).is_empty()
+        })
+        .count()
+}
+
+/// The note tags' names that code is coloured with.
+#[cfg(feature = "bench")]
+fn looks() -> Vec<String> {
+    STATE.with_borrow(|state| state.looks.iter().map(|(name, _)| name.clone()).collect())
 }
 
 /// The runs of `code` in `language`: the ones kept, or else highlighted now if `now`.

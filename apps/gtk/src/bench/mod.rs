@@ -6,6 +6,7 @@ use super::*;
 mod animation;
 mod answer;
 mod attach;
+mod blocks;
 mod chrome;
 mod coast;
 mod compare;
@@ -235,7 +236,9 @@ use user_commands::bench_commands;
 ///   Modes: `typing:<rel>` (4–256 KB typing), `wrap:<rel>,<rel>…` (wrap indent,
 ///   including 10k code lines in the last file), `dragfold:<rel>` (XTEST folded
 ///   selection drag), `seam:<rel>` (hidden-line layout), `listing:<rel>`
-///   (LaTeX listing colours). Every mode requires a scratch vault under `/tmp`.
+///   (LaTeX listing colours), `blocks:<rel>` (a long note's blocks of code coloured after it
+///   opens, an edit, Undo and an edit while they are highlighted, `blocks::bench_blocks`).
+///   Every mode requires a scratch vault under `/tmp`.
 /// - `ACCENT_BENCH_PANES=<relA>,<relB>`: tab moves, a reveal across panes and divider
 ///   stepping; `shells:<rel>`: two shells in split panes ending, one with the keyboard;
 ///   `bar:<a>,<b>,<c>`: a closed pane's keyboard, on its find bar or in its last tab;
@@ -1278,6 +1281,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
         }
         if let Some(rel) = style {
             scratch_only(&app, "ACCENT_BENCH_STYLE");
+            if let Some(rel) = rel.strip_prefix("blocks:") {
+                return blocks::bench_blocks(&app, rel);
+            }
             if let Some(rel) = rel.strip_prefix("dragfold:") {
                 return bench_drag_fold(&app, rel);
             }

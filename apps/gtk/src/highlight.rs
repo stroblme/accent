@@ -322,7 +322,7 @@ pub fn apply(buffer: &sourceview5::Buffer, syntax: Syntax) -> (markdown::Analysi
         true => syntax.code_blocks(&text),
         false => Vec::new(),
     };
-    crate::codeblocks::apply(buffer, syntax, &text, &offsets, &blocks);
+    crate::codeblocks::apply(buffer, &text, &offsets, &blocks);
     (analysis, offsets)
 }
 
@@ -365,7 +365,7 @@ fn sync_runs(
 }
 
 /// The parts of `a` that `b` does not cover. Both sorted by start and neither overlapping itself.
-fn minus(a: &[Range<i32>], b: &[Range<i32>]) -> Vec<Range<i32>> {
+pub(crate) fn minus(a: &[Range<i32>], b: &[Range<i32>]) -> Vec<Range<i32>> {
     let (mut out, mut first) = (Vec::new(), 0);
     for r in a {
         // What ends before `r` starts ends before every later range of `a` starts too.
@@ -432,7 +432,7 @@ fn runs_of(buffer: &sourceview5::Buffer, tags: &[gtk::TextTag]) -> Vec<Vec<Range
 
 /// `ranges` sorted, with the ones that overlap or touch joined and the empty ones gone: the
 /// shape [`runs`] reads a tag back in.
-fn merged(mut ranges: Vec<Range<i32>>) -> Vec<Range<i32>> {
+pub(crate) fn merged(mut ranges: Vec<Range<i32>>) -> Vec<Range<i32>> {
     ranges.sort_by_key(|r| r.start);
     let mut out: Vec<Range<i32>> = Vec::with_capacity(ranges.len());
     for r in ranges.into_iter().filter(|r| r.start < r.end) {
