@@ -2355,7 +2355,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A wrapped line carries on under its own indent, not at the left margin: under the text behind a list, enumeration or quote marker (a task item under its `[`), and one indent level deeper than any other indented line, in every text tab.
   The hang stops at 32 columns: a tag's indent is pixels, not a function of its line.
 - A line holding a run of more than 1,000 characters with nowhere to break it, hex digits or a query string, wraps between any two characters, the words beside the run too, since Pango's word wrap takes time growing with the square of such a run (a keystroke in a 30,000-character line took 2.5 s).
-  Where to break is Pango's own answer, so base64, a path or a paragraph of CJK still wraps where it may break, and `Alt+Z` still unwraps the line; the rendered preview and a notebook's outputs and cells wrap such a line alike.
+  Where to break is Pango's own answer, so base64, a path or a paragraph of CJK still wraps where it may break, and `Alt+Z` still unwraps the line; the rendered preview and a notebook's outputs and cells wrap such a line alike, and a label holding one, a link's preview in the hover say, wraps all of its text so.
 - Markup is styled as it is typed in a note below 16 KB.
   Above that the line under the caret is styled on the keystroke and the full pass waits for the 150 ms debounce: it reads every tag back off the buffer in one walk, 2.4 ms at 64 KB of dense markup, and a keystroke that runs it costs 3–6 ms at 31 KB against 0.9–1.6 ms for the caret's line alone.
   A pass applies and removes tags only where they changed, since GTK lays out again whatever range a tag is applied to or removed from, there or not.

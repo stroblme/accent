@@ -10,7 +10,7 @@
 //!
 //! A line holding a long run Pango finds nowhere to break wraps between any two characters
 //! ([`unbroken`], [`CHAR_WRAP`]), in a text tab, a notebook's outputs and cell placeholders, and
-//! the native preview alike.
+//! the native preview alike, and a label holding one wraps all of its text so ([`label_wrap`]).
 
 use crate::{highlight, typing};
 use gtk::pango;
@@ -84,6 +84,32 @@ pub(crate) const CHAR_WRAP: &str = "char-wrap";
 pub(crate) fn unbroken(line: &str) -> bool {
     let long = |run: &str| run.len() > UNBROKEN && run.chars().nth(UNBROKEN).is_some();
     line.len() > UNBROKEN && line.split(' ').any(long) && longest_run(line) > UNBROKEN
+}
+
+/// How a label holding `text` wraps: between any two characters where a line of it is
+/// [`unbroken`], since Pango's word wrap lays such a run out in seconds for each of the several
+/// layouts a label measures (2.0 s for 30,000 characters at 300 px, 20 ms by `WORD`), else by
+/// `mode`.
+pub(crate) fn label_wrap(text: &str, mode: pango::WrapMode) -> pango::WrapMode {
+    match text.lines().any(unbroken) {
+        true => pango::WrapMode::Char,
+        false => mode,
+    }
+}
+
+/// The characters a label wrapping an [`unbroken`] line by character is at least as wide as. GTK
+/// measures a wrapping label's least width by laying it out at its `width-chars`, by default at no
+/// width at all, a character a line, which took 450 of the 500 ms a 30,000-character run took to
+/// measure.
+const LABEL_CHARS: i32 = 20;
+
+/// Give `label` the wrap its text takes ([`label_wrap`]), and the least width such a wrap is
+/// measured at ([`LABEL_CHARS`]): call it once the text or markup is set, the plain text being what
+/// Pango breaks.
+pub(crate) fn fit_label(label: &gtk::Label, mode: pango::WrapMode) {
+    let wrap = label_wrap(&label.text(), mode);
+    label.set_wrap_mode(wrap);
+    label.set_width_chars(if wrap == mode { -1 } else { LABEL_CHARS });
 }
 
 /// The most characters of `text` in a row that Pango may not break a line between.
@@ -496,6 +522,18 @@ mod tests {
             !unbroken(&"f".repeat(UNBROKEN)),
             "a run of exactly the limit"
         );
+    }
+
+    /// A label wraps all of its text by character once any line of it is unbroken.
+    #[test]
+    fn a_label_holding_an_unbroken_run_wraps_by_character() {
+        let word = pango::WrapMode::WordChar;
+        let digest = "0123456789abcdef".repeat(100);
+        assert_eq!(
+            label_wrap(&format!("**Note**\n\n{digest}\nmore"), word),
+            pango::WrapMode::Char
+        );
+        assert_eq!(label_wrap(&"lorem ipsum\n".repeat(200), word), word);
     }
 
     /// A tab hangs a row from GtkSourceView's stop, whole pixels after the last, not from as many

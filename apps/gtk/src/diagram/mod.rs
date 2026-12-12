@@ -1670,7 +1670,10 @@ fn text_size(widget: &impl IsA<gtk::Widget>, text: &str) -> (f64, f64) {
     layout.set_font_description(Some(&font));
     if layout.pixel_size().0 > WIDEST {
         layout.set_width(WIDEST * gtk::pango::SCALE);
-        layout.set_wrap(gtk::pango::WrapMode::WordChar);
+        layout.set_wrap(crate::wrap::label_wrap(
+            text,
+            gtk::pango::WrapMode::WordChar,
+        ));
     }
     let (w, h) = layout.pixel_size();
     (f64::from(w) + 2.0 * SPACING, f64::from(h) + 2.0 * SPACING)

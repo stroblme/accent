@@ -897,9 +897,9 @@ fn bench_follow_click(app: &Rc<App>, rel: &str) {
 }
 
 /// Hover the first wikilink at two zoom steps through XTEST: `bench hover_aim <x> <y>` for
-/// `build-aux/xtest.py :N "move <x> <y>"`. Report font, size and line height. Walk into
-/// `bench hover_scroll_aim <x> <y>` before wheeling; jumping dismisses it. Hold 5 s for
-/// `import -window root -display :N shot.png`.
+/// `build-aux/xtest.py :N "move <x> <y>"`. Report the main loop's worst stall until it is up,
+/// the label's wrap, font, size and line height. Walk into `bench hover_scroll_aim <x> <y>`
+/// before wheeling; jumping dismisses it. Hold 5 s for `import -window root -display :N shot.png`.
 fn bench_hover(app: &Rc<App>, rel: &str) {
     app.open_path(rel);
     let app = app.clone();
@@ -936,6 +936,8 @@ fn bench_hover(app: &Rc<App>, rel: &str) {
         );
         let point = graphene::Point::new(x as f32, y as f32);
         let point = tab.view.compute_point(&app.window, &point).unwrap_or(point);
+        // The main loop's worst stall from here until the hover is up: laying its text out.
+        let beat = super::native::Beat::start();
         println!("bench hover_aim {:.0} {:.0}", point.x(), point.y());
         let mut popover = None;
         for _ in 0..50 {
@@ -952,7 +954,12 @@ fn bench_hover(app: &Rc<App>, rel: &str) {
             return bench_quit(&app);
         };
         glib::timeout_future(Duration::from_millis(300)).await;
+        let (held, busy) = beat.stop();
         let label = find_widget(&popover, &|w| w.is::<gtk::Label>()).and_downcast::<gtk::Label>();
+        println!(
+            "bench hover held_ms={held:.0} busy_ms={busy:.0} wrap={:?}",
+            label.as_ref().map(|l| l.wrap_mode())
+        );
         let font = |w: &gtk::Widget| w.pango_context().font_description().map(|d| d.to_string());
         println!(
             "bench hover fonts label={:?} view={:?}",

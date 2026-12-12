@@ -284,6 +284,7 @@ impl Popup {
     pub(super) fn set_doc(&self, markup: Option<&str>) {
         if let Some(markup) = markup {
             self.doc.set_markup(markup);
+            crate::wrap::fit_label(&self.doc, pango::WrapMode::WordChar);
             self.doc.set_size_request(-1, -1);
             let (_, wide, _, _) = self.doc.measure(gtk::Orientation::Horizontal, -1);
             // Held at the width it asks for: start-aligned, the popover is laid out at the least

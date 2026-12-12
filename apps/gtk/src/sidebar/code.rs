@@ -351,13 +351,14 @@ impl Code {
 
 /// A selectable, wrapping label for a goal or a type, which can be long and is worth copying out.
 fn text(content: &str) -> gtk::Label {
-    gtk::Label::builder()
+    let label = gtk::Label::builder()
         .label(content)
         .xalign(0.0)
         .wrap(true)
-        .wrap_mode(pango::WrapMode::WordChar)
         .selectable(true)
-        .build()
+        .build();
+    crate::wrap::fit_label(&label, pango::WrapMode::WordChar);
+    label
 }
 
 /// The notebook in front's kernel, as its strip shows it.

@@ -74,9 +74,9 @@ impl Details {
                     .xalign(0.0)
                     .hexpand(true)
                     .wrap(true)
-                    .wrap_mode(pango::WrapMode::WordChar)
                     .selectable(true)
                     .build();
+                crate::wrap::fit_label(&value, pango::WrapMode::WordChar);
                 self.grid.attach(&name, 0, row, 1, 1);
                 self.grid.attach(&value, 1, row, 1, 1);
                 row += 1;

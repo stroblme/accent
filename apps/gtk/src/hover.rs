@@ -517,6 +517,7 @@ impl Hover {
         let (chars, height) = limits(view, &view.buffer().iter_at_offset(at));
         self.label.set_max_width_chars(chars);
         self.label.set_markup(markup);
+        crate::wrap::fit_label(&self.label, pango::WrapMode::WordChar);
         self.label.set_size_request(-1, -1);
         let (_, wide, _, _) = self.label.measure(gtk::Orientation::Horizontal, -1);
         // Held at the width it asks for: the popover's surface takes that width, but a

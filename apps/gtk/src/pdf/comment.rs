@@ -238,11 +238,11 @@ fn card(comments: &[pdf::Comment], pinned: bool) -> gtk::Widget {
         let text = gtk::Label::builder()
             .label(&comment.text)
             .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
             .max_width_chars(48)
             .xalign(0.0)
             .selectable(pinned)
             .build();
+        crate::wrap::fit_label(&text, pango::WrapMode::WordChar);
         if !pinned {
             text.set_lines(TIP_LINES);
             text.set_ellipsize(pango::EllipsizeMode::End);
