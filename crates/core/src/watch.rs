@@ -302,6 +302,11 @@ impl Watcher {
         self.polled.map(Polled::notice)
     }
 
+    /// The folders watched besides the root.
+    pub fn dirs(&self) -> &HashSet<PathBuf> {
+        &self.dirs
+    }
+
     /// Update directory watches on the existing debouncer, retaining pending events that
     /// replacing it would lose. Returns `false` if a new watcher has to switch between polling
     /// and inotify: the budget crossed either way, or a watch refused for want of it.

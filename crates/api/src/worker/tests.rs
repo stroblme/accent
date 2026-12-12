@@ -4,7 +4,7 @@ use super::{Msg, RUN, spawn};
 use crate::local::Ignored;
 use crate::tests::*;
 use crate::{Etag, Event, VaultConfig, fs};
-use accent_core::index::Index;
+use accent_core::index::{Index, Phase};
 use accent_core::watch::VaultEvent;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -869,6 +869,41 @@ fn a_folder_removed_and_made_again_in_one_batch_drops_what_it_held() {
     assert!(
         poll_until(seen, BUDGET),
         "a file written into the folder made again was not seen"
+    );
+}
+
+/// A folder made inside a subfolder while a cold index's first walk runs, after the walk listed
+/// that subfolder, is taken in once the walk ends, with the file made in it: the subfolder had
+/// no watch yet. Real watcher events.
+#[test]
+fn a_folder_made_in_a_subfolder_during_a_cold_walk_is_taken_in() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("sub")).unwrap();
+    for i in 0..3000 {
+        std::fs::write(root.path().join(format!("sub/n{i}.md")), "body").unwrap();
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let (vault, events) = crate::Vault::open_at(
+        root.path(),
+        &cache.path().join("index.db"),
+        VaultConfig::default(),
+    )
+    .unwrap();
+    // The first batch written, by when the walk has listed every folder.
+    let writing = |e: &Event| matches!(e, Event::Progress(p) if p.phase == Phase::Index);
+    assert!(wait_for(&events, writing, BUDGET).is_some());
+    std::fs::create_dir(root.path().join("sub/new")).unwrap();
+    std::fs::write(root.path().join("sub/new/x.md"), "x").unwrap();
+    let found = || {
+        vault
+            .file_paths(false)
+            .unwrap()
+            .iter()
+            .any(|p| p == "sub/new/x.md")
+    };
+    assert!(
+        poll_until(found, BUDGET),
+        "the folder made during the walk was missed"
     );
 }
 

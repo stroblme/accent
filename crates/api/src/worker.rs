@@ -1,7 +1,7 @@
 //! Off-thread index writer and filesystem watcher. Batched messages combine bulk sync changes
 //! into one [`Event`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::Result;
 
@@ -258,12 +258,8 @@ struct Batch {
 impl Worker {
     fn run(mut self) {
         // Watch before walking, so a change made during the first reconcile is not lost between
-        // the two.
-        //
-        // ponytail: on a cold cache the index lists no directories yet, so this first watcher
-        // covers the vault root alone and a change made deeper during the initial reconcile is
-        // missed until the rebuild below. Build the watch set from the scan result instead of
-        // the cache if that ever bites.
+        // the two. On a cold cache the index lists no directories yet and this covers the root
+        // alone: the walk looks again at what changed in the rest once it ends (`unheard`).
         self.rebuild_watcher();
         self.reconcile("", &BTreeSet::new(), Vec::new());
 
@@ -620,7 +616,8 @@ impl Worker {
     /// During long scans, process git events, watch changes and exclusions between
     /// batches; defer other messages to [`Worker::run`] in arrival order. The files it adds are
     /// new ([`Event::FilesAdded`]) unless they lie under `moved`, where a move put them, and are
-    /// counted with `added`, what the batch asking for the walk added.
+    /// counted with `added`, what the batch asking for the walk added. What changed meanwhile
+    /// where no watch heard it is walked after it ([`Worker::unheard`]).
     fn reconcile(&mut self, dir: &str, moved: &BTreeSet<String>, mut added: Vec<String>) {
         // Whatever asked for a walk of this folder or of one inside it is answered by this one.
         if self
@@ -630,6 +627,8 @@ impl Worker {
         {
             self.due = None;
         }
+        let since = SystemTime::now();
+        let watched = (self.watcher.as_ref()).map_or_else(HashSet::new, |w| w.dirs().clone());
         let mut excluded = None;
         let Worker {
             root,
@@ -712,6 +711,10 @@ impl Worker {
                     self.dangling
                         .retain(|rel| !dir.is_empty() && !is_under(rel, dir));
                     self.dangling.extend(std::mem::take(&mut stats.dangling));
+                    // After the watches above are set, so whatever changes from here on is heard.
+                    if let Some(dir) = self.unheard(&watched, since) {
+                        let _ = self.tx.send(Msg::Rescan(dir));
+                    }
                 }
                 // What the walk took in before the watcher's news of it could arrive, which then
                 // reads as no change (`Worker::unchanged`): in an unwatched vault, an open tab
@@ -741,6 +744,21 @@ impl Worker {
                 self.emit(Event::WalkFailed);
             }
         }
+    }
+
+    /// The folder to walk again once a walk begun at `since` has ended and its folders are
+    /// watched: the deepest holding every folder that had no watch as the walk began (each one,
+    /// on a cold index) and has changed since. No watch heard what changed in such a folder
+    /// meanwhile, a folder made in it after the walk listed it among that, and no walk but the
+    /// next would take it in. The ctime tells: an entry made, removed or renamed in a folder moves
+    /// it, and no tool sets it back as `rsync` does the mtime.
+    fn unheard(&self, watched: &HashSet<PathBuf>, since: SystemTime) -> Option<String> {
+        self.watcher.as_ref()?;
+        let dirs = self.index.dirs(&self.root).ok()?;
+        (dirs.iter())
+            .filter(|dir| !watched.contains(*dir) && changed_since(dir, since))
+            .filter_map(|dir| self.rel(dir))
+            .reduce(|a, b| common_dir(&a, &b).to_string())
     }
 
     fn wake_pdf_text(&self) {
@@ -1418,6 +1436,14 @@ fn ref_dirs(dir: &Path, dirs: &mut Vec<PathBuf>) {
 /// A directory with something in it, which is what a moved-in tree looks like.
 fn has_children(path: &Path) -> bool {
     std::fs::read_dir(path).is_ok_and(|mut d| d.next().is_some())
+}
+
+/// Whether `path` changed at `since` or later, by its ctime.
+fn changed_since(path: &Path, since: SystemTime) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| {
+        let ctime = Duration::new(m.ctime().max(0) as u64, m.ctime_nsec() as u32);
+        UNIX_EPOCH + ctime >= since
+    })
 }
 
 /// The watcher saying it lost events (a queue overflow), which only a walk makes up for.
