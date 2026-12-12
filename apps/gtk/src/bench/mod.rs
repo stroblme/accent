@@ -345,8 +345,9 @@ use user_commands::bench_commands;
 ///   at the end and Ctrl+wheel zoom),
 ///   `broken:<rel_path or absolute path>` (truncation/recovery; scratch file),
 ///   `deep:<rel_path>[,<percent>]` (800% default; a few text pages),
-///   `synctex:<rel_path>` (source/PDF round trip; scratch LaTeX `-synctex=1`
-///   build, or XTEST missing-data menu probe without SyncTeX),
+///   `synctex:<rel_path>[,<word>…]` (source/PDF round trip; scratch LaTeX `-synctex=1`
+///   build, or XTEST missing-data menu probe without SyncTeX; with words, Go to Source from
+///   each word Find finds and Show in PDF back),
 ///   `comments:<rel_path>` (tooltips, pinning, highlights and comment outline;
 ///   scratch generated `Attachments/comments.pdf`),
 ///   `hover:<rel_path>` (the Ctrl-hover link preview of every link on the first page at 100 %
@@ -376,7 +377,9 @@ use user_commands::bench_commands;
 ///   stretched, turned, copied and cut; image files and an image dropped as another application
 ///   drops them, an image row dragged from the Files tree, an eraser pass; each against the file,
 ///   a held picture pictured light and dark into `$TMPDIR`; then the render thread's time over a
-///   12-megapixel JPEG; writes the file, and `picture-drill.png` into the vault).
+///   12-megapixel JPEG and the main loop's longest hold as it is copied and pasted back
+///   (`copy_hold_ms`, `pasted=`, `paste_hold_ms`); writes the file, and `picture-drill.png` into
+///   the vault).
 /// - `ACCENT_BENCH_DRAWING=1`: New Drawing; `file`: New File named `Blank.pdf`;
 ///   `sketch:<rel_note>`: Insert Sketch.
 /// - `ACCENT_BENCH_TABS=<rel_note>,<rel_pdf>`: preview/tab close transitions.
