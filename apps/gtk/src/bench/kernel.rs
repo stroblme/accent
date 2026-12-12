@@ -5,7 +5,8 @@ use crate::notebook::NotebookTab;
 use accent_core::notebook::output::{Data, Output};
 
 /// How long each step may take, in ms: a kernel's start is given a minute, and a remote one the
-/// link.
+/// link. `make drills` gives a drill a loaded run's time and this on top (`build-aux/drills.sh`),
+/// so that a step that never comes is said before the launch is ended.
 const WAIT: u64 = 90_000;
 
 /// The notebook the drill writes and runs: a print, a result, `input()`, a sleep to interrupt,

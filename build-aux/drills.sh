@@ -131,12 +131,15 @@ EOF
 	expect debug debug
 }
 
-# Under a scratch HOME too, since IPython keeps its history in `~/.ipython`.
+# Under a scratch HOME too, since IPython keeps its history in `~/.ipython`. Its budget is a run on
+# a loaded host (79 s on AMCOMP, where the main thread laid the long print out for 38 s of it) and
+# then a step's own 90 s wait, so a step that never comes says so before the launch is ended, and
+# a launch ended anyway shows what it printed until then.
 drill_kernel() {
 	export HOME="$dir/home"
 	mkdir "$HOME"
 	python3 -c "import ipykernel" 2>/dev/null || { echo "SKIPPED the kernel drill: no ipykernel"; return 0; }
-	launch 90 ACCENT_BENCH_KERNEL=run.ipynb >"$dir/kernel"
+	launch 180 ACCENT_BENCH_KERNEL=run.ipynb >"$dir/kernel" || { cat "$dir/kernel"; return 1; }
 	expect kernel kernel
 }
 
@@ -154,7 +157,7 @@ drill_kernelspec() {
 	export HOME="$dir/home" JUPYTER_PATH="$dir/jupyter"
 	mkdir "$HOME"
 	python3 -c "import ipykernel" 2>/dev/null || { echo "SKIPPED the kernelspec drill: no ipykernel"; return 0; }
-	launch 90 ACCENT_BENCH_KERNEL=spec:spec.ipynb >"$dir/kernelspec"
+	launch 120 ACCENT_BENCH_KERNEL=spec:spec.ipynb >"$dir/kernelspec" || { cat "$dir/kernelspec"; return 1; }
 	expect kernelspec kernel
 }
 
