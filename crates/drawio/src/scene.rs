@@ -1318,7 +1318,22 @@ fn point_along(points: &[Point], x: f64, y: f64, offset: Point) -> Point {
 fn fill(style: &Resolved, fill: Fill, outline: &[PathCmd], place: &Placement) -> Option<Paint> {
     match fill {
         Fill::None => None,
-        Fill::Cell => paint(style, outline, place),
+        Fill::Cell => {
+            let from = style.color("fillColor")?;
+            let to = style.color("gradientColor");
+            let direction = style.get("gradientDirection");
+            Some(paint(style, from, to, direction, outline, place))
+        }
+        Fill::Inside => {
+            // A `fillColor2` of `none` before a gradient still starts it, at no opacity, as
+            // draw.io's `setGradient` takes it, which SVG reads as clear black
+            // (`mxShapeBasicRect2.paintVertexShape`, Shapes.js 4972-4988).
+            let to = style.color("gradientColor2");
+            let clear = to.map(|_| Color::BLACK.fade(0.0));
+            let from = style.color("fillColor2").or(clear)?;
+            let direction = style.get("gradientDirection2");
+            Some(paint(style, from, to, direction, outline, place))
+        }
         Fill::Own(colour) => Some(Paint::Solid(
             colour.fade(style.num("fillOpacity", 100.0) / 100.0),
         )),
@@ -1333,41 +1348,47 @@ fn fill(style: &Resolved, fill: Fill, outline: &[PathCmd], place: &Placement) ->
     }
 }
 
-/// Resolve fill colour, opacity and gradient within the outline's box before
-/// `place` mirrors and rotates it. Gradients follow `gradientDirection` (south by
-/// default, or radial from the centre). Per-path bounds match draw.io's SVG
-/// `objectBoundingBox` gradients (`mxSvgCanvas2D.createSvgGradient`).
-fn paint(style: &Resolved, outline: &[PathCmd], place: &Placement) -> Option<Paint> {
+/// `from`, or with `to` a gradient from it to `to` within the outline's box, both at the cell's
+/// `fillOpacity`, before `place` mirrors and rotates it. Gradients follow `direction` (south by
+/// default, or radial from the centre). Per-path bounds match draw.io's SVG `objectBoundingBox`
+/// gradients (`mxSvgCanvas2D.createSvgGradient`).
+fn paint(
+    style: &Resolved,
+    from: Color,
+    to: Option<Color>,
+    direction: Option<&str>,
+    outline: &[PathCmd],
+    place: &Placement,
+) -> Paint {
     let alpha = style.num("fillOpacity", 100.0) / 100.0;
-    let from = style.color("fillColor")?.fade(alpha);
-    let gradient = style.color("gradientColor");
-    let Some((to, bounds)) = gradient.and_then(|to| Some((to, geom::path_bounds(outline)?))) else {
-        return Some(Paint::Solid(from));
+    let from = from.fade(alpha);
+    let Some((to, bounds)) = to.and_then(|to| Some((to, geom::path_bounds(outline)?))) else {
+        return Paint::Solid(from);
     };
     let to = to.fade(alpha);
     let (l, t, r, b) = (bounds.x, bounds.y, bounds.right(), bounds.bottom());
     let mid = bounds.centre();
-    let (start, end) = match style.get("gradientDirection").unwrap_or("south") {
+    let (start, end) = match direction.unwrap_or("south") {
         "radial" => {
-            return Some(Paint::Radial {
+            return Paint::Radial {
                 from,
                 to,
                 centre: place.apply(mid),
                 radii: (bounds.w / 2.0, bounds.h / 2.0),
                 rotation: place.degrees,
-            });
+            };
         }
         "north" => (Point::new(mid.x, b), Point::new(mid.x, t)),
         "east" => (Point::new(l, mid.y), Point::new(r, mid.y)),
         "west" => (Point::new(r, mid.y), Point::new(l, mid.y)),
         _ => (Point::new(mid.x, t), Point::new(mid.x, b)),
     };
-    Some(Paint::Linear {
+    Paint::Linear {
         from,
         to,
         start: place.apply(start),
         end: place.apply(end),
-    })
+    }
 }
 
 /// How `part` of a shape is stroked: with the cell's stroke `cell`, or a dashed colour of its

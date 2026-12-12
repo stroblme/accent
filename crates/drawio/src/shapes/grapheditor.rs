@@ -821,9 +821,9 @@ impl Cut {
 /// `bottom` and `left` leave on (`mxShapeBasicRect2`, Shapes.js 4770-6261). A corner beside a
 /// side left off stays square, so each run of sides is one line joined through its corners.
 /// A second outline runs `indent` inside the first with corners of its own, the other way round:
-/// stroked with `rectOutline=double`, filled with the inside colour `fillColor2`, and with
-/// `frame` closing the band between the two, which is then the whole shape.
-// ponytail: the inside's gradient (`gradientColor2`, `gradientDirection2`) is not drawn.
+/// stroked with `rectOutline=double`, filled with the inside colour `fillColor2` or its gradient
+/// to `gradientColor2` ([`Fill::Inside`]), and with `frame` closing the band between the two,
+/// which is then the whole shape.
 pub(super) fn basic_rect(b: Rect, style: &Resolved) -> Vec<Part> {
     let (w, h) = (b.w, b.h);
     let absolute = style.flag("absoluteCornerSize", true);
@@ -927,8 +927,11 @@ pub(super) fn basic_rect(b: Rect, style: &Resolved) -> Vec<Part> {
     }
     body.push(PathCmd::Close);
     let mut parts = Vec::new();
-    let inside = style.color("fillColor2").filter(|_| !frame);
-    if on == [true; 4] && !double && !frame && inside.is_none() {
+    let inside = ["fillColor2", "gradientColor2"]
+        .iter()
+        .any(|key| style.color(key).is_some())
+        && !frame;
+    if on == [true; 4] && !double && !frame && !inside {
         parts.push(Part::body(body));
     } else {
         let mut lines = Vec::new();
@@ -964,7 +967,7 @@ pub(super) fn basic_rect(b: Rect, style: &Resolved) -> Vec<Part> {
         if !frame {
             parts.push(Part::filled(body, Fill::Cell));
         }
-        if let Some(colour) = inside {
+        if inside {
             // From the top-left corner, or `i` along the top when the top is off, as draw.io
             // starts it even with the left off too.
             let first = match on[0] {
@@ -974,7 +977,7 @@ pub(super) fn basic_rect(b: Rect, style: &Resolved) -> Vec<Part> {
             let mut path = vec![PathCmd::MoveTo(first)];
             path.extend(inner_back(0, 0));
             path.push(PathCmd::Close);
-            parts.push(Part::filled(path, Fill::Own(colour)));
+            parts.push(Part::filled(path, Fill::Inside));
         }
         parts.push(match frame {
             true => Part::body(lines),
@@ -1566,7 +1569,7 @@ mod tests {
         let parts = vertex("mxgraph.basic.rect", R, &s);
         assert_eq!(parts.len(), 3, "fill, inside and lines");
         assert!(parts[0].fill == Fill::Cell && !parts[0].stroke);
-        assert!(matches!(parts[1].fill, Fill::Own(_)) && !parts[1].stroke);
+        assert!(parts[1].fill == Fill::Inside && !parts[1].stroke);
         assert!(parts[2].fill == Fill::None && parts[2].stroke);
         // Each corner snipped 10 deep outside and, `indent` in, from 12 along each side.
         let p = Point::new;

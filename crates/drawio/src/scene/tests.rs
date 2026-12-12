@@ -552,6 +552,39 @@ fn a_gradient_runs_its_direction_across_the_outline_it_fills() {
 }
 
 #[test]
+fn a_basic_rects_inside_runs_its_own_gradient_across_its_own_outline() {
+    let r = Rect::new(0.0, 0.0, 100.0, 40.0);
+    // The last fill, after the shape's own and before its lines.
+    let inside = |style: &str| {
+        let style = format!("shape=mxgraph.basic.rect;top=0;indent=5;{style}");
+        let s = scene(&page(vec![Cell::new_vertex("v", "1", r, &style, "")]));
+        s.prims.iter().rev().find_map(|p| match p {
+            Prim::Path { fill, .. } => fill.clone(),
+            _ => None,
+        })
+    };
+    let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
+    // With the top off the inside reaches the top edge, so it runs 5 to 95 across 0 to 35.
+    let east = "fillColor2=#ff0000;gradientColor2=#0000ff;gradientDirection2=east;";
+    let (start, end) = (Point::new(5.0, 17.5), Point::new(95.0, 17.5));
+    assert_eq!(
+        inside(east),
+        Some(Paint::Linear {
+            from: red,
+            to: blue,
+            start,
+            end
+        })
+    );
+    assert_eq!(inside("fillColor2=#ff0000;"), Some(Paint::Solid(red)));
+    // From `none` the gradient starts clear.
+    match inside("gradientColor2=#0000ff;") {
+        Some(Paint::Linear { from, to, .. }) => assert_eq!((from.a, to), (0, blue)),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn a_shape_faces_its_direction_and_mirrors_with_its_flips() {
     let tip_at = |style: &str, tip: Point| {
         let r = Rect::new(0.0, 0.0, 80.0, 40.0);

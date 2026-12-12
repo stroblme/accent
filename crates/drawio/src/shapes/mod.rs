@@ -54,6 +54,9 @@ pub enum Fill {
     /// A colour of the shape's own at the cell's `fillOpacity`, as a swimlane's body takes its
     /// `swimlaneFillColor`.
     Own(Color),
+    /// The cell's second fill, inside `mxgraph.basic.rect`: its `fillColor2` or the gradient
+    /// `gradientColor2` gives it.
+    Inside,
     /// Shading over the body: black at this opacity, or white where it is negative
     /// (`darkOpacity`).
     Shade(f64),
