@@ -615,22 +615,31 @@ fn a_text_is_cut_into_parts_that_each_fit_as_json() {
     assert!(!carries(&"\"".repeat(PART / 2 + 1)));
 }
 
+/// How long a call whose line is about [`MAX_LINE`] long waits on a quiet host. A debug build
+/// takes seconds to read or write such a line as JSON, each a silence the call's [`DEADLINE`]
+/// counts, where a release build takes under a second (AMCOMP 2026-12-11: 3.3, 5.9 and 3.3 s
+/// for the host to read a part, the host to write the read's answer and the client to read it,
+/// against 0.5, 0.2 and 0.5 s), and a loaded host takes longer still.
+const LONG_LINE_DEADLINE: Duration = Duration::from_secs(120);
+
 /// A save too long for one request goes in parts and lands whole at the etag it was asked at,
 /// nothing left staged beside the file, and what it wrote reads back whole, its answer longer
 /// than the line a host reads too.
 #[test]
 fn a_save_past_the_line_a_host_reads_lands_in_parts_and_reads_back_whole() {
     let w = Wired::open();
-    let call = |method: &str, params: Value| w.client.call::<Value>(method, params);
+    let call = |method: &str, params: Value| {
+        let asked = Mutex::new(None);
+        w.client
+            .call_tracked::<Value>(method, params, &asked, LONG_LINE_DEADLINE)
+    };
     let (_, etag): (String, Etag) = w.client.call("read", json!(["a.md"])).unwrap();
     // Quotes, which JSON writes twice as long: past the line, at half of it in bytes.
     let text = "\"".repeat(MAX_LINE / 2 + 1);
     let gate = accent_core::fs::Gate::Etag(Some(etag));
     let fresh = save(&call, "a.md", &text, gate).unwrap();
-    let read: crate::Read = w
-        .client
-        .call("read_text_within", json!(["a.md", null]))
-        .unwrap();
+    let read = call("read_text_within", json!(["a.md", null])).unwrap();
+    let read: crate::Read = serde_json::from_value(read).unwrap();
     assert!(matches!(&read, crate::Read::Text(t) if t.text == text && t.etag == fresh));
     assert_eq!(staged(w._root.path()), 0);
 }
@@ -789,7 +798,7 @@ fn a_call_waits_for_as_long_as_it_was_given() {
 fn an_answer_still_arriving_holds_its_call_past_the_deadline() {
     let (server_in, client_out) = std::io::pipe().unwrap();
     let (client_in, mut server_out) = std::io::pipe().unwrap();
-    // A host that sends each answer in twelve pieces, 50 ms apart, each longer than a pong, whose
+    // A host that sends each answer in twelve pieces, 200 ms apart, each longer than a pong, whose
     // pieces count for nothing.
     let server = std::thread::spawn(move || {
         for line in BufReader::new(server_in)
@@ -802,7 +811,7 @@ fn an_answer_still_arriving_holds_its_call_past_the_deadline() {
             };
             let answer = encode(&json!({"jsonrpc": "2.0", "id": id, "result": "x".repeat(6000)}));
             for piece in answer.chunks(answer.len().div_ceil(12)) {
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(200));
                 if server_out.write_all(piece).is_err() {
                     return;
                 }
@@ -816,7 +825,9 @@ fn an_answer_still_arriving_holds_its_call_past_the_deadline() {
         Box::new(|| {}),
     );
     let t = Instant::now();
-    let deadline = Duration::from_millis(200);
+    // Far longer than the pieces' 200 ms apart, as a loaded host may hold a thread of the test's
+    // for hundreds of them.
+    let deadline = Duration::from_secs(1);
     let answer = client.call_tracked::<String>("read", json!([]), &Mutex::new(None), deadline);
     assert_eq!(answer.map(|text| text.len()), Ok(6000));
     assert!(t.elapsed() > 2 * deadline, "it took {:?}", t.elapsed());
@@ -866,7 +877,9 @@ fn a_cancel_does_not_wait_behind_a_request_still_being_sent() {
 /// deadline counts from once its writer has handed ssh the rest.
 #[test]
 fn a_request_still_arriving_keeps_the_host_listening_and_says_so() {
-    let silence = Duration::from_millis(300);
+    // Far longer than the pieces' 50 ms apart, as a loaded host may hold a thread of the test's
+    // for hundreds of them, and still short of the 2.4 s the two notes take anyway.
+    let silence = Duration::from_secs(1);
     let dir = tempfile::tempdir().unwrap();
     let (vault, events) = Local::open_at(
         dir.path(),
@@ -883,7 +896,7 @@ fn a_request_still_arriving_keeps_the_host_listening_and_says_so() {
     let request = encode(
         &json!({"jsonrpc": "2.0", "id": 1, "method": "nonesuch", "params": ["x".repeat(4000)]}),
     );
-    // Twice the host's silence in pieces, 50 ms apart, the last with the newline.
+    // More than twice the host's silence in pieces, 50 ms apart, the last with the newline.
     let writer = std::thread::spawn(move || {
         for piece in request.chunks(request.len().div_ceil(48)) {
             std::thread::sleep(Duration::from_millis(50));
