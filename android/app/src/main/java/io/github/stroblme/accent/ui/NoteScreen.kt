@@ -321,7 +321,8 @@ private fun Rendered(
                     val heading = link != null && page != null &&
                         click(link, baseUri(page.rel)) == Click.Scroll
                     if (heading) jump()
-                    image?.let { model.openFile(it.rel) } != null || heading
+                    // Back from the image comes back to this note, where it was left.
+                    image?.let { model.openFrom(it.rel) } != null || heading
                 },
             ) {
                 if (!finding) view?.clearMatches()

@@ -310,7 +310,7 @@ fun BrowseScreen(
                     // to here as every other row is.
                     when {
                         out && it in unwritten -> model.create(it)
-                        else -> model.openBacklink(it, from = to)
+                        else -> model.openFrom(it)
                     }
                     onClose()
                 }

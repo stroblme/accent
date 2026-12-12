@@ -41,6 +41,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         loose = intent.pdfUri()
         grants = intent.flags
+        // Before anything is drawn, so the picker does not flash up on the way to the vault.
+        if (loose == null) model.start()
         setContent {
             AccentTheme {
                 val state by model.state.collectAsState()
@@ -70,15 +72,29 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Apply a new `VIEW` intent only for a different PDF; unrelated intents retain the current screen.
+     * Apply a new `VIEW` intent for its PDF, and the launcher's for the vault; other intents, the
+     * indexing notification's among them, retain the current screen.
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // The launcher reaches a task another app's PDF started this way. That PDF has no way
+        // back of its own, so it gives way to the vault; one picked from Recent files keeps Back.
+        if (intent.action == Intent.ACTION_MAIN) {
+            if (!picked) loose = null
+            model.start()
+            return
+        }
         val pdf = intent.pdfUri() ?: return
         setIntent(intent)
         loose = pdf
         picked = false
         grants = intent.flags
+    }
+
+    /** Where the reader is in the front tab changes without a state change to write it on. */
+    override fun onStop() {
+        super.onStop()
+        model.keepTabs()
     }
 
     override fun onResume() {

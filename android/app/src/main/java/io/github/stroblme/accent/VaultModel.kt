@@ -57,6 +57,9 @@ fun TextFieldState.load(text: String) {
 /** The document in front of the reader: a note, a PDF or an image, one at a time. */
 sealed interface Doc {
     val rel: String
+
+    /** What closing it goes back to. Anything else opened lets it go. */
+    val back: Back? get() = null
 }
 
 /** What the note in front of the reader is, and what the vault has to say about it. */
@@ -85,8 +88,7 @@ data class Open(
     val leaving: Boolean = false,
     /** Pending exit after a failed save, with its reason ([VaultModel.answer]). */
     val unsaved: String? = null,
-    /** What closing the note goes back to. Anything else opened lets it go. */
-    val back: Back? = null,
+    override val back: Back? = null,
 ) : Doc {
     /** Whether [typed] holds anything the vault does not have: what a write would put there. */
     fun dirty(typed: CharSequence): Boolean = typed.toString() != text
@@ -111,7 +113,12 @@ data class OpenPdf(
 ) : Doc
 
 /** Open image path and animation flag. Animated images cannot be recoloured or inverted. */
-data class OpenImage(override val rel: String, val path: String, val animated: Boolean) : Doc
+data class OpenImage(
+    override val rel: String,
+    val path: String,
+    val animated: Boolean,
+    override val back: Back? = null,
+) : Doc
 
 /** [rel] at [path], read for whether it moves. Blocking. */
 private fun imageAt(rel: String, path: String) = OpenImage(rel, path, isAnimated(path))
@@ -162,6 +169,8 @@ data class VaultState(
     /** Why [searched] could not be searched, said where [results] would say nothing matched. */
     val searchFailed: String? = null,
     val doc: Doc? = null,
+    /** The files open behind [doc], the one used last first ([behind]). */
+    val tabs: List<Tab> = emptyList(),
     val message: String? = null,
     /** The vault's worker is gone ([Event.WorkerGone]): nothing reads the vault until it reopens. */
     val gone: Boolean = false,
@@ -193,8 +202,31 @@ data class VaultState(
         },
     )
 
-    /** The document in front closed: back to the PDF the note was reached from, else nothing. */
-    fun closed(): VaultState = copy(doc = (note?.back as? Back.Pdf)?.pdf)
+    /** How many tabs are open, the one in front among them. */
+    val tabCount: Int get() = tabs.size + if (doc == null) 0 else 1
+
+    /** The document in front as a tab, at [here] if that is where the reader is in it. */
+    fun frontTab(here: Back.File?): Tab? = doc?.let { d ->
+        val place = backTo(d.rel, here)
+        Tab(d.rel, place.at, place.scroll, d.back)
+    }
+
+    /** [doc] brought to the front by [how], the one it replaces read at [here] ([behind]). */
+    fun opened(doc: Doc, how: Arrival, here: Back.File?): VaultState =
+        copy(doc = doc, tabs = behind(tabs, frontTab(here), doc.rel, how))
+
+    /** A blank page in front, for a new tab, the document there kept as the tab used last. */
+    fun blank(here: Back.File?): VaultState =
+        copy(doc = null, tabs = (listOfNotNull(frontTab(here)) + tabs).take(MAX_TABS - 1))
+
+    /**
+     * The document in front closed: back to the PDF the note was reached from, which no tab holds
+     * any more, else nothing.
+     */
+    fun closed(): VaultState {
+        val pdf = (note?.back as? Back.Pdf)?.pdf ?: return copy(doc = null)
+        return copy(doc = pdf, tabs = tabs.filter { it.rel != pdf.rel })
+    }
 
     /** [query] searched: [hits], or why there are none to show. */
     fun answered(query: String, hits: Result<List<SearchHit>>): VaultState = copy(
@@ -410,6 +442,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
 
     val recents = Recents(app)
     private val orders = FileOrders(app)
+    private val store = TabStore(app)
 
     /** Hoisted editor buffer shared by rendering, saving, and conflict resolution. */
     val buffer = TextFieldState()
@@ -479,32 +512,56 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** [start] has run in this process: a vault closed since stays closed. */
+    private var started = false
+
+    /**
+     * Open the vault used last, straight onto its tabs, rather than the picker: once per process,
+     * on the launcher's start, and only with no vault open.
+     */
+    fun start() {
+        if (started) return
+        started = true
+        if (_state.value.root != null) return
+        recents.list(Recents.Kind.Vaults).firstOrNull(::isVault)?.let { open(it) }
+    }
+
     /**
      * Open [root] asynchronously, leaving the picker immediately and discarding superseded results,
-     * and then [rel] in it if one is given, as a recent file asks.
+     * onto the tabs it was left with, and then [rel] in it if one is given, as a recent file asks.
      */
     fun open(root: String, rel: String? = null) {
+        // The vault open until now, if any: Reopen opens it again from what is written here.
+        keepTabs()
         shown.next()
+        here = null
         _state.value = VaultState(root = root, opening = true)
         _names.value = null
         ignored = emptyList()
         viewModelScope.launch {
-            val opened = withContext(Dispatchers.IO) { runCatching { Vault.open(root) } }
+            // Those of its files gone since, by a sync's delete or rename, are left behind.
+            val opened = withContext(Dispatchers.IO) {
+                runCatching {
+                    Vault.open(root).let { v -> v to store.of(v.root()).filter { v.exists(it.rel) } }
+                }
+            }
             if (!_state.value.waitsFor(root)) {
-                opened.onSuccess { release(it) }
+                opened.onSuccess { release(it.first) }
                 return@launch
             }
             opened
-                .onSuccess { v ->
+                .onSuccess { (v, tabs) ->
                     release(vault)
                     vault = v
                     recents.touch(Recents.Kind.Vaults, root)
                     openedAs = root
                     val at = v.root()
-                    _state.update { VaultState(root = at, indexing = true, order = orders.of(at)) }
+                    _state.update {
+                        VaultState(root = at, indexing = true, order = orders.of(at), tabs = tabs)
+                    }
                     listen()
                     refresh()
-                    rel?.let { openFile(it) }
+                    (rel ?: tabs.firstOrNull()?.rel)?.let { openFile(it, how = Arrival.Tab) }
                 }
                 .onFailure {
                     // Back to the picker, which says why.
@@ -590,6 +647,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                     revision = it.revision + 1,
                 )
             }
+            sweep(v)
             // The listing waits on the vault, which may be closed or replaced meanwhile.
             if (!relist(v, _state.value.expanded)) return
             // Stopped while it was still finding the files, a walk writes nothing, so whether
@@ -773,10 +831,13 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------------------ one file
 
-    /** Open a file and pass a search query for one-time highlighting. PDFs ignore the query. */
+    /**
+     * Open a file and pass a search query for one-time highlighting. PDFs ignore the query. [how]
+     * says whether it is a tab of its own ([behind]).
+     */
     fun openFile(
         rel: String, find: String? = null, at: PdfPlace? = null, back: Back? = null,
-        anchor: String? = null,
+        anchor: String? = null, how: Arrival = Arrival.Here,
     ) {
         // Asked for now, not once the buffer is written: a file asked for after this one wins,
         // whichever read ends first.
@@ -784,7 +845,17 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         // What is in the buffer belongs to the note it was typed into, and the buffer is about to
         // hold another note's text: a write left pending across the swap would put these words in
         // that file.
-        leave { show(rel, ticket, find, at, back, anchor = anchor) }
+        leave {
+            // A tab holding the file comes forward as it was left, with its own way back, unless
+            // the open says where in the file to go.
+            val held = _state.value.tabs.find { it.rel == rel }
+                ?: return@leave show(rel, ticket, find, at, back, anchor = anchor, how = how)
+            if (find != null || at != null || anchor != null) {
+                show(rel, ticket, find, at, held.back, anchor = anchor, how = how)
+            } else {
+                show(rel, ticket, at = held.at, back = held.back, scroll = held.scroll, how = how)
+            }
+        }
     }
 
     /**
@@ -799,6 +870,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         back: Back? = null,
         scroll: Int = 0,
         anchor: String? = null,
+        how: Arrival = Arrival.Here,
     ) {
         val v = vault ?: return
         val pdf = rel.endsWith(".pdf", ignoreCase = true)
@@ -808,7 +880,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 when {
                     pdf -> OpenPdf(rel, v.pathOf(rel), at)
-                    image -> imageAt(rel, v.pathOf(rel))
+                    image -> imageAt(rel, v.pathOf(rel)).copy(back = back)
                     else -> v.read(rel).let {
                         // Without them the note still opens; the banner waits for the next look.
                         val conflicts = runCatching { v.conflictsOf(rel) }
@@ -828,6 +900,11 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         fun current() = shown.holds(ticket) && vault === v
         if (!current()) return
         val doc = read.getOrElse {
+            // A tab that cannot be shown goes, so Back gets past it to the next. The front stays.
+            retab { s -> s.copy(tabs = s.tabs.filter { t -> t.rel != rel }) }
+            if (!withContext(Dispatchers.IO) { v.exists(rel) }) {
+                return said("\"${rel.substringAfterLast('/')}\" is no longer in this vault")
+            }
             return fail(if (pdf || image) "Cannot open this file" else "Cannot read this note", it)
         }
         val swap: suspend () -> Unit = {
@@ -837,7 +914,12 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                 // The buffer and the state in one step, so nothing composes a note's name over
                 // another note's text.
                 if (doc is Open) loadBuffer(doc.text)
-                _state.update { it.copy(doc = doc) }
+                _state.update { it.opened(doc, how, here) }
+                // Where it opens is where it is until its screen says otherwise: a switch before
+                // then keeps that place rather than its top. The same file again keeps the place
+                // its screen said last.
+                if (here?.rel != rel) here = Back.File(rel, at, scroll)
+                keepTabs()
                 viewModelScope.launch(Dispatchers.IO) {
                     runCatching { v.keepOpened(rel) }
                         .onFailure { logged("Cannot keep this file in search", it) }
@@ -849,17 +931,83 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         if (buffer.text.toString() != typed) exit(flush(), swap) else swap()
     }
 
-    /** Close the note after saving pending edits, then return to its backlink source if any. */
+    /**
+     * Back: close the document after saving pending edits, for the one it was reached from if any,
+     * else its tab ([closeFront]).
+     */
     fun close() {
         val ticket = shown.next()
         leave {
-            when (val to = _state.value.note?.back) {
+            when (val to = _state.value.doc?.back) {
                 // [show], not [openFile]: the buffer has been dealt with, and going through
                 // [leave] again would ask again about edits the reader has just chosen to drop.
-                is Back.File -> show(to.rel, ticket, at = to.at, scroll = to.scroll)
-                else -> if (shown.holds(ticket)) _state.update { it.closed() }
+                is Back.File ->
+                    show(to.rel, ticket, at = to.at, scroll = to.scroll, how = Arrival.Closing)
+                is Back.Pdf -> if (shown.holds(ticket)) retab { it.closed() }
+                null -> closeFront(ticket)
             }
         }
+    }
+
+    /** Close Tab: the tab in front closes, whatever it was reached from ([closeFront]). */
+    fun closeTab() {
+        val ticket = shown.next()
+        leave { closeFront(ticket) }
+    }
+
+    /** Bring the tab used last forward in place of the front, or with none left a blank page. */
+    private suspend fun closeFront(ticket: Int) {
+        val next = _state.value.tabs.firstOrNull()
+        when {
+            next != null -> show(
+                next.rel, ticket, at = next.at, back = next.back, scroll = next.scroll,
+                how = Arrival.Closing,
+            )
+            shown.holds(ticket) -> retab { it.copy(doc = null) }
+        }
+    }
+
+    /** Close the tab behind the front that holds [rel]. */
+    fun dropTab(rel: String) = retab { s -> s.copy(tabs = s.tabs.filter { it.rel != rel }) }
+
+    /** Close every tab, the front's edits written first. */
+    fun closeAll() {
+        val ticket = shown.next()
+        leave { if (shown.holds(ticket)) retab { it.copy(doc = null, tabs = emptyList()) } }
+    }
+
+    /** A blank page in front for a file Browse opens next, the front's edits written first. */
+    fun newTab() {
+        val ticket = shown.next()
+        leave { if (shown.holds(ticket)) retab { it.blank(here) } }
+    }
+
+    /** Change the front or the tabs with [f], and write them down for the next start ([keepTabs]). */
+    private fun retab(f: (VaultState) -> VaultState) {
+        _state.update(f)
+        keepTabs()
+    }
+
+    /**
+     * Write the open vault's tabs, the front first where the reader is in it. Not while a vault is
+     * opening, whose tabs are not read yet: that would write none over them.
+     */
+    fun keepTabs() {
+        val s = _state.value
+        val root = s.root ?: return
+        if (s.opening) return
+        store.keep(root, listOfNotNull(s.frontTab(here)) + s.tabs)
+    }
+
+    /**
+     * Drop the tabs whose files went while nobody looked, which an unwatched vault never hears of
+     * one by one: a sync's delete or rename, found by the walk that has just ended.
+     */
+    private fun sweep(v: Vault) = viewModelScope.launch {
+        val tabs = _state.value.tabs
+        val gone = withContext(Dispatchers.IO) { tabs.filterNot { v.exists(it.rel) } }.map { it.rel }
+        if (gone.isEmpty()) return@launch
+        if (vault === v) retab { s -> s.copy(tabs = s.tabs.filter { it.rel !in gone }) }
     }
 
     /** Open a PDF highlight's source note and save the PDF position for Back. */
@@ -881,10 +1029,10 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Open [note], one of the notes linking to [from], for Back to open [from] again where the
-     * reader left it.
+     * Open [rel] from the document in front, a note linking to it or an image a note shows, for
+     * Back to open that document again where the reader left it.
      */
-    fun openBacklink(note: String, from: String) = openFile(note, back = backTo(from, here))
+    fun openFrom(rel: String) = openFile(rel, back = _state.value.doc?.let { backTo(it.rel, here) })
 
     /** Resolve an embedded image within the vault, including indexed wikilink targets. */
     fun image(rel: String): OpenImage? {
@@ -966,6 +1114,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     fun closeVault() {
         shown.next()
         leave {
+            keepTabs()
             // After the buffer is written rather than before, because the write goes through the
             // handle: the buffer is the only copy of whatever was typed in the last second.
             release(vault)
@@ -1109,7 +1258,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
     private suspend fun makeNote(v: Vault, rel: String, ticket: Int) {
         val made = withContext(Dispatchers.IO) { runCatching { v.createNote(rel, null) } }
         if (!shown.holds(ticket) || vault !== v) return
-        made.onSuccess { leave { show(rel, ticket) } }
+        made.onSuccess { leave { show(rel, ticket, how = Arrival.Tab) } }
             .onFailure { fail("Cannot create this note", it) }
     }
 
@@ -1129,19 +1278,22 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
             made.onSuccess { rel ->
                 // The file changed since the list was read; nothing was made.
                 if (rel == null) return@onSuccess said("This template has no destination")
-                leave { show(rel, ticket) }
+                leave { show(rel, ticket, how = Arrival.Tab) }
             }.onFailure { fail("Cannot create this note", it) }
         }
     }
 
-    /** Create a missing linked note or open it if another writer created it first. */
+    /**
+     * Create a missing linked note or open it if another writer created it first, a tab of its own
+     * as every note Browse makes is.
+     */
     fun create(rel: String) {
         val v = vault ?: return
         val ticket = shown.next()
         viewModelScope.launch {
             val exists = withContext(Dispatchers.IO) { v.exists(rel) }
             if (!shown.holds(ticket) || vault !== v) return@launch
-            if (exists) leave { show(rel, ticket) } else makeNote(v, rel, ticket)
+            if (exists) leave { show(rel, ticket, how = Arrival.Tab) } else makeNote(v, rel, ticket)
         }
     }
 
@@ -1279,6 +1431,7 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         failure(what, e).also { Log.w(Native.TAG, it, e) }
 
     override fun onCleared() {
+        keepTabs()
         IndexingService.stop(getApplication())
         release(vault)
         vault = null

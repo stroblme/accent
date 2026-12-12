@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.stroblme.accent.Arrival
 import io.github.stroblme.accent.Open
 import io.github.stroblme.accent.OpenImage
 import io.github.stroblme.accent.OpenPdf
@@ -38,10 +39,10 @@ fun HomeScreen(model: VaultModel) {
     LaunchedEffect(state.doc?.rel) { chrome.show() }
 
     // Back undoes the last thing that opened, in the order it opened: the screen over the note
-    // (Browse's handler is its own, below), then the note. Only with nothing left does it leave
-    // the app.
+    // (Browse's handler is its own, below), then the note, then its tab, for the one used before
+    // it. Only with nothing left does it leave the app.
     val reading = state.doc != null
-    BackHandler(enabled = screen == Screen.Home && reading) {
+    BackHandler(enabled = screen == Screen.Home && (reading || state.tabs.isNotEmpty())) {
         model.close()
     }
 
@@ -149,8 +150,9 @@ fun HomeScreen(model: VaultModel) {
                     openTag = browseTag,
                     openQuery = browseQuery,
                     printable = doc is Open || doc is OpenPdf,
+                    // Every file opened here is a tab of its own (MOBILE_DESIGN.md, Tabs).
                     onOpen = { rel, find ->
-                        model.openFile(rel, find)
+                        model.openFile(rel, find, how = Arrival.Tab)
                         screen = Screen.Home
                     },
                     onClose = { screen = Screen.Home },
