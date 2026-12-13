@@ -6,14 +6,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.stroblme.accent.Arrival
@@ -83,7 +83,7 @@ fun TabsScreen(
 
 /**
  * A tab by its file's whole name, its [folder] under it so every row has two lines, the front's in
- * the accent.
+ * the accent. Each row is a tab to accessibility services, the front the one selected.
  */
 @Composable
 private fun TabRow(
@@ -109,6 +109,6 @@ private fun TabRow(
             }
         },
         colors = flatRow(),
-        modifier = Modifier.semantics { selected = inFront }.row(onPick),
+        modifier = Modifier.selectable(selected = inFront, role = Role.Tab, onClick = onPick),
     )
 }
