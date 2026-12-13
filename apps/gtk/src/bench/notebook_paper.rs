@@ -2,7 +2,7 @@
 //! Export as PDF…, read back against the notebook (DESIGN.md, Notebook).
 
 use super::*;
-use accent_core::pdf::PdfDoc;
+use accent_core::pdf::{PdfDoc, Theme};
 
 /// `<rel>,…`: each notebook's PDF as Export as PDF… writes it over its tab, into `$TMPDIR`, read
 /// back with pdfium ([`check`]).
@@ -99,18 +99,40 @@ async fn check(app: &Rc<App>, rel: &str) {
     );
 }
 
-/// Whether the formula in `analysis.ipynb`'s first cell, `$F = …$` after `sweep-raw.log:`, stands
-/// right of that colon on the first page: its minus and its numerator's plus, two sizes and so two
-/// runs of glyphs, which once stood at the line's start. Not its italic F, outside the Basic
-/// Multilingual Plane, which pdfium's text did not give back as itself.
+/// Whether the formula in `analysis.ipynb`'s first cell, `$F = …$` between `sweep-raw.log:` and
+/// the sentence's full stop, stands there on the first page: ink a third of the line tall in the
+/// gap's first third, `F = 1 −` at the text's size, and in its last, the fraction at script size.
+/// Those two runs of glyphs once stood at the line's start, which left only the fraction's rule in
+/// the gap, and a rule is not that tall. Read off the page as pdfium draws it, as the glyphs are
+/// text only in a system math font and paths in the bundled STIX Two Math (CI's Fedora has none).
 fn formula(doc: &PdfDoc) -> bool {
+    const SCALE: f32 = 2.0;
     let glyphs = doc.page_text(0).unwrap_or_default();
-    let colon = (glyphs.windows(4))
-        .find(|w| w.iter().map(|g| g.ch).eq("log:".chars()))
-        .map(|w| w[3].rect.right);
-    let left = |ch: char| glyphs.iter().find(|g| g.ch == ch).map(|g| g.rect.left);
-    match (colon, left('\u{2212}'), left('+')) {
-        (Some(colon), Some(minus), Some(plus)) => minus.min(plus) >= colon - 1.0,
-        _ => false,
-    }
+    let Some(at) = (glyphs.windows(4)).position(|w| w.iter().map(|g| g.ch).eq("log:".chars()))
+    else {
+        return false;
+    };
+    let colon = glyphs[at + 3].rect;
+    let stop = (glyphs[at + 4..].iter())
+        .find(|g| g.ch == '.' && g.rect.top < colon.bottom && colon.top < g.rect.bottom);
+    let (Some(stop), Ok(page)) = (stop, doc.render_page(0, SCALE, Theme::Plain)) else {
+        return false;
+    };
+    let line = colon.bottom - colon.top;
+    let px = |v: f32| (v * SCALE).max(0.0) as usize;
+    let (w, h) = (page.width as usize, page.height as usize);
+    // The line with half of it again above and below, where a fraction reaches.
+    let rows = px(colon.top - line / 2.0)..px(colon.bottom + line / 2.0).min(h);
+    // How tall the dark ink between `x0` and `x1` stands, in points.
+    let tall = |x0: f32, x1: f32| {
+        let dark = |y: usize| {
+            (px(x0)..px(x1)).any(|x| page.data[(y * w + x) * 4..][..3].iter().any(|&c| c < 128))
+        };
+        let first = rows.clone().find(|&y| dark(y));
+        let last = rows.clone().rev().find(|&y| dark(y));
+        (first.zip(last)).map_or(0.0, |(a, b)| (b + 1 - a) as f32 / SCALE)
+    };
+    let third = (stop.rect.left - colon.right) / 3.0;
+    tall(colon.right, colon.right + third) > line / 3.0
+        && tall(stop.rect.left - third, stop.rect.left) > line / 3.0
 }
