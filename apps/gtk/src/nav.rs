@@ -702,6 +702,7 @@ impl App {
         for pane in self.panes.borrow().iter() {
             let idle = !Rc::ptr_eq(pane, &active);
             crate::widgets::set_class(&pane.bar, "accent-idle-pane", idle);
+            pane.active.set(!idle);
         }
     }
 
@@ -717,8 +718,16 @@ impl App {
         // hands the keyboard to — measured, the grab does nothing and `GtkPaned` complains about
         // a focus child that is not its child. The idle also runs after the pane the tab left has
         // closed itself, that close being queued first.
+        // A grab asked for the active pane gives way to another pane brought to the front before
+        // it runs, which a loaded main loop can leave late enough for the reader to have gone
+        // there: it would take this pane back. One asked for a pane that was not the active one,
+        // as a tab dropped into another (`move_in`), runs as it was asked.
+        let active = pane.active.clone();
+        let asked = active.get();
         glib::idle_add_local_once(move || {
-            widget.grab_focus();
+            if !asked || active.get() {
+                widget.grab_focus();
+            }
         });
     }
 

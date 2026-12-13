@@ -10,7 +10,7 @@ use crate::find;
 use crate::pdfview::Anchor;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib, graphene};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -565,6 +565,9 @@ pub struct Pane {
     /// The preview tab, if this pane has one: the tab a single click in the sidebar or a followed
     /// link opened, which the next such open replaces instead of piling up beside it.
     preview: RefCell<Option<adw::TabPage>>,
+    /// Whether this is the window's active pane, as `App::set_active_pane` last left it: what a
+    /// keyboard grab still to come asks before it runs (`App::focus_document`).
+    pub active: Rc<Cell<bool>>,
 }
 
 impl Pane {
@@ -656,6 +659,7 @@ impl Pane {
             history,
             transfer_order: RefCell::new(None),
             preview: RefCell::new(None),
+            active: Rc::default(),
         });
         pane.wire_preview();
         pane
