@@ -25,11 +25,13 @@ import io.github.stroblme.accent.VaultModel
 
 /**
  * The tabs as plain rows, the one in [front] and those behind it ([tabs]) by when each was last
- * used: a tap brings one forward, ✕ or a swipe sideways closes it (MOBILE_DESIGN.md, Tabs).
+ * used: a tap brings one forward, ✕ or a swipe sideways closes it (MOBILE_DESIGN.md, Tabs). A file
+ * at the root of the vault called [vault] has the vault's name for its folder.
  */
 @Composable
 fun TabsScreen(
     model: VaultModel,
+    vault: String,
     front: Doc?,
     tabs: List<Tab>,
     onNewTab: () -> Unit,
@@ -54,6 +56,7 @@ fun TabsScreen(
                 SwipeToDismissBox(swipe, backgroundContent = {}, onDismiss = { close() }) {
                     TabRow(
                         rel,
+                        VaultModel.parentOf(rel).ifEmpty { vault },
                         inFront,
                         onPick = {
                             if (!inFront) model.openFile(rel, how = Arrival.Tab)
@@ -78,10 +81,18 @@ fun TabsScreen(
     }
 }
 
-/** A tab by its file's whole name, its folder under it, the front's in the accent. */
+/**
+ * A tab by its file's whole name, its [folder] under it so every row has two lines, the front's in
+ * the accent.
+ */
 @Composable
-private fun TabRow(rel: String, inFront: Boolean, onPick: () -> Unit, onClose: () -> Unit) {
-    val folder = VaultModel.parentOf(rel)
+private fun TabRow(
+    rel: String,
+    folder: String,
+    inFront: Boolean,
+    onPick: () -> Unit,
+    onClose: () -> Unit,
+) {
     ListItem(
         headlineContent = {
             Text(
@@ -91,9 +102,7 @@ private fun TabRow(rel: String, inFront: Boolean, onPick: () -> Unit, onClose: (
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        supportingContent = if (folder.isEmpty()) null else ({
-            Text(folder, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-        }),
+        supportingContent = { Text(folder, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
         trailingContent = {
             IconButton(onClick = onClose) {
                 Icon(painterResource(R.drawable.ic_close), contentDescription = "Close tab")

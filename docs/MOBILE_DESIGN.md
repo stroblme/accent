@@ -75,7 +75,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   What the document in front leads to takes its place instead, whether a link, an image in a note, a highlight on a page or a row of Links, and Back from any but a link returns to it where the reader left it.
 - A file that a tab already holds brings that tab forward where it was left, the front going behind it, so no file is ever open twice.
 - The count of open tabs is a second segment of the Browse button, `Browse │ 3`, which opens the tabs over the document from the foot of the screen, as Browse comes up.
-- They are listed as plain rows, each by its file's whole name with its folder under it, the one in front at the foot in the accent and the others above it by when each was last used, as Files lists the recent files.
+- They are listed as plain rows, each by its file's whole name with its folder under it, or the vault's name for a file at its root, the one in front at the foot in the accent and the others above it by when each was last used, as Files lists the recent files.
   A tap brings one forward, and ✕ at a row's end or a swipe sideways closes it.
   Close All and New Tab sit under the rows, and New Tab opens Browse over a blank page for the file to go in it.
 - Back first returns to what the document in front was reached from, then closes its tab for the one used before it.

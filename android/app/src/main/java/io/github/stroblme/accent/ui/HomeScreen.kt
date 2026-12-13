@@ -22,6 +22,7 @@ import io.github.stroblme.accent.Open
 import io.github.stroblme.accent.OpenImage
 import io.github.stroblme.accent.OpenPdf
 import io.github.stroblme.accent.VaultModel
+import java.io.File
 
 /** Current vault screen: Browse, the tabs, or one open document. */
 private enum class Screen { Home, Browse, Tabs }
@@ -177,6 +178,7 @@ fun HomeScreen(model: VaultModel) {
                 BackHandler(enabled = screen == Screen.Tabs) { screen = Screen.Home }
                 TabsScreen(
                     model = model,
+                    vault = File(state.root.orEmpty()).name,
                     front = doc,
                     tabs = state.tabs,
                     onNewTab = {
