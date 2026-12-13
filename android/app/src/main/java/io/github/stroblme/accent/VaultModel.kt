@@ -146,6 +146,8 @@ data class VaultState(
     val root: String? = null,
     /** Vault [root] is opening; show loading immediately while the core initializes. */
     val opening: Boolean = false,
+    /** The file the vault opened on is still being read, so its page waits for it blank. */
+    val restoring: Boolean = false,
     val indexing: Boolean = false,
     /** Index walk paused by the reader; only resume or reopening starts another walk. */
     val paused: Boolean = false,
@@ -583,12 +585,16 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                     recents.touch(Recents.Kind.Vaults, root)
                     openedAs = root
                     val at = v.root()
+                    val first = rel ?: tabs.firstOrNull()?.rel
                     _state.update {
-                        VaultState(root = at, indexing = true, order = orders.of(at), tabs = tabs)
+                        VaultState(
+                            root = at, indexing = true, order = orders.of(at), tabs = tabs,
+                            restoring = first != null,
+                        )
                     }
                     listen()
                     refresh()
-                    (rel ?: tabs.firstOrNull()?.rel)?.let { openFile(it, how = Arrival.Tab) }
+                    first?.let { restore(it) }
                 }
                 .onFailure {
                     // Back to the picker, which says why.
@@ -875,6 +881,15 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         // hold another note's text: a write left pending across the swap would put these words in
         // that file.
         leave { bring(rel, ticket, find, at, back, anchor, how) }
+    }
+
+    /** Open [rel] as the vault's first file, the page left blank until its read is over. */
+    private fun restore(rel: String) {
+        val ticket = shown.next()
+        leave {
+            bring(rel, ticket, how = Arrival.Tab)
+            _state.update { it.copy(restoring = false) }
+        }
     }
 
     /**

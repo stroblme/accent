@@ -95,7 +95,9 @@ fun HomeScreen(model: VaultModel) {
                     },
                 )
                 is OpenImage -> ImageScreen(model = model, image = doc, chrome = chrome)
-                null -> Empty(
+                // The file the vault opens on is still being read: its page, blank, rather than
+                // a word about an empty one that is gone a moment later.
+                null -> if (!state.restoring) Empty(
                     opening = state.opening,
                     indexing = state.indexing,
                     paused = state.paused,
