@@ -33,7 +33,7 @@ libc = "0.2"
 vt100 = "0.16"
 # `ghost`: merl's C runtime (MIT, its libsais Apache-2.0), the ghost-text server. The flake's
 # `outputHashes` follow its rev.
-merl-sys = { git = "https://github.com/stroblme/merl", rev = "98dad783b6e84efaf4af3fcd5d95c0c909aa0362" }
+merl-sys = { git = "https://github.com/stroblme/merl", rev = "54c478c4f1ca2eb6947bddd62d8cc639da2817c1" }
 
 [dev-dependencies]
 # The opt-in remote test drives the real backend.

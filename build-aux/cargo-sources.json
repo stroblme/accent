@@ -2,8 +2,8 @@
     {
         "type": "git",
         "url": "https://github.com/stroblme/merl",
-        "commit": "98dad783b6e84efaf4af3fcd5d95c0c909aa0362",
-        "dest": "flatpak-cargo/git/merl-98dad78"
+        "commit": "54c478c4f1ca2eb6947bddd62d8cc639da2817c1",
+        "dest": "flatpak-cargo/git/merl-54c478c"
     },
     {
         "type": "archive",
@@ -1867,7 +1867,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/merl-98dad78/.\" \"cargo/vendor/merl-sys\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/merl-54c478c/.\" \"cargo/vendor/merl-sys\""
         ]
     },
     {
@@ -3873,7 +3873,7 @@
     },
     {
         "type": "inline",
-        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/stroblme/merl\"]\ngit = \"https://github.com/stroblme/merl\"\nreplace-with = \"vendored-sources\"\nrev = \"98dad783b6e84efaf4af3fcd5d95c0c909aa0362\"\n",
+        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/stroblme/merl\"]\ngit = \"https://github.com/stroblme/merl\"\nreplace-with = \"vendored-sources\"\nrev = \"54c478c4f1ca2eb6947bddd62d8cc639da2817c1\"\n",
         "dest": "cargo",
         "dest-filename": "config"
     }

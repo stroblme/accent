@@ -1608,7 +1608,7 @@ dependencies = [
 [[package]]
 name = "merl-sys"
 version = "0.1.0"
-source = "git+https://github.com/stroblme/merl?rev=98dad783b6e84efaf4af3fcd5d95c0c909aa0362#98dad783b6e84efaf4af3fcd5d95c0c909aa0362"
+source = "git+https://github.com/stroblme/merl?rev=54c478c4f1ca2eb6947bddd62d8cc639da2817c1#54c478c4f1ca2eb6947bddd62d8cc639da2817c1"
 dependencies = [
  "cc",
  "libc",

@@ -35,6 +35,9 @@ fn merl_suggests_the_rest_of_a_line_the_vault_has_written_before() {
     accent_api::language::set_cli(PathBuf::from(env!("CARGO_BIN_EXE_accent-cli")));
     let scratch =
         Scratch(std::env::temp_dir().join(format!("accent-ghost-{}", std::process::id())));
+    // merl keeps its index in `$XDG_CACHE_HOME/merl`, which is the scratch's here, never the
+    // user's cache. SAFETY: the file's one test sets it before any thread of its own starts.
+    unsafe { std::env::set_var("XDG_CACHE_HOME", scratch.0.join("cache")) };
     let root = scratch.0.join("vault");
     std::fs::create_dir_all(&root).unwrap();
     // Twice, because a match has to have been seen more than once to be offered.
@@ -77,4 +80,5 @@ fn merl_suggests_the_rest_of_a_line_the_vault_has_written_before() {
             "settle re-indexed"
         );
     });
+    assert!(scratch.0.join("cache/merl").is_dir(), "merl kept its index");
 }
