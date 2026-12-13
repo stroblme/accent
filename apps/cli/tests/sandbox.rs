@@ -25,6 +25,11 @@ impl Scratch {
         write("tmp/accent-1000/hold-3.sock", "");
         write("runtime/bus", "");
         write("cache/accent/0123.db", "the whole vault's index\n");
+        write("cache/merl/0123/index", "every note\n");
+        write(
+            ".var/app/io.github.stroblme.Accent/cache/merl/0123/index",
+            "every note\n",
+        );
         write("state/accent/0123.json", "a session\n");
         let root = dir.join("vault").canonicalize().unwrap();
         let config = match dirs {
@@ -111,10 +116,11 @@ fn a_sandbox_shows_the_scope_alone() {
             "{gone} was read"
         );
     }
-    // A held terminal's socket, the session's runtime folder, sessions and the index are gone;
-    // the index the agent's MCP server makes is its own.
+    // A held terminal's socket, the session's runtime folder, sessions, the index and the ghost
+    // text's, the Flatpak's too, are gone; the index the agent's MCP server makes is its own.
     let listed = s.sh(&format!(
-        "ls -A {0}/tmp {0}/runtime {0}/state/accent {0}/cache/accent 2>&1; true",
+        "ls -A {0}/tmp {0}/runtime {0}/state/accent {0}/cache/accent {0}/cache/merl \
+         {0}/.var/app/io.github.stroblme.Accent/cache/merl 2>&1; true",
         x.display()
     ));
     assert!(
