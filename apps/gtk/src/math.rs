@@ -111,19 +111,22 @@ fn find(widget: &gtk::Widget) -> Fonts {
     let context = widget.pango_context();
     let system = FAMILIES.into_iter().find_map(|family| {
         let font = context.load_font(&description(family, 16.0))?;
-        // Pango answers with another family for one it does not have.
-        let named = font.describe().family()?;
-        if !named.eq_ignore_ascii_case(family) {
-            return None;
-        }
         // SAFETY: the font is alive for the call, and the HarfBuzz font is its own;
         // `from_hb_font` takes a reference of its own to the face.
         let math = unsafe {
             let hb = pango::ffi::pango_font_get_hb_font(font.to_glib_none().0);
             MathFont::from_hb_font(NonNull::new(hb.cast_mut())?)
         };
+        let math = math.ok()?;
+        // Pango answers with another family for one it does not have, through fontconfig's
+        // `math` alias even another math font, so the font's own name must be the one asked
+        // for. Not the name Pango describes it by, fontconfig's first family, which Fedora's
+        // rules make a text family (`STIX`, `DejaVu Serif`).
+        if !(math.family()).is_some_and(|named| named.eq_ignore_ascii_case(family)) {
+            return None;
+        }
         let sized = RefCell::default();
-        Some((math.ok()?, Draw::Text { family, sized }))
+        Some((math, Draw::Text { family, sized }))
     });
     let (mut math, draw) = system.unwrap_or_else(|| {
         let math = MathFont::from_static(accent_math::STIX_TWO_MATH)

@@ -1,5 +1,6 @@
 //! The slice of the system HarfBuzz this crate calls, declared by hand: the font and its face,
-//! the MATH table, GSUB alternates, shaping and glyph outlines. `font.rs` is the only user.
+//! the face's family name, the MATH table, GSUB alternates, shaping and glyph outlines. `font.rs`
+//! is the only user.
 //!
 //! The floor is HarfBuzz 8.3.1 (`build.rs`): `hb_ot_math_get_glyph_kerning` follows the MATH
 //! specification from there, `hb_ot_layout_lookup_get_glyph_alternates` answers single
@@ -45,6 +46,8 @@ pub const HB_OT_TAG_GSUB: hb_tag_t = tag(b"GSUB");
 pub const HB_OT_METRICS_TAG_X_HEIGHT: hb_tag_t = tag(b"xhgt");
 pub const HB_OT_MATH_GLYPH_PART_FLAG_EXTENDER: c_int = 1;
 pub const HB_SET_VALUE_INVALID: hb_codepoint_t = u32::MAX;
+/// `HB_OT_NAME_ID_FONT_FAMILY`, the `name` table's family.
+pub const HB_OT_NAME_ID_FONT_FAMILY: c_uint = 1;
 
 #[repr(C)]
 #[derive(Default)]
@@ -153,6 +156,14 @@ unsafe extern "C" {
     pub fn hb_face_create(blob: *mut hb_blob_t, index: c_uint) -> *mut hb_face_t;
     pub fn hb_face_destroy(face: *mut hb_face_t);
     pub fn hb_face_get_upem(face: *const hb_face_t) -> c_uint;
+    /// A null `language` is English.
+    pub fn hb_ot_name_get_utf8(
+        face: *mut hb_face_t,
+        name_id: c_uint,
+        language: *const c_void,
+        text_size: *mut c_uint,
+        text: *mut c_char,
+    ) -> c_uint;
 
     pub fn hb_font_create(face: *mut hb_face_t) -> *mut hb_font_t;
     pub fn hb_font_destroy(font: *mut hb_font_t);

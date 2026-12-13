@@ -245,6 +245,25 @@ impl MathFont {
         self.fallback.as_ref()?(text, size)
     }
 
+    /// The family the font names itself in its `name` table, whichever a font map lists first.
+    pub fn family(&self) -> Option<String> {
+        let mut text = [0u8; 256];
+        let mut len = text.len() as c_uint;
+        // SAFETY: a live face; HarfBuzz writes at most `len` bytes, a NUL among them, and sets
+        // `len` to those before the NUL.
+        unsafe {
+            hb::hb_ot_name_get_utf8(
+                self.face.as_ptr(),
+                hb::HB_OT_NAME_ID_FONT_FAMILY,
+                ptr::null(),
+                &mut len,
+                text.as_mut_ptr().cast(),
+            );
+        }
+        let name = std::str::from_utf8(&text[..len as usize]).ok()?;
+        (!name.is_empty()).then(|| name.to_string())
+    }
+
     fn hb(&self) -> *mut hb::hb_font_t {
         self.font.as_ptr()
     }
@@ -671,6 +690,12 @@ mod tests {
             font.constant(Constant::AxisHeight),
             bytes.constant(Constant::AxisHeight)
         );
+    }
+
+    #[test]
+    fn the_family_is_the_fonts_own() {
+        let font = MathFont::from_static(STIX).unwrap();
+        assert_eq!(font.family().as_deref(), Some("STIX Two Math"));
     }
 
     #[test]
