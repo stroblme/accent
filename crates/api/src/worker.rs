@@ -711,7 +711,9 @@ impl Worker {
                     self.dangling
                         .retain(|rel| !dir.is_empty() && !is_under(rel, dir));
                     self.dangling.extend(std::mem::take(&mut stats.dangling));
-                    // After the watches above are set, so whatever changes from here on is heard.
+                    // After the watches above are set, so whatever changes from here on is heard,
+                    // and before the walk is told ended, so a write made in answer to that is
+                    // heard and not walked again besides.
                     if let Some(dir) = self.unheard(&watched, since) {
                         let _ = self.tx.send(Msg::Rescan(dir));
                     }
@@ -748,16 +750,24 @@ impl Worker {
 
     /// The folder to walk again once a walk begun at `since` has ended and its folders are
     /// watched: the deepest holding every folder that had no watch as the walk began (each one,
-    /// on a cold index) and has changed since. No watch heard what changed in such a folder
-    /// meanwhile, a folder made in it after the walk listed it among that, and no walk but the
-    /// next would take it in. The ctime tells: an entry made, removed or renamed in a folder moves
-    /// it, and no tool sets it back as `rsync` does the mtime.
+    /// on a cold index) and has changed since, it or a file in it. No watch heard what changed in
+    /// such a folder meanwhile, a folder made in it after the walk listed it or a file written in
+    /// place after the walk read it, and no walk but the next would take that in. The ctime tells:
+    /// an entry made, removed or renamed in a folder moves the folder's, a write the file's, and
+    /// no tool sets it back as `rsync` does the mtime.
     fn unheard(&self, watched: &HashSet<PathBuf>, since: SystemTime) -> Option<String> {
         self.watcher.as_ref()?;
         let dirs = self.index.dirs(&self.root).ok()?;
+        let changed = |rel: &String| {
+            changed_since(&self.root.join(rel), since)
+                || (self.index.list_files(rel).unwrap_or_default().iter()).any(|f| {
+                    f.kind != FileKind::Dir && changed_since(&self.root.join(&f.rel_path), since)
+                })
+        };
         (dirs.iter())
-            .filter(|dir| !watched.contains(*dir) && changed_since(dir, since))
+            .filter(|dir| !watched.contains(*dir))
             .filter_map(|dir| self.rel(dir))
+            .filter(changed)
             .reduce(|a, b| common_dir(&a, &b).to_string())
     }
 

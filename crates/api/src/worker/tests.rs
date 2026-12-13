@@ -872,11 +872,10 @@ fn a_folder_removed_and_made_again_in_one_batch_drops_what_it_held() {
     );
 }
 
-/// A folder made inside a subfolder while a cold index's first walk runs, after the walk listed
-/// that subfolder, is taken in once the walk ends, with the file made in it: the subfolder had
-/// no watch yet. Real watcher events.
-#[test]
-fn a_folder_made_in_a_subfolder_during_a_cold_walk_is_taken_in() {
+/// A cold index's first walk of 3,000 notes in `sub`, opened and waited on until its first batch
+/// is written, by when the walk has listed every folder and read the first notes (`sub/n0.md`
+/// among them), with more to go. The vault drops first.
+fn mid_cold_walk() -> (crate::Vault, tempfile::TempDir, tempfile::TempDir) {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("sub")).unwrap();
     for i in 0..3000 {
@@ -889,9 +888,17 @@ fn a_folder_made_in_a_subfolder_during_a_cold_walk_is_taken_in() {
         VaultConfig::default(),
     )
     .unwrap();
-    // The first batch written, by when the walk has listed every folder.
     let writing = |e: &Event| matches!(e, Event::Progress(p) if p.phase == Phase::Index);
     assert!(wait_for(&events, writing, BUDGET).is_some());
+    (vault, root, cache)
+}
+
+/// A folder made inside a subfolder while a cold index's first walk runs, after the walk listed
+/// that subfolder, is taken in once the walk ends, with the file made in it: the subfolder had
+/// no watch yet. Real watcher events.
+#[test]
+fn a_folder_made_in_a_subfolder_during_a_cold_walk_is_taken_in() {
+    let (vault, root, _cache) = mid_cold_walk();
     std::fs::create_dir(root.path().join("sub/new")).unwrap();
     std::fs::write(root.path().join("sub/new/x.md"), "x").unwrap();
     let found = || {
@@ -904,6 +911,19 @@ fn a_folder_made_in_a_subfolder_during_a_cold_walk_is_taken_in() {
     assert!(
         poll_until(found, BUDGET),
         "the folder made during the walk was missed"
+    );
+}
+
+/// And a note the walk had read, written in place meanwhile (no rename), which moves its folder's
+/// ctime not at all, is read again once the walk ends.
+#[test]
+fn a_note_written_in_place_during_a_cold_walk_is_read_again() {
+    let (vault, root, _cache) = mid_cold_walk();
+    std::fs::write(root.path().join("sub/n0.md"), "quokka census\n").unwrap();
+    let found = || !vault.search("quokka", 10, false).unwrap().is_empty();
+    assert!(
+        poll_until(found, BUDGET),
+        "the note written during the walk kept its old row"
     );
 }
 
