@@ -1,7 +1,8 @@
 //! One kernel's session: its start, its messages turned into each run's [`News`], and the
 //! requests the window makes of it. What a run's news carries is bounded here, where the kernel
-//! is, as a notebook keeps output ([`bound`]): every queue after it, to a local window or over a
-//! remote vault's link, holds no more than a cell will.
+//! is, as a notebook keeps output ([`bound`]), and its stream text waits here while a remote
+//! window's link is behind: every queue after it, to a local window or over that link, holds no
+//! more than a cell will.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use tokio::sync::mpsc;
 
 use super::debug::{self, Debuggee};
 use super::{Info, Kernels, Launch, News, Status};
+use crate::rpc::Unwritten;
 use crate::{Error, Event, Result, locked};
 
 /// How long a run's stream text waits to go with what follows it: a flood's thousands of
@@ -113,6 +115,7 @@ pub(super) async fn start(
         Arc::downgrade(&session),
         Arc::downgrade(&kernels),
         kernels.events.clone(),
+        kernels.unwritten.clone(),
     ));
     Ok(info)
 }
@@ -193,20 +196,29 @@ fn failed(e: accent_jupyter::Error) -> Error {
 }
 
 /// Tell the window each run's news until the kernel ends; then say it is over, once. Holds the
-/// session weakly, so a stopped one is dropped at once.
+/// session weakly, so a stopped one is dropped at once. While a remote window's link is behind
+/// (`unwritten`) the news waits here ([`hold`]), and stream text is not batched: what goes once
+/// the link has caught up is the change from what the window was sent to the newest text,
+/// however much came meanwhile.
 async fn forward(
     id: u64,
     mut incomings: Incomings,
     session: Weak<Session>,
     kernels: Weak<Kernels>,
     events: Sender<Event>,
+    unwritten: Arc<Unwritten>,
 ) {
     let emit = |news| {
         let _ = events.send(Event::Kernel { session: id, news });
     };
-    let mut code = None;
-    // Stream text waits for its batch, and goes when that is due if nothing comes first.
+    let (mut code, mut held) = (None, Vec::new());
+    // Stream text waits for its batch, and goes when that is due if nothing comes first; while
+    // the link is behind, a batch on is when to see whether it has caught up with what waits.
     while let Some(due) = session.upgrade().map(|s| locked(&s.runs).due()) {
+        let due = match unwritten.behind() {
+            true => (due.is_some() || !held.is_empty()).then(|| Instant::now() + BATCH),
+            false => due,
+        };
         let next = match due {
             Some(due) => tokio::time::timeout_at(due.into(), incomings.recv())
                 .await
@@ -217,6 +229,7 @@ async fn forward(
             break;
         };
         let news = match next {
+            None if unwritten.behind() => Vec::new(),
             None => locked(&session.runs).flush(Instant::now()),
             Some(None) => break,
             Some(Some(Incoming::Exited(exited))) => {
@@ -231,8 +244,12 @@ async fn forward(
             }
             Some(Some(incoming)) => locked(&session.runs).take(&incoming, Instant::now()),
         };
-        news.into_iter().for_each(emit);
+        news.into_iter().for_each(|news| hold(&mut held, news));
+        if !unwritten.behind() {
+            held.drain(..).for_each(emit);
+        }
     }
+    held.into_iter().for_each(emit);
     if let Some(session) = session.upgrade() {
         let waiting = locked(&session.runs).flush(Instant::now() + BATCH);
         waiting.into_iter().for_each(emit);
@@ -249,6 +266,37 @@ async fn forward(
             (None, None) => "it was killed".to_string(),
         });
     emit(News::Ended { error });
+}
+
+/// Add `news` to what waits for a link that is behind, leaving out what it makes moot, so that
+/// what waits is no more than a cell keeps: a run's outputs and stream text before it clears
+/// them, or before the clear that waits for its next output once that comes, and an update of
+/// a display before a newer one.
+fn hold(held: &mut Vec<News>, news: News) {
+    let ran = |news: &News| match news {
+        News::Output { run, .. } | News::Stream { run, .. } | News::Clear { run, .. } => Some(*run),
+        _ => None,
+    };
+    let moot = match &news {
+        News::Clear { run, wait: false } => Some((*run, held.len())),
+        News::Output { run, .. } | News::Stream { run, at: None, .. } => held
+            .iter()
+            .rposition(|h| matches!(h, News::Clear { run: r, wait: true } if r == run))
+            .map(|clear| (*run, clear)),
+        News::Update { display_id, .. } => {
+            held.retain(|h| !matches!(h, News::Update { display_id: d, .. } if d == display_id));
+            None
+        }
+        _ => None,
+    };
+    if let Some((run, before)) = moot {
+        let mut n = 0;
+        held.retain(|h| {
+            n += 1;
+            n > before || ran(h) != Some(run)
+        });
+    }
+    held.push(news);
 }
 
 /// The runs a kernel has been sent, by their `execute_request`'s id, and what each still waits
@@ -820,5 +868,43 @@ mod tests {
             note,
             "… 501 more outputs left out, past the 500 a cell keeps …\n"
         );
+    }
+
+    /// What waits for a link that is behind keeps what the window would end up showing: a clear
+    /// takes the outputs before it, at once or once its run's next output comes, a clear still
+    /// waiting at a run's end leaving them, and a display's newest update takes the place of the
+    /// one before.
+    #[test]
+    fn what_waits_for_a_link_leaves_out_what_would_not_show() {
+        let output = |run, n: u32| News::Output {
+            run,
+            output: json!(n),
+            display_id: None,
+        };
+        let update = |n: u32| News::Update {
+            display_id: "d".to_string(),
+            output: json!(n),
+        };
+        let clear = |run, wait| News::Clear { run, wait };
+        let mut held = Vec::new();
+        for news in [
+            output(1, 1),
+            output(2, 1),
+            clear(1, true),
+            output(1, 2),
+            update(1),
+            clear(1, true),
+            update(2),
+            output(2, 2),
+            clear(2, false),
+            output(2, 3),
+        ] {
+            hold(&mut held, news);
+        }
+        let (c1, o12, d2) = (clear(1, true), output(1, 2), update(2));
+        let (c2, o23) = (clear(2, false), output(2, 3));
+        assert_eq!(held, [&c1, &o12, &c1, &d2, &c2, &o23].map(Clone::clone));
+        hold(&mut held, output(1, 3));
+        assert_eq!(held, [c1, d2, c2, o23, output(1, 3)]);
     }
 }

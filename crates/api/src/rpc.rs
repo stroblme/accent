@@ -7,8 +7,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{
+    Receiver, RecvTimeoutError, SendError, Sender, SyncSender, TrySendError, channel, sync_channel,
+};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -72,6 +74,10 @@ const QUEUED_BYTES: usize = MAX_LINE;
 
 /// Answers and events waiting for the writer, beyond which their threads wait.
 const UNWRITTEN: usize = 64;
+
+/// The unwritten bytes past which a link is behind ([`Unwritten`]): about a batch of a kernel's
+/// stream text at the most it sends a second.
+const BEHIND: usize = 128 << 10;
 
 /// Wait for in-flight work after losing the client. Covers the longest git
 /// sync (pull and push under `TRANSFER_TIMEOUT`) plus process-group shutdown.
@@ -680,11 +686,16 @@ pub(crate) fn serve_local(
                 std::thread::sleep(FRESHEN);
             }
         });
-    let (out, unwritten) = sync_channel::<Vec<u8>>(UNWRITTEN);
+    let (lines, waiting) = sync_channel::<Vec<u8>>(UNWRITTEN);
+    let unwritten = vault.kernels.unwritten.clone();
+    let out = Out {
+        lines,
+        unwritten: unwritten.clone(),
+    };
     let writer = std::thread::Builder::new()
         .name("accent-out".to_string())
         .spawn(move || {
-            for line in unwritten {
+            for line in waiting {
                 if output
                     .write_all(&line)
                     .and_then(|()| output.flush())
@@ -692,6 +703,7 @@ pub(crate) fn serve_local(
                 {
                     break;
                 }
+                unwritten.written(&line);
             }
         })
         .ok();
@@ -884,14 +896,63 @@ struct Backlog {
     running: usize,
 }
 
+/// What waits for a host's writer, which a kernel's stream text waits on while a slow link
+/// leaves too much of it ([`behind`](Self::behind)), so that what the link takes next is the
+/// newest text rather than every batch before it.
+#[derive(Default)]
+pub(crate) struct Unwritten {
+    bytes: AtomicUsize,
+    lines: AtomicUsize,
+}
+
+impl Unwritten {
+    /// Whether the link is behind: more than [`BEHIND`] bytes unwritten, or the writer's queue
+    /// full and a thread waiting to add to it. A local window's never is.
+    pub(crate) fn behind(&self) -> bool {
+        self.bytes.load(Ordering::SeqCst) > BEHIND || self.lines.load(Ordering::SeqCst) > UNWRITTEN
+    }
+
+    fn add(&self, line: &[u8]) {
+        self.bytes.fetch_add(line.len(), Ordering::SeqCst);
+        self.lines.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn written(&self, line: &[u8]) {
+        self.bytes.fetch_sub(line.len(), Ordering::SeqCst);
+        self.lines.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The writer's queue, every line counted in [`Unwritten`] from before it waits for room until
+/// it is written.
+#[derive(Clone)]
+struct Out {
+    lines: SyncSender<Vec<u8>>,
+    unwritten: Arc<Unwritten>,
+}
+
+impl Out {
+    fn send(&self, line: Vec<u8>) -> Result<(), SendError<Vec<u8>>> {
+        self.unwritten.add(&line);
+        let sent = self.lines.send(line);
+        if let Err(SendError(line)) = &sent {
+            self.unwritten.written(line);
+        }
+        sent
+    }
+
+    fn try_send(&self, line: Vec<u8>) -> Result<(), TrySendError<Vec<u8>>> {
+        self.unwritten.add(&line);
+        let sent = self.lines.try_send(line);
+        if let Err(TrySendError::Full(line) | TrySendError::Disconnected(line)) = &sent {
+            self.unwritten.written(line);
+        }
+        sent
+    }
+}
+
 /// Answer `request` on this thread, then each request waiting in `backlog`, until none is.
-fn work(
-    vault: &Local,
-    mut request: Request,
-    out: &SyncSender<Vec<u8>>,
-    live: &InFlight,
-    backlog: &Mutex<Backlog>,
-) {
+fn work(vault: &Local, mut request: Request, out: &Out, live: &InFlight, backlog: &Mutex<Backlog>) {
     loop {
         SERVING.with_borrow_mut(|serving| *serving = request.id.map(|id| (id, live.clone())));
         let answer = dispatch(vault, &request.method, &request.params);

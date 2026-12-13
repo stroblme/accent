@@ -105,6 +105,9 @@ pub(crate) const START: Duration = Duration::from_secs(90);
 pub(crate) struct Kernels {
     root: PathBuf,
     events: Sender<Event>,
+    /// What a remote window's link has yet to take of the host's news, which a run's stream text
+    /// waits on while it is behind.
+    pub(crate) unwritten: Arc<crate::rpc::Unwritten>,
     sessions: Registry<Session>,
 }
 
@@ -113,6 +116,7 @@ impl Kernels {
         Kernels {
             root,
             events,
+            unwritten: Arc::default(),
             sessions: Registry::new("kernel"),
         }
     }

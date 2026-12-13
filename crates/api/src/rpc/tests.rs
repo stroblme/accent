@@ -1383,6 +1383,119 @@ fn a_notebook_kernel_is_debugged_across_the_wire() {
     w.client.call::<()>("kernel_stop", json!([1])).unwrap();
 }
 
+/// A cell's flood over a link that takes nothing for a while waits on the host as the newest
+/// text rather than as a batch every so often, and once the link takes it again the window gets
+/// the cell's text exactly as a notebook keeps it, and its end.
+#[test]
+fn a_kernels_flood_waits_for_a_stalled_link_as_its_newest_text() {
+    use crate::kernel::{News, Status};
+    use accent_core::notebook::bound;
+    if !crate::tests::has_ipykernel() {
+        eprintln!("ipykernel is not installed: skipping the flood over a stalled link");
+        return;
+    }
+    let (root, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let index = cache.path().join("index.db");
+    let (vault, vault_events) =
+        Local::open_at(root.path(), &index, VaultConfig::default()).unwrap();
+    let unwritten = vault.kernels.unwritten.clone();
+    let (server_in, client_out) = std::io::pipe().unwrap();
+    let (mut link_in, server_out) = std::io::pipe().unwrap();
+    let (client_in, mut link_out) = std::io::pipe().unwrap();
+    std::thread::spawn(move || serve_local(vault, vault_events, server_in, server_out, SILENCE));
+    // The link from the host, which takes nothing while it is stalled.
+    let stalled = Arc::new(AtomicBool::new(false));
+    std::thread::spawn({
+        let stalled = stalled.clone();
+        move || {
+            let mut chunk = [0; 16 << 10];
+            loop {
+                if stalled.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                match link_in.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) if link_out.write_all(&chunk[..n]).is_err() => break,
+                    Ok(_) => {}
+                }
+            }
+        }
+    });
+    let (events, heard) = channel();
+    let client = Client::new(
+        Box::new(client_out),
+        Box::new(client_in),
+        events,
+        Box::new(|| {}),
+    );
+    // Its IPython folder the test's.
+    let mut config = VaultConfig::default();
+    let python = r#"IPYTHONDIR="$PWD/ipython" exec python3 "$@""#;
+    config.debug.python = ["sh", "-c", python, "sh"].map(String::from).to_vec();
+    let _: Hello = client.call("hello", json!([config, true, true])).unwrap();
+    let start = crate::kernel::Start {
+        notebook: "run.ipynb".to_string(),
+        kernel: None,
+    };
+    let _: crate::kernel::Info = client.call("kernel_start", json!([1, start])).unwrap();
+    // Numbered lines of a kilobyte, 50 at a time, until the file `stop` is there: past what a
+    // cell keeps within a second, its kept text then moving on with each batch.
+    let line = |n: usize| format!("{n:09}{}\n", "x".repeat(990));
+    let code = r#"import os, time
+n = 0
+while not os.path.exists("stop"):
+    print("".join(f"{i:09}" + "x" * 990 + "\n" for i in range(n, n + 50)), end="", flush=True)
+    n += 50
+    time.sleep(0.01)"#;
+    client
+        .call::<()>("kernel_execute", json!([1, 1, code]))
+        .unwrap();
+    stalled.store(true, Ordering::SeqCst);
+    let behind = crate::tests::poll_until(|| unwritten.behind(), Duration::from_secs(30));
+    assert!(behind, "the stalled link never fell behind");
+    let (mut peak, until) = (0, Instant::now() + Duration::from_secs(3));
+    while Instant::now() < until {
+        peak = peak.max(unwritten.bytes.load(Ordering::SeqCst));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    stalled.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    std::fs::write(root.path().join("stop"), "").unwrap();
+    let mut text = String::new();
+    let status = loop {
+        let event = heard.recv_timeout(Duration::from_secs(30)).unwrap();
+        let Event::Kernel { news, .. } = event else {
+            continue;
+        };
+        match news {
+            News::Stream {
+                at: None,
+                text: new,
+                ..
+            } => text = new,
+            News::Stream {
+                at: Some(at),
+                replaced,
+                text: new,
+                ..
+            } => text.replace_range(at..at + replaced, &new),
+            News::Done { status, .. } => break status,
+            _ => {}
+        }
+    };
+    assert_eq!(status, Status::Ok);
+    // A batch past what makes the link behind, where a mebibyte a second would have waited.
+    let most = BEHIND + bound::HEAD + bound::TAIL + (64 << 10);
+    assert!(peak <= most, "{peak} bytes waited for the link");
+    let last = text.lines().last().unwrap_or_default();
+    let lines: usize = last[..9].parse::<usize>().unwrap() + 1;
+    let mut kept = bound::Stream::default();
+    kept.push(&(0..lines).map(line).collect::<String>());
+    assert!(text == kept.text(), "{} lines, {} bytes", lines, text.len());
+    client.call::<()>("kernel_stop", json!([1])).unwrap();
+}
+
 /// The window went away while the console's code ran on, which may never return: `serve`
 /// ends the vault's debug sessions rather than wait for it.
 #[test]
