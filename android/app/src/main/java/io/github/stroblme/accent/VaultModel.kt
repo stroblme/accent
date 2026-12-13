@@ -1052,15 +1052,21 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
      * written ([VaultState.frontGone]).
      */
     private fun sweep(v: Vault) = viewModelScope.launch {
-        val s = _state.value
-        val held = listOfNotNull(s.doc?.rel) + s.tabs.map { it.rel }
-        val gone = withContext(Dispatchers.IO) { held.filterNot { v.exists(it) } }.toSet()
-        if (gone.isEmpty() || vault !== v) return@launch
-        retab { now -> now.copy(tabs = now.tabs.filter { it.rel !in gone }) }
+        val gone = dropGone(v)
         val front = _state.value.doc?.rel ?: return@launch
         if (!_state.value.frontGone(gone, buffer.text)) return@launch
         closeTab()
         said("\"${front.substringAfterLast('/')}\" is no longer in this vault")
+    }
+
+    /** Close the tabs behind the front whose files are gone, and say which files any tab held. */
+    private suspend fun dropGone(v: Vault): Set<String> {
+        val s = _state.value
+        val held = listOfNotNull(s.doc?.rel) + s.tabs.map { it.rel }
+        val gone = withContext(Dispatchers.IO) { held.filterNot { v.exists(it) } }.toSet()
+        if (gone.isEmpty() || vault !== v) return emptySet()
+        retab { now -> now.copy(tabs = now.tabs.filter { it.rel !in gone }) }
+        return gone
     }
 
     /** Open a PDF highlight's source note and save the PDF position for Back. */
@@ -1209,11 +1215,22 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         withContext(NonCancellable) {
             val written = withContext(Dispatchers.IO) {
                 runCatching {
-                    saveOver(open.gate(force), open.text, { v.read(open.rel) }) {
-                        v.save(open.rel, text, it)
+                    // Keep mine over a note deleted under it writes it back, as the desktop's
+                    // Save over a deleted note does (DESIGN.md, Saving never answers a question).
+                    if (force && v.stat(open.rel) == null) {
+                        writeBack(v, open.rel, text)
+                    } else {
+                        saveOver(open.gate(force), open.text, { v.read(open.rel) }) {
+                            v.save(open.rel, text, it)
+                        }
                     }
                 }
             }
+            // A save that finds the file gone asks, as a change on disk does, rather than failing
+            // at every autosave: the buffer holds the only copy of the note now.
+            val failed = written.exceptionOrNull()
+            val gone = failed != null && failed !is AccentException.ChangedOnDisk &&
+                withContext(Dispatchers.IO) { !v.exists(open.rel) }
             written.fold(
                 onSuccess = { etag ->
                     // What was just written is what is on disk, so there is nothing left to
@@ -1226,11 +1243,12 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
                     Saved.Written
                 },
                 onFailure = { e ->
-                    when (e) {
-                        is AccentException.ChangedOnDisk -> {
+                    when {
+                        e is AccentException.ChangedOnDisk || (gone && !force) -> {
+                            val theirs = (e as? AccentException.ChangedOnDisk)?.current
                             if (vault === v) _state.update { s ->
                                 s.withNote(open.rel) {
-                                    it.copy(changedOnDisk = true, theirs = e.current)
+                                    it.copy(changedOnDisk = true, theirs = theirs)
                                 }
                             }
                             Saved.Paused
@@ -1301,11 +1319,37 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
         if (saved is Saved.Failed) said(saved.why)
     }
 
-    /** Replace the buffer with disk text, discarding local edits without another save attempt. */
+    /**
+     * Replace the buffer with disk text, discarding local edits without another save attempt. With
+     * no file left to read, the edits go and the tab with them, as a file found gone closes it.
+     */
     fun reload() {
         val open = _state.value.note ?: return
+        val v = vault ?: return
         val ticket = shown.next()
-        viewModelScope.launch { show(open.rel, ticket, back = open.back) }
+        viewModelScope.launch {
+            if (withContext(Dispatchers.IO) { v.exists(open.rel) }) {
+                return@launch show(open.rel, ticket, back = open.back)
+            }
+            if (!shown.holds(ticket) || vault !== v) return@launch
+            loadBuffer(open.text)
+            // A folder deleted whole takes the tabs behind it too: the one to come forward is one
+            // still there.
+            dropGone(v)
+            closeFront(ticket)
+            said("\"${open.rel.substringAfterLast('/')}\" is no longer in this vault")
+        }
+    }
+
+    /**
+     * Write [text] back at [rel], a note deleted under it, its folder made again if that went too.
+     * Blocking. A file there again meanwhile is a change on disk, as the desktop finds it, though
+     * the look just before the write leaves a moment the desktop's own write does not.
+     */
+    private fun writeBack(v: Vault, rel: String, text: String): Etag {
+        parentOf(rel).takeIf { it.isNotEmpty() }?.let { v.createDir(it) }
+        v.stat(rel)?.let { throw AccentException.ChangedOnDisk(it) }
+        return v.save(rel, text, null)
     }
 
     private suspend fun makeNote(v: Vault, rel: String, ticket: Int) {

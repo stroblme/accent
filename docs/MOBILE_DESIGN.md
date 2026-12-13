@@ -82,6 +82,7 @@ Follow these rules where they differ from Material 3, using a flat layout and ty
   After the last tab Back shows the vault's own screen and then leaves the app.
 - A switch keeps where the reader was, a note's scroll and a PDF's page, zoom and pan, and starts the rest afresh, editing, a find, a selection and undo among them.
 - A tab whose file a sync deleted or renamed goes once the app's return or a rescan finds it gone, the one in front with a line in the `Snackbar` saying why, unless it holds edits not yet written, which keep it open.
+  Its banner's Keep mine then writes the note back, and its folder if that went too, as the desktop's Save over a deleted note does, while Use saved version lets the edits and the tab go with the same line.
   A tap on such a tab before then closes it and says why in the same way.
 - A vault keeps its tabs on the phone, each where the reader left it, so they are back whenever it opens.
   It holds 20 at most (`MAX_TABS`), and past them the tab used longest ago closes without a word (user decision 2026-12-12).
