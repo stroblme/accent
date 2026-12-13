@@ -275,6 +275,11 @@ fn a_git_write_on_the_far_side_names_its_repository() {
     });
     assert!(w.wait(|e| matches!(e, Event::Reconciled(_))));
     let repos: Vec<crate::Repo> = w.client.call("repos", json!([])).unwrap();
+    // `repos` asks the host's worker to watch the repository and answers before it has, so a
+    // commit right after could land unwatched. A file written now reaches the window behind that
+    // watch, the worker taking the two in the order they came.
+    std::fs::write(w._root.path().join("b.md"), "two\n").unwrap();
+    assert!(w.wait(|e| matches!(e, Event::FilesAdded(rels) if rels == &["b.md"])));
     git(w._root.path(), &["add", "a.md"]);
     git(w._root.path(), &["commit", "-qm", "one"]);
     let dir = repos[0].git_dir.clone();
