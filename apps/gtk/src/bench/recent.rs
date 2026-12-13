@@ -311,9 +311,9 @@ pub(super) fn bench_opening(app: &Rc<App>, arg: &str) {
 /// `ACCENT_BENCH_SWITCHER=forget` puts three of the vault's folders in the recent list, opens Open
 /// Recent and presses Delete through XTEST on the first row: with the entry empty, with a query
 /// typed and the caret before its end, and with the query selected. Then End and Home in the empty
-/// entry. `bench forget <case> text=<the entry's> caret=<its position> row=<the highlight>
-/// recent=<vaults in the list>` as it opens and after each, where only the empty entry's Delete
-/// forgets a vault.
+/// entry, which move the highlight, and with `a` typed, which move the caret. `bench forget <case>
+/// text=<the entry's> caret=<its position> row=<the highlight> recent=<vaults in the list>` as it
+/// opens and after each, where only the empty entry's Delete forgets a vault.
 pub(super) fn bench_forget(app: &Rc<App>) {
     for name in ["alpha", "beta", "gamma"] {
         let dir = app.root().join(name);
@@ -344,6 +344,8 @@ pub(super) fn bench_forget(app: &Rc<App>) {
             ("selected", "key ctrl+a; key Delete"),
             ("end", "key End"),
             ("home", "key Home"),
+            ("end_text", "type a; key Left; key End"),
+            ("home_text", "key Home"),
         ] {
             if !keys.is_empty() {
                 super::git::xtest(keys).await;

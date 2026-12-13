@@ -1305,21 +1305,41 @@ pub fn present(
     });
     dialog.add_controller(escape);
 
-    // Delete forgets the recent vault under the highlight, caught on the way down as well: the
-    // entry's text binds the key, so it took it even with nothing to delete.
-    let delete = gtk::EventControllerKey::new();
-    delete.set_propagation_phase(gtk::PropagationPhase::Capture);
-    delete.connect_key_pressed({
-        let entry = entry.clone();
+    // A list key moves the highlight, a row not handed to the list yet ([`grow`]) handed over with
+    // the rows above it.
+    let walk = Rc::new(move |key: gdk::Key| {
+        let Some(to) = step(key, selection.selected(), model.n_items()) else {
+            return glib::Propagation::Proceed;
+        };
+        if to >= slice.size() {
+            slice.set_size(to + 1);
+        }
+        selection.set_selected(to);
+        list.scroll_to(to, gtk::ListScrollFlags::NONE, None);
+        glib::Propagation::Stop
+    });
+
+    // Keys the entry's text binds are caught on the way down as well, each where the text has no
+    // use for it: Delete forgets the recent vault under the highlight while there is nothing to
+    // delete, and Home and End go to the list's ends while the entry is empty.
+    let taken = gtk::EventControllerKey::new();
+    taken.set_propagation_phase(gtk::PropagationPhase::Capture);
+    taken.connect_key_pressed({
+        let (entry, walk) = (entry.clone(), walk.clone());
         move |_, key, _, _| match key {
             gdk::Key::Delete | gdk::Key::KP_Delete => forget_row(&entry),
+            gdk::Key::Home | gdk::Key::KP_Home | gdk::Key::End | gdk::Key::KP_End
+                if entry.text().is_empty() =>
+            {
+                walk(key)
+            }
             _ => glib::Propagation::Proceed,
         }
     });
-    entry.add_controller(delete);
+    entry.add_controller(taken);
 
-    // The list is driven from the entry, which keeps the focus: the arrows, a page and the two
-    // ends move the highlight and Shift+Return picks.
+    // The list is driven from the entry, which keeps the focus: the arrows and a page move the
+    // highlight and Shift+Return picks.
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(move |_, key, _, state| {
         if matches!(
@@ -1330,16 +1350,7 @@ pub fn present(
             pick(true);
             return glib::Propagation::Stop;
         }
-        let Some(to) = step(key, selection.selected(), model.n_items()) else {
-            return glib::Propagation::Proceed;
-        };
-        // A row not handed to the list yet ([`grow`]) is handed over with the rows above it.
-        if to >= slice.size() {
-            slice.set_size(to + 1);
-        }
-        selection.set_selected(to);
-        list.scroll_to(to, gtk::ListScrollFlags::NONE, None);
-        glib::Propagation::Stop
+        walk(key)
     });
     entry.add_controller(keys);
 

@@ -71,15 +71,20 @@ drill_goto() {
 }
 
 # Delete on Open Recent's highlighted row forgets that vault while the entry has nothing to delete,
-# and leaves the list alone while it takes the character after the caret or the selection
-# (DESIGN.md, Palette).
+# and leaves the list alone while it takes the character after the caret or the selection. Home
+# and End move the highlight while the entry is empty and the caret while it holds text (DESIGN.md,
+# Palette).
 drill_forget() {
 	launch 60 ACCENT_BENCH_SWITCHER=forget >"$dir/forget"
 	has "$dir/forget" \
 		'bench forget open text="" caret=0 row=0 recent=4' \
 		'bench forget empty text="" caret=0 row=0 recent=3' \
 		'bench forget typed text="b" caret=1 row=0 recent=3' \
-		'bench forget selected text="" caret=0 row=0 recent=3'
+		'bench forget selected text="" caret=0 row=0 recent=3' \
+		'bench forget end text="" caret=0 row=3 recent=3' \
+		'bench forget home text="" caret=0 row=0 recent=3' \
+		'bench forget end_text text="a" caret=1 row=0 recent=3' \
+		'bench forget home_text text="a" caret=0 row=0 recent=3'
 }
 
 drill_toggle() {
