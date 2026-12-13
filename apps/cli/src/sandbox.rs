@@ -27,10 +27,11 @@ struct Places {
     /// accent's index of every vault, swapped for `agent`, the agent's own of what it is shown.
     cache: PathBuf,
     agent: PathBuf,
-    /// The ghost text's index of every vault, which holds every note: merl's cache folder, and the
-    /// Flatpak's where the app has run, since its merl writes inside the app's folder while its
-    /// shells, and so this sandbox, run on the host.
-    ghost: Vec<PathBuf>,
+    /// The ghost text's index of every vault, merl's cache folder, which holds every note.
+    ghost: PathBuf,
+    /// Where the Flatpak has run, its own index, sessions and merl cache: the app keeps them in its
+    /// folder, while its shells, and so this sandbox, run on the host.
+    flatpak: Vec<PathBuf>,
     /// accent's config, the scope among it, which the agent must not widen.
     config: PathBuf,
     /// Repositories above the vault root, a `.git` folder or file each.
@@ -52,10 +53,16 @@ impl Places {
         let state = xdg("XDG_STATE_HOME", ".local/state").join("accent");
         let cache = xdg("XDG_CACHE_HOME", ".cache").join("accent");
         let agent = cache.join("agent").join(vault_hash(root));
-        let mut ghost = vec![xdg("XDG_CACHE_HOME", ".cache").join("merl")];
-        let flatpak = std::env::var_os("HOME").map(|h| Path::new(&h).join(FLATPAK_DATA));
-        ghost.extend(flatpak.filter(|d| d.is_dir()).map(|d| d.join("cache/merl")));
-        for dir in [&state, &agent].into_iter().chain(&ghost) {
+        let ghost = xdg("XDG_CACHE_HOME", ".cache").join("merl");
+        let flatpak = std::env::var_os("HOME")
+            .map(|h| Path::new(&h).join(FLATPAK_DATA))
+            .filter(|d| d.is_dir())
+            .map_or_else(Vec::new, |d| {
+                ["cache/accent", ".local/state/accent", "cache/merl"]
+                    .map(|f| d.join(f))
+                    .to_vec()
+            });
+        for dir in [&state, &agent, &ghost].into_iter().chain(&flatpak) {
             std::fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
@@ -79,6 +86,7 @@ impl Places {
             cache,
             agent,
             ghost,
+            flatpak,
             config,
             gits,
         })
@@ -111,8 +119,8 @@ fn argv(root: &Path, dirs: &[PathBuf], places: &Places, command: &[OsString]) ->
         .tmp
         .iter()
         .chain(&places.runtime)
-        .chain([&places.state])
-        .chain(&places.ghost)
+        .chain([&places.state, &places.ghost])
+        .chain(&places.flatpak)
     {
         add(&[s("--tmpfs"), dir.as_os_str()]);
     }
@@ -166,7 +174,11 @@ mod tests {
             state: "/h/.local/state/accent".into(),
             cache: "/h/.cache/accent".into(),
             agent: "/h/.cache/accent/agent/ab".into(),
-            ghost: vec!["/h/.cache/merl".into()],
+            ghost: "/h/.cache/merl".into(),
+            flatpak: vec![
+                "/h/f/cache/accent".into(),
+                "/h/f/.local/state/accent".into(),
+            ],
             config: "/h/.config/accent".into(),
             gits: vec!["/h/.git".into()],
         };
@@ -181,6 +193,7 @@ mod tests {
             line,
             "--dev-bind / / --unshare-pid --proc /proc --tmpfs /tmp --tmpfs /var/tmp/me \
              --tmpfs /run/user/1 --tmpfs /h/.local/state/accent --tmpfs /h/.cache/merl \
+             --tmpfs /h/f/cache/accent --tmpfs /h/f/.local/state/accent \
              --bind /h/.cache/accent/agent/ab /h/.cache/accent \
              --ro-bind /h/.config/accent /h/.config/accent --ro-bind /dev/null /h/.git \
              --tmpfs /h/v --bind /h/v/A /h/v/A --bind /h/v/B/c /h/v/B/c --chdir /h/v -- claude"

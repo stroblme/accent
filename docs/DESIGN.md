@@ -321,7 +321,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   The vault is an empty folder with the listed folders bound in, so its repository is gone and the agent cannot commit, and a listed folder that is a symlink is left out, as the bind would follow it.
   A `.git` above the vault root is masked as well, and `/tmp`, `$TMPDIR` and `$XDG_RUNTIME_DIR` are empty, which takes away the held terminals' socket, ssh's link to a remote vault, the session bus and the document portal.
   accent's sessions and MCP jobs are empty, its index of every vault is swapped for one of the agent's own (`$XDG_CACHE_HOME/accent/agent/<hash>`, of what the agent is shown), and its config folder is read-only, so the agent cannot widen its own scope.
-  The ghost text's index of every vault is empty too, since it holds every note: merl's cache folder, and the Flatpak's where the app has run, as its merl writes inside the app's folder while its shells run on the host.
+  The ghost text's index of every vault, merl's cache folder, is empty too, since it holds every note.
+  Where the Flatpak has run, its own index, sessions and merl cache under `~/.var/app/io.github.stroblme.Accent` are empty as well, since the app keeps them inside its folder while its shells, and so the sandbox, run on the host; its config folder holds no note and stays as it is.
   An MCP server started inside sees the vault as the scope shows it and so serves `--allow-jobs`, which it decides from the files it finds, never from a variable a launch could set.
   The sandbox runs nothing without a scope or a `config.toml` that parses, and nothing where `bwrap` is missing or user namespaces are off, as Ubuntu's AppArmor can switch them off, so no command runs unsandboxed in its place.
   It runs on Linux, on this machine and on a remote vault's host, whose `config.toml` it reads, while the Flatpak's shells read the host's `~/.config/accent/config.toml` rather than the app's own.

@@ -2,35 +2,46 @@
 //! the folders `agent_dirs` lists and nothing else accent keeps. Skipped where bubblewrap does
 //! not run, as on a host whose user namespaces are off.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 /// A vault with a shown and a hidden folder and a repository, beside scratch XDG folders, a
-/// held terminal's socket and a runtime folder, all under one short folder in `/tmp`.
+/// held terminal's socket and a runtime folder, all under one short folder in `/tmp`, and a home
+/// folder outside it ([`home`]).
 struct Scratch(PathBuf);
+
+/// The scratch's home folder, with accent's cache and sessions, merl's and the Flatpak's: outside
+/// `/tmp`, whose mask would hide them whether the sandbox masks them or not.
+fn home(dir: &Path) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir.file_name().unwrap())
+}
 
 impl Scratch {
     fn new(name: &str, dirs: Option<&str>) -> Scratch {
         let dir = PathBuf::from(format!("/tmp/accent-sbx-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let write = |rel: &str, text: &str| {
-            let path = dir.join(rel);
+        for d in [&dir, &home(&dir)] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        let write_in = |base: &Path, rel: &str, text: &str| {
+            let path = base.join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
+        let write = |rel: &str, text: &str| write_in(&dir, rel, text);
         write("vault/Public/p.md", "shown\n");
         write("vault/Private/s.md", "hidden\n");
         write("vault/root.md", "hidden\n");
         write("vault/.git/HEAD", "ref: refs/heads/main\n");
         write("tmp/accent-1000/hold-3.sock", "");
         write("runtime/bus", "");
-        write("cache/accent/0123.db", "the whole vault's index\n");
-        write("cache/merl/0123/index", "every note\n");
-        write(
-            ".var/app/io.github.stroblme.Accent/cache/merl/0123/index",
-            "every note\n",
-        );
-        write("state/accent/0123.json", "a session\n");
+        let h = home(&dir);
+        let flatpak = h.join(".var/app/io.github.stroblme.Accent");
+        write_in(&h, "state/accent/0123.json", "a session\n");
+        write_in(&flatpak, ".local/state/accent/0123.json", "a session\n");
+        for base in [&h, &flatpak] {
+            write_in(base, "cache/accent/0123.db", "the whole vault's index\n");
+            write_in(base, "cache/merl/0123/index", "every note\n");
+        }
         let root = dir.join("vault").canonicalize().unwrap();
         let config = match dirs {
             Some(dirs) => format!(
@@ -52,11 +63,11 @@ impl Scratch {
             .arg("--")
             .args(argv)
             .env("XDG_CONFIG_HOME", self.0.join("config"))
-            .env("XDG_CACHE_HOME", self.0.join("cache"))
-            .env("XDG_STATE_HOME", self.0.join("state"))
+            .env("XDG_CACHE_HOME", home(&self.0).join("cache"))
+            .env("XDG_STATE_HOME", home(&self.0).join("state"))
             .env("XDG_RUNTIME_DIR", self.0.join("runtime"))
             .env("TMPDIR", self.0.join("tmp"))
-            .env("HOME", &self.0)
+            .env("HOME", home(&self.0))
             .stdin(Stdio::null())
             .output()
             .unwrap()
@@ -75,6 +86,7 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(home(&self.0));
     }
 }
 
@@ -118,10 +130,13 @@ fn a_sandbox_shows_the_scope_alone() {
     }
     // A held terminal's socket, the session's runtime folder, sessions, the index and the ghost
     // text's, the Flatpak's too, are gone; the index the agent's MCP server makes is its own.
+    let h = home(x);
     let listed = s.sh(&format!(
-        "ls -A {0}/tmp {0}/runtime {0}/state/accent {0}/cache/accent {0}/cache/merl \
-         {0}/.var/app/io.github.stroblme.Accent/cache/merl 2>&1; true",
-        x.display()
+        "ls -A {0}/tmp {0}/runtime {1}/state/accent {1}/cache/accent {1}/cache/merl \
+         {2}/cache/accent {2}/.local/state/accent {2}/cache/merl 2>&1; true",
+        x.display(),
+        h.display(),
+        h.join(".var/app/io.github.stroblme.Accent").display()
     ));
     assert!(
         !listed.contains("hold-3") && !listed.contains("bus") && !listed.contains("0123"),
@@ -133,7 +148,7 @@ fn a_sandbox_shows_the_scope_alone() {
         "made\n"
     );
     s.sh("echo made > \"$XDG_CACHE_HOME/accent/agent.db\"");
-    let agent: Vec<_> = std::fs::read_dir(x.join("cache/accent/agent"))
+    let agent: Vec<_> = std::fs::read_dir(h.join("cache/accent/agent"))
         .unwrap()
         .flatten()
         .collect();
