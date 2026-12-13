@@ -240,6 +240,13 @@ data class VaultState(
     }
 
     /**
+     * Whether the front goes with its file, found [gone] by a rescan: not while [typed] holds edits
+     * the vault does not have, which a close would lose.
+     */
+    fun frontGone(gone: Set<String>, typed: CharSequence): Boolean =
+        doc?.rel in gone && note?.dirty(typed) != true
+
+    /**
      * The document in front closed: back to the PDF the note was reached from, which no tab holds
      * any more, else nothing.
      */
@@ -820,8 +827,10 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
             publishFor(v) { s -> s.walkOver() }
             fail("Cannot refresh the vault", it)
         }
-        // An open note may have been changed by Syncthing while the app was away.
+        // An open note may have been changed by Syncthing while the app was away, and any open
+        // file deleted, which a paused vault's missing walk would otherwise never say.
         _state.value.note?.let { onChanged(it.rel) }
+        sweep(v)
     }
 
     /** Rescan the vault, or resume indexing if it was paused. */
@@ -1038,13 +1047,20 @@ class VaultModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Drop the tabs whose files went while nobody looked, which an unwatched vault never hears of
-     * one by one: a sync's delete or rename, found by the walk that has just ended.
+     * one by one: a sync's delete or rename, found on the app's return or by the walk that has
+     * just ended. The front goes too, for the tab used before it, unless it holds edits not yet
+     * written ([VaultState.frontGone]).
      */
     private fun sweep(v: Vault) = viewModelScope.launch {
-        val tabs = _state.value.tabs
-        val gone = withContext(Dispatchers.IO) { tabs.filterNot { v.exists(it.rel) } }.map { it.rel }
-        if (gone.isEmpty()) return@launch
-        if (vault === v) retab { s -> s.copy(tabs = s.tabs.filter { it.rel !in gone }) }
+        val s = _state.value
+        val held = listOfNotNull(s.doc?.rel) + s.tabs.map { it.rel }
+        val gone = withContext(Dispatchers.IO) { held.filterNot { v.exists(it) } }.toSet()
+        if (gone.isEmpty() || vault !== v) return@launch
+        retab { now -> now.copy(tabs = now.tabs.filter { it.rel !in gone }) }
+        val front = _state.value.doc?.rel ?: return@launch
+        if (!_state.value.frontGone(gone, buffer.text)) return@launch
+        closeTab()
+        said("\"${front.substringAfterLast('/')}\" is no longer in this vault")
     }
 
     /** Open a PDF highlight's source note and save the PDF position for Back. */

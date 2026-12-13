@@ -1,7 +1,9 @@
 package io.github.stroblme.accent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** What makes a tab, what Back closes, and how the tabs are written down (MOBILE_DESIGN.md, Tabs). */
@@ -80,6 +82,16 @@ class TabsTest {
         assertNull("the next Back closes the tab", state.doc?.back)
         val other = VaultState(doc = note, tabs = listOf(b, c)).lost(b.rel)
         assertEquals("a way back elsewhere stays", note, other.doc)
+    }
+
+    @Test
+    fun `the front goes with its file unless it holds edits not yet written`() {
+        val state = VaultState(doc = Open("a.md", text = "saved"), tabs = listOf(c))
+        assertTrue(state.frontGone(setOf("a.md"), "saved"))
+        assertFalse("typed edits keep it", state.frontGone(setOf("a.md"), "saved, then typed"))
+        assertFalse("its file is still there", state.frontGone(setOf(c.rel), "saved"))
+        val pdf = VaultState(doc = OpenPdf(b.rel, "/vault/${b.rel}"))
+        assertTrue("a PDF has no edits to keep", pdf.frontGone(setOf(b.rel), ""))
     }
 
     @Test
