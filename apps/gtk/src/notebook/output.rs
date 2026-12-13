@@ -9,10 +9,13 @@
 //! A run's new output fades in ([`Outputs::show`]); a right-click on an output offers Copy Output
 //! for it alone ([`copied`]). While the notebook is read, a markdown output is rendered as a note's
 //! preview renders it ([`Outputs::set_render`]). Their formulas are read after the operators the
-//! notebook's markdown cells declare ([`Outputs::redeclare`]).
+//! notebook's markdown cells declare ([`Outputs::redeclare`]). A text output past [`NEWEST`]
+//! shows its newest lines until Show All ([`Outputs::hide_head`]).
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use accent_core::markdown;
@@ -77,6 +80,9 @@ pub struct Outputs {
     render: RefCell<Option<Render>>,
     /// The definitions the notebook makes, which the formulas are read after.
     declared: Rc<RefCell<String>>,
+    /// The text outputs, by their place, shown whole since Show All, until the outputs are
+    /// cleared.
+    whole: Rc<RefCell<HashSet<usize>>>,
     /// How many outputs have faded in.
     #[cfg(feature = "bench")]
     faded: Cell<usize>,
@@ -133,6 +139,7 @@ impl Outputs {
             cleared: Cell::new(false),
             render: RefCell::default(),
             declared,
+            whole: Rc::default(),
             #[cfg(feature = "bench")]
             faded: Cell::new(0),
         }
@@ -313,6 +320,9 @@ impl Outputs {
     /// a plain stream changes only past the text it keeps.
     pub fn show(&self, from: usize, tail: &[Output]) {
         let cleared = self.cleared.take();
+        if cleared {
+            self.whole.borrow_mut().clear();
+        }
         if let Some(held) = self.held.borrow().as_ref() {
             return held.show(from, tail);
         }
@@ -330,17 +340,25 @@ impl Outputs {
             {
                 let buffer = view.buffer();
                 let at = |byte: usize| buffer.iter_at_offset(old[..byte].chars().count() as i32);
+                // A view that hides its first lines wraps those it shows below, the rest as
+                // they show.
+                let whole = self.hides(view, from).is_none();
                 for (range, piece) in changes {
                     let (mut start, mut end) = (at(range.start), at(range.end));
                     buffer.delete(&mut start, &mut end);
                     let from = start.offset();
                     buffer.insert(&mut start, piece);
                     let first = buffer.iter_at_offset(from).line();
-                    wrap::char_wrap(&buffer, first, start.line());
+                    if whole {
+                        wrap::char_wrap(&buffer, first, start.line());
+                    }
                 }
                 raw.clone_from(text);
                 if let Some(Copied::Text(copy)) = &mut slot.copy {
                     *copy = plain(&core::carriage(text));
+                }
+                if let Some(first) = self.hide_head(view, shown(text), from) {
+                    wrap::char_wrap(&buffer, first, buffer.line_count() - 1);
                 }
                 return;
             }
@@ -508,8 +526,86 @@ impl Outputs {
             paint_ansi(&view);
             self.keep(Part::Ansi(view.clone()));
         }
+        let n = self.slots.borrow().len() - 1;
+        let first = self.hide_head(&view, plain.trim_end_matches('\n'), n);
+        let buffer = view.buffer();
+        wrap::char_wrap(&buffer, first.unwrap_or(0), buffer.line_count() - 1);
         self.put(&view);
         view
+    }
+
+    /// The tag that hides text output `n`'s first lines in `view`, unless it is shown whole
+    /// since Show All.
+    fn hides(&self, view: &gtk::TextView, n: usize) -> Option<gtk::TextTag> {
+        let tag = view.buffer().tag_table().lookup(HIDDEN)?;
+        (!self.whole.borrow().contains(&n)).then_some(tag)
+    }
+
+    /// Hide all but the newest lines of text output `n`'s `view` while its text, `plain`, is past
+    /// [`NEWEST`], a line in the view's top gutter saying how much is hidden and offering Show
+    /// All, which lays the rest out; Copy Output takes all of it either way. Says which line it
+    /// shows from, `None` for a view shown whole.
+    fn hide_head(&self, view: &gtk::TextView, plain: &str, n: usize) -> Option<i32> {
+        let buffer = view.buffer();
+        let tag = self.hides(view, n)?;
+        let head = newest(plain);
+        let chars = head.map_or(0, |(at, _)| plain[..at].chars().count());
+        let at = buffer.iter_at_offset(chars as i32);
+        // Only the change, as a tag put on or taken off lays its range out again; the hidden
+        // lines are always the text's first.
+        let mut was = buffer.start_iter();
+        if was.has_tag(&tag) {
+            was.forward_to_tag_toggle(Some(&tag));
+        }
+        match was.cmp(&at) {
+            Ordering::Less => buffer.apply_tag(&tag, &was, &at),
+            Ordering::Greater => buffer.remove_tag(&tag, &at, &was),
+            Ordering::Equal => {}
+        }
+        let Some((at, lines)) = head else {
+            view.set_gutter(gtk::TextWindowType::Top, None::<&gtk::Widget>);
+            return Some(0);
+        };
+        let first = lines as i32;
+        let lines = match lines {
+            1 => "1 line".to_string(),
+            lines => format!("{lines} lines"),
+        };
+        let said = format!(
+            "<span fgalpha=\"55%\">… {} ({lines}) above …</span>  <a href=\"all\">Show All</a>",
+            glib::format_size(at as u64)
+        );
+        // GTK holds a gutter's widget in one of its own.
+        let gutter = view.gutter(gtk::TextWindowType::Top);
+        let label = gutter.and_then(|g| g.first_child());
+        if let Some(label) = label.and_downcast::<gtk::Label>() {
+            label.set_markup(&said);
+            return Some(first);
+        }
+        let label = gtk::Label::builder()
+            .label(said)
+            .use_markup(true)
+            .xalign(0.0)
+            .build();
+        let (whole, view_of) = (self.whole.clone(), view.downgrade());
+        label.connect_activate_link(move |_, _| {
+            if let Some(view) = view_of.upgrade() {
+                whole.borrow_mut().insert(n);
+                let buffer = view.buffer();
+                if let Some(tag) = buffer.tag_table().lookup(HIDDEN) {
+                    let mut shown = buffer.start_iter();
+                    if shown.has_tag(&tag) {
+                        shown.forward_to_tag_toggle(Some(&tag));
+                    }
+                    wrap::char_wrap(&buffer, 0, shown.line() - 1);
+                    buffer.tag_table().remove(&tag);
+                }
+                view.set_gutter(gtk::TextWindowType::Top, None::<&gtk::Widget>);
+            }
+            glib::Propagation::Stop
+        });
+        view.set_gutter(gtk::TextWindowType::Top, Some(&label));
+        Some(first)
     }
 
     fn picture(&self, mime: &str, data: &str, fade: bool) {
@@ -612,7 +708,12 @@ impl Outputs {
                 view.set_halign(gtk::Align::Start);
                 view.upcast()
             }
-            None => output_view(latex).upcast(),
+            None => {
+                let view = output_view(latex);
+                let buffer = view.buffer();
+                wrap::char_wrap(&buffer, 0, buffer.line_count() - 1);
+                view.upcast()
+            }
         }
     }
 
@@ -704,9 +805,13 @@ fn shape(output: &Output) -> Shape {
     }
 }
 
-/// Text as [`Outputs::text`] shows it, its escape sequences gone.
+/// Text as [`Outputs::text`] shows it, its escape sequences gone: past [`NEWEST`], the line
+/// saying what is hidden and the newest lines.
 fn text_shape(text: &str) -> Shape {
-    let text = plain(text);
+    let mut text = plain(text);
+    if let Some((at, _)) = newest(&text) {
+        text = format!("\n{}", &text[at..]);
+    }
     let lines = text.split('\n').enumerate();
     let by_char = lines
         .filter(|(_, line)| wrap::unbroken(line))
@@ -1112,10 +1217,35 @@ fn shown(text: &str) -> &str {
         .trim_end_matches('\n')
 }
 
+/// The most of a text output's text a view lays out, its newest lines: the notebook laid itself
+/// out again after each part of a megabyte the view laid out, 5.3 s of the main thread for a
+/// hundred lines of 10,000 characters (`ACCENT_BENCH_KERNEL`'s `long_lines`, 2026-12-12), and
+/// each such line takes Pango 10–15 ms, which the view spends on all it shows in one frame. The
+/// rest waits for Show All (user decision 2026-12-13), and is laid out then.
+const NEWEST: usize = 16 << 10;
+
+/// The tag that hides the lines of a text output before its newest ([`NEWEST`]): GTK lays out
+/// no line its text view hides whole.
+const HIDDEN: &str = "hidden";
+
+/// Where the newest whole lines of `text` that fit in [`NEWEST`] bytes start, else its last line,
+/// which holds at most [`bound::LINE`] characters, and how many lines come before; `None` for a
+/// text that fits whole or is one line.
+fn newest(text: &str) -> Option<(usize, usize)> {
+    let over = text.len().checked_sub(NEWEST).filter(|&over| over > 0)?;
+    let bytes = text.as_bytes();
+    let at = match bytes[over..].iter().position(|&b| b == b'\n') {
+        Some(n) => over + n + 1,
+        None => bytes[..over].iter().rposition(|&b| b == b'\n')? + 1,
+    };
+    Some((at, text[..at].matches('\n').count()))
+}
+
 /// A read-only monospace view of `text`, selectable, which wraps once it is realized: GTK's
 /// realize lays out the caret's line before the view has a width, a character a row when it
-/// wraps, and Pango takes 8 s to wrap a 10,000-character word so (ISSUES.md). Its
-/// [`wrap::unbroken`] lines wrap between any two characters.
+/// wraps, and Pango takes 8 s to wrap a 10,000-character word so (ISSUES.md). The lines its
+/// caller gives [`wrap::char_wrap`] wrap between any two characters if [`wrap::unbroken`]: the
+/// lines it shows, as Pango is asked of each long one.
 fn output_view(text: &str) -> gtk::TextView {
     let view = gtk::TextView::builder()
         .editable(false)
@@ -1127,7 +1257,8 @@ fn output_view(text: &str) -> gtk::TextView {
     buffer.set_text(text);
     let by_char = gtk::TextTag::new(Some(wrap::CHAR_WRAP));
     buffer.tag_table().add(&by_char);
-    wrap::char_wrap(&buffer, 0, buffer.line_count() - 1);
+    let hidden = gtk::TextTag::builder().name(HIDDEN).invisible(true).build();
+    buffer.tag_table().add(&hidden);
     // After GTK's own realize, which a signal handler follows.
     view.connect_realize(move |view| {
         view.set_wrap_mode(gtk::WrapMode::WordChar);
@@ -1369,6 +1500,25 @@ mod tests {
         assert_eq!(rows("全角 全角", 4, false), 2);
         // A line wrapped by character fills its label's row too.
         assert_eq!(rows(&format!("x = {}", "y".repeat(1_045)), 100, true), 11);
+    }
+
+    /// A text output past what a view lays out shows its newest whole lines, under the line
+    /// saying how many are hidden.
+    #[test]
+    fn a_long_text_shows_its_newest_lines() {
+        let line = format!("{}\n", "x".repeat(999));
+        let text = line.repeat(20);
+        assert_eq!(newest(text.trim_end()), Some((4_000, 4)));
+        assert_eq!(newest(&line.repeat(16)), None);
+        // A last line longer than all a view shows is shown alone.
+        let long = format!("{line}{}", "y".repeat(20_000));
+        assert_eq!(newest(&long), Some((1_000, 1)));
+        let stream = Output::Stream {
+            stderr: false,
+            text: text.clone(),
+        };
+        let shown = format!("\n{}", &text[4_000..text.len() - 1]);
+        assert_eq!(shape(&stream).text, Some(shown));
     }
 
     #[test]

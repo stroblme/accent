@@ -13,7 +13,7 @@ const WAIT: u64 = 90_000;
 /// a cell an interrupt leaves unrun, one of a stream that grows across two flushes, an 80 × 40
 /// PNG, a table with a plain text of its own and a traceback, a markdown cell with the PNG
 /// attached, for Copy Output, a flood: a line past what a line holds, then a print loop, and a
-/// hundred such lines printed alone, in two flushes.
+/// hundred such lines printed alone, in two flushes, of which the view shows the newest.
 const NOTEBOOK: &str = r#"{
  "cells": [
   {"cell_type": "code", "execution_count": null, "id": "a1", "metadata": {}, "outputs": [],
@@ -51,8 +51,8 @@ const NOTEBOOK: &str = r#"{
 /// Insert Line Below's chord, Run Cell and Advance, `input()` answered, an interrupt, Run All
 /// stopped by one, the last run's outputs dimmed until the new ones replace them, Restart, a run
 /// with no output clearing its cell, new outputs fading in, Copy Output on a right-click on each
-/// kind of output, a long line timed until it is drawn, a flood stopped, Clear Outputs and its
-/// undo, the save, and the tab closed with its kernel. It prints `bench kernel …` lines as the
+/// kind of output, a long line timed until it is drawn, a flood stopped, Show All on the long
+/// line's output, Clear Outputs and its undo, the save, and the tab closed with its kernel. It prints `bench kernel …` lines as the
 /// window shows each cell, timings on `bench kernel_ms …` and opacities on `bench kernel_fade …`;
 /// a step that never comes prints `bench kernel timeout <what>` and quits.
 pub(super) fn bench_kernel(app: &Rc<App>, rel: &str) {
@@ -235,6 +235,7 @@ pub(super) fn bench_kernel(app: &Rc<App>, rel: &str) {
         if !long_print(&app, &tab, 8).await || !flood(&app, &tab, 7).await {
             return;
         }
+        show_all(&tab, 8);
         tab.bench_select(0);
 
         act("win.notebook-clear-outputs");
@@ -502,16 +503,18 @@ async fn flood(app: &Rc<App>, tab: &Rc<NotebookTab>, n: usize) -> bool {
 }
 
 /// Run cell `n`, a hundred prints of a line past what a line holds, and time its output until
-/// it is drawn, first and whole, with the frames that took and the main loop's worst stall and
-/// busy time: its text view laid out the first line a character a row as it was put on screen,
-/// for 8 s (2026-11-08), and Pango's word wrap walked the rest of each line for every row it
-/// filled, 55 ms a line on AMCOMP (2026-11-09). The output still wraps at its width once drawn,
-/// each of its lines between any two characters. The times are printed, not compared: a shared
-/// CI runner is too uneven for a threshold.
+/// it is drawn, first and whole, with the frames that took, the main loop's worst stall and busy
+/// time, and the main thread's CPU time, which a loaded host leaves alone: its text view laid out
+/// the first line a character a row as it was put on screen, for 8 s (2026-11-08), Pango's word
+/// wrap walked the rest of each line for every row it filled, 55 ms a line on AMCOMP
+/// (2026-11-09), and the whole megabyte took 5.3–6.2 s of the main thread (2026-12-12). The
+/// output shows its newest lines, each wrapped between any two characters, and hides the rest.
+/// The times are printed, not compared: a shared CI runner is too uneven for a threshold.
 async fn long_print(app: &Rc<App>, tab: &Rc<NotebookTab>, n: usize) -> bool {
     tab.bench_select(n);
     let frame = || app.window.frame_clock().map_or(0, |c| c.frame_counter());
     let (t, beat, frames) = (Instant::now(), super::native::Beat::start(), frame());
+    let (cpu, _) = super::native::schedstat();
     let _ = WidgetExt::activate_action(&app.window, "win.notebook-run-cell", None);
     let shown = || tab.bench_output_widget(n, 0);
     let Some(view) = until(app, "long print", shown).await else {
@@ -526,8 +529,9 @@ async fn long_print(app: &Rc<App>, tab: &Rc<NotebookTab>, n: usize) -> bool {
     pumped().await;
     painted(app).await;
     let (ms, (stall, busy)) = (ms_since(t), beat.stop());
+    let cpu = super::native::schedstat().0 - cpu;
     println!(
-        "bench kernel_ms long_lines {ms:.0} frames={} stall={stall:.0} busy={busy:.0}",
+        "bench kernel_ms long_lines {ms:.0} frames={} stall={stall:.0} busy={busy:.0} cpu={cpu:.0}",
         frame() - frames
     );
     let Some(view) = view.downcast_ref::<gtk::TextView>() else {
@@ -540,13 +544,42 @@ async fn long_print(app: &Rc<App>, tab: &Rc<NotebookTab>, n: usize) -> bool {
             .iter()
             .any(|t| t.wrap_mode() == gtk::WrapMode::Char)
     };
+    let hidden = buffer.tag_table().lookup("hidden");
+    let hidden = |line| {
+        let at = buffer.iter_at_line(line);
+        at.zip(hidden.as_ref())
+            .is_some_and(|(at, tag)| at.has_tag(tag))
+    };
+    let lines = 0..buffer.line_count();
     println!(
-        "bench kernel long_print wraps={} lines={} char={}",
+        "bench kernel long_print wraps={} lines={} hidden={} shown_by_char={}",
         u8::from(view.wrap_mode() == gtk::WrapMode::WordChar),
         buffer.line_count(),
-        (0..buffer.line_count()).filter(|&l| by_char(l)).count()
+        lines.clone().filter(|&l| hidden(l)).count(),
+        lines.filter(|&l| !hidden(l) && by_char(l)).count()
     );
     true
+}
+
+/// Show All on cell `n`'s long output, which [`long_print`] found its newest lines of: the line
+/// offering it goes, and nothing stays hidden.
+fn show_all(tab: &NotebookTab, n: usize) {
+    let view = tab
+        .bench_output_widget(n, 0)
+        .and_downcast::<gtk::TextView>();
+    let gutter = |view: &gtk::TextView| view.gutter(gtk::TextWindowType::Top);
+    let offer = view.as_ref().and_then(gutter).and_then(|g| g.first_child());
+    let offer = offer.and_downcast::<gtk::Label>();
+    if let Some(offer) = &offer {
+        offer.emit_by_name::<bool>("activate-link", &[&"all"]);
+    }
+    let hides = |view: &gtk::TextView| view.buffer().tag_table().lookup("hidden").is_some();
+    println!(
+        "bench kernel show_all offered={} hides={} offers={}",
+        u8::from(offer.is_some_and(|o| o.text().ends_with("Show All"))),
+        u8::from(view.as_ref().is_none_or(hides)),
+        u8::from(view.as_ref().is_none_or(|v| gutter(v).is_some()))
+    );
 }
 
 /// Once the window has painted a frame asked for now.
