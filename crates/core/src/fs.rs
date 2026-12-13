@@ -224,9 +224,13 @@ pub fn write_bytes(path: &Path, bytes: &[u8], expected: Option<Etag>) -> Result<
 }
 
 /// Write `text` to `path` atomically where nothing is, as a save over a note deleted under its
-/// tab writes it back: a file made there meanwhile, a dangling link included, refuses the write
-/// with [`Error::ChangedOnDisk`] and keeps what it holds.
+/// tab writes it back, making the folders it was in again where they went with it: a file made
+/// there meanwhile, a dangling link included, refuses the write with [`Error::ChangedOnDisk`]
+/// and keeps what it holds.
 pub fn write_new(path: &Path, text: &str) -> Result<Etag> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| Error::io(path.display(), e))?;
+    }
     write_with(path, Gate::Free, |tmp| tmp.write_all(text.as_bytes()))
 }
 

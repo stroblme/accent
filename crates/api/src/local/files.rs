@@ -360,6 +360,36 @@ mod tests {
         assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&from).unwrap());
     }
 
+    /// A Save over a note deleted with its folders writes it back, the folders made again and
+    /// taken in, and a second finds the note there again, a change on disk it leaves as it is.
+    #[test]
+    fn a_note_saved_back_after_its_folder_went_makes_the_folder_again() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("a/b")).unwrap();
+        std::fs::write(root.path().join("a/b/Note.md"), "old\n").unwrap();
+        let f = Fixture::open_dir(root, VaultConfig::default());
+        std::fs::remove_dir_all(f.vault.root().join("a")).unwrap();
+
+        let etag = f.vault.save_new("a/b/Note.md", "mine\n").unwrap();
+        assert_eq!(f.read("a/b/Note.md"), "mine\n");
+        // As the file tree finds it, a level at a time, each row the index's own.
+        let indexed = |dir: &str, rel: &str| {
+            let rows = f.vault.list_dir(dir).unwrap_or_default();
+            rows.iter().any(|row| row.rel_path == rel && row.id != 0)
+        };
+        let listed = || indexed("", "a") && indexed("a", "a/b") && indexed("a/b", "a/b/Note.md");
+        assert!(
+            poll_until(listed, BUDGET),
+            "the folders made again are not listed"
+        );
+        let again = f.vault.save_new("a/b/Note.md", "mine again\n");
+        assert!(
+            matches!(&again, Err(crate::Error::Core(accent_core::Error::ChangedOnDisk { current })) if *current == etag),
+            "{again:?}"
+        );
+        assert_eq!(f.read("a/b/Note.md"), "mine\n");
+    }
+
     /// `a.md` links to `B.md`; renaming it to `C.md` must move the link with it.
     fn linked_vault() -> Fixture {
         let f = Fixture::open(VaultConfig::default());

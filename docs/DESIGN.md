@@ -2988,6 +2988,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
   `Ctrl+S` refuses too, through the overwrite dialog (over a note deleted on disk it writes it back, as that banner's button does).
   A closing tab or window still tries the write and asks when refused: a buffer on its way out has nowhere else to be kept.
   The answers themselves — Overwrite, Keep Mine, the Save over a deleted note — write on a worker as a save does, gated on the version the question showed, so answering one over a remote vault holds no window.
+  The Save over a deleted note makes its folders again where they went with it, as Android's Keep Mine does, and lands only where nothing is, so a file found there again is a change on disk and kept.
   Overwrite's question shows no text, so it is about the version on disk as it comes up, whose etag a worker reads before it is asked, and a change after that refuses the answer and leaves the edits and the banner as they were.
   The etag gate has the last word, and a failed `stat` is never read as a change, nor is an etag that moved alone: a file still holding the bytes the tab last read or wrote (their blake3) takes its new etag in the tab, and a save writes over it, where Syncthing setting an mtime or writing the same bytes again raised the banner over a note just opened.
   A buffer typed into while a reload reads its file keeps the typing and asks, as a dirty tab does.

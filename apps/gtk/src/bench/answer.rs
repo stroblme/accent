@@ -35,9 +35,10 @@ pub(crate) fn hold(slow: &AtomicU64) {
 /// again while the answer is written. Report main-loop blocking, time to become clean,
 /// final line, which is what was typed during the write once the save after it lands,
 /// and remaining banner. `again` changes the file a second time while Overwrite is asked,
-/// which keeps that change and the banner, and `reborn` makes a file where the deleted one was
-/// while its Save is written, which keeps that file and asks as a change on disk. Writes files;
-/// use a scratch vault.
+/// which keeps that change and the banner, `reborn` makes a file where the deleted one was
+/// while its Save is written, which keeps that file and asks as a change on disk, and `gone`, for
+/// a note in a folder, deletes the folder with it, which its Save makes again. Writes files; use
+/// a scratch vault.
 pub(super) fn bench_answer(app: &Rc<App>, rel: &str) {
     let (app, rel) = (app.clone(), rel.to_string());
     glib::spawn_future_local(async move {
@@ -65,14 +66,26 @@ pub(super) fn bench_answer(app: &Rc<App>, rel: &str) {
             println!("bench answer write_failed {e}");
             return bench_quit(&app);
         }
-        for case in ["overwrite", "keep_mine", "restore", "again", "reborn"] {
+        for case in [
+            "overwrite",
+            "keep_mine",
+            "restore",
+            "again",
+            "reborn",
+            "gone",
+        ] {
+            // A note at the root has the vault for its folder.
+            if case == "gone" && !rel.contains('/') {
+                continue;
+            }
             let script = match case {
                 "restore" | "reborn" => "rm -f {}".to_string(),
+                "gone" => "rm -rf \"$(dirname {})\"".to_string(),
                 _ => format!("printf '{case} theirs\\n' > {{}}"),
             };
             // Typed first where the file goes: a clean tab closes with its file.
             let typed = format!("{case} mine\n");
-            let deletes = matches!(case, "restore" | "reborn");
+            let deletes = matches!(case, "restore" | "reborn" | "gone");
             if deletes {
                 tab.buffer.insert(&mut tab.buffer.end_iter(), &typed);
             }
