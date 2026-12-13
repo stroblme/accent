@@ -7,6 +7,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.TransferableContent
 import androidx.compose.foundation.content.contentReceiver
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -354,6 +355,12 @@ private fun Rendered(
                                         // The reader did not scroll there: a note they are brought
                                         // back to arrives with its bar up, as any document does.
                                         if (load.back) chrome.show()
+                                        // Shown once it is drawn there, so its top never shows.
+                                        view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                                            override fun onComplete(requestId: Long) {
+                                                if (view.tag === load) view.visibility = View.VISIBLE
+                                            }
+                                        })
                                     }
                                 })
                             }
@@ -436,6 +443,9 @@ private fun Rendered(
                         load.back = open.scroll > 0
                     }
                     model.reading(open.rel, scroll = load.scroll)
+                    // Hidden while it is put back where the reader was, which happens once it has
+                    // been drawn at its top ([WebViewClient.onPageFinished] above).
+                    web.visibility = if (load.scroll > 0) View.INVISIBLE else View.VISIBLE
                     web.tag = load
                     web.freshen(dark)
                     // Scripts only for a page with diagrams to draw, and there only the app's own.
