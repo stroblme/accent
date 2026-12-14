@@ -27,6 +27,11 @@ const BATCH: Duration = Duration::from_millis(100);
 /// The most stream text a run sends a second, its batches waiting longer past it: the tail of
 /// a flood, cut and moved on, is all new at each batch.
 const RATE: f64 = (1 << 20) as f64;
+/// How long a run whose reply has come waits for IOPub's `idle` once IOPub has said nothing more
+/// of it: IOPub is a PUB socket, which drops what a slow reader leaves in its queue, an `idle`
+/// too (an interrupted flood on a loaded machine, 2026-12-13), and nbclient waits as long
+/// (`iopub_timeout`).
+const QUIET: Duration = Duration::from_secs(4);
 
 /// A running kernel and the runs it has been sent.
 pub(super) struct Session {
@@ -301,7 +306,8 @@ fn hold(held: &mut Vec<News>, news: News) {
 
 /// The runs a kernel has been sent, by their `execute_request`'s id, and what each still waits
 /// for: a run is done once both its shell reply and IOPub's `idle` after it have come, in either
-/// order, outputs arriving until the second.
+/// order, outputs arriving until the second, or [`QUIET`] after the reply and the last IOPub said
+/// of it without an `idle`.
 #[derive(Default)]
 pub(crate) struct Runs {
     pending: HashMap<String, Pending>,
@@ -313,6 +319,8 @@ struct Pending {
     run: u64,
     reply: Option<(Status, Option<u32>)>,
     idle: bool,
+    /// When the kernel last said anything of it.
+    heard: Instant,
     outputs: Outputs,
 }
 
@@ -323,21 +331,51 @@ impl Runs {
             run,
             reply: None,
             idle: false,
+            heard: Instant::now(),
             outputs: Outputs::default(),
         };
         self.pending.insert(msg_id, pending);
     }
 
-    /// When the first stream text waiting is due.
+    /// When the first stream text waiting is due, or a run whose reply has come has waited
+    /// [`QUIET`] for its `idle`.
     pub(crate) fn due(&self) -> Option<Instant> {
-        self.pending.values().filter_map(|p| p.outputs.due()).min()
+        let replied = self.pending.values().filter(|p| p.reply.is_some());
+        let quiet = replied.map(|p| p.heard + QUIET);
+        let batches = self.pending.values().filter_map(|p| p.outputs.due());
+        batches.chain(quiet).min()
     }
 
-    /// The stream text due by `now`.
+    /// The stream text due by `now`, and the end of each run that has waited [`QUIET`] for its
+    /// `idle`.
     pub(crate) fn flush(&mut self, now: Instant) -> Vec<News> {
         let due = self.pending.values_mut();
         let due = due.filter(|p| p.outputs.due().is_some_and(|due| due <= now));
-        due.flat_map(|p| p.outputs.flush(p.run, now)).collect()
+        let mut news: Vec<News> = due.flat_map(|p| p.outputs.flush(p.run, now)).collect();
+        let quiet = self.pending.iter();
+        let quiet = quiet.filter(|(_, p)| p.reply.is_some() && p.heard + QUIET <= now);
+        let quiet: Vec<String> = quiet.map(|(id, _)| id.clone()).collect();
+        for id in quiet {
+            news.extend(self.end(&id, now));
+        }
+        news
+    }
+
+    /// Run `id`, whose reply has come, is over: the stream text it holds back, and its end.
+    fn end(&mut self, id: &str, now: Instant) -> Vec<News> {
+        let Some(mut pending) = self.pending.remove(id) else {
+            return Vec::new();
+        };
+        let Some((status, count)) = pending.reply else {
+            return Vec::new();
+        };
+        let run = pending.run;
+        let mut news = pending.outputs.end(run, now);
+        news.push(News::Done { run, status, count });
+        if self.asking.as_ref().is_some_and(|(asked, _)| *asked == run) {
+            self.asking = None;
+        }
+        news
     }
 
     /// What `incoming` says of a run, a stream's text once its batch is due; nothing for a
@@ -373,6 +411,7 @@ impl Runs {
         let Some(pending) = self.pending.get_mut(parent) else {
             return Vec::new();
         };
+        pending.heard = now;
         let (run, content) = (pending.run, &msg.content);
         if (*channel, msg.header.msg_type.as_str()) == (Channel::Iopub, "stream") {
             let name = content["name"].as_str().unwrap_or("stdout");
@@ -439,23 +478,9 @@ impl Runs {
             _ => None,
         };
         news.extend(said);
-        if let Some(Pending {
-            reply: Some((status, count)),
-            idle: true,
-            outputs,
-            ..
-        }) = self.pending.get_mut(parent)
-        {
-            news.extend(outputs.end(run, now));
-            news.push(News::Done {
-                run,
-                status: *status,
-                count: *count,
-            });
-            self.pending.remove(parent);
-            if self.asking.as_ref().is_some_and(|(asked, _)| *asked == run) {
-                self.asking = None;
-            }
+        let over = self.pending.get(parent);
+        if over.is_some_and(|p| p.reply.is_some() && p.idle) {
+            news.extend(self.end(parent, now));
         }
         news
     }
@@ -868,6 +893,33 @@ mod tests {
             note,
             "… 501 more outputs left out, past the 500 a cell keeps …\n"
         );
+    }
+
+    /// A run whose reply has come is over once the kernel has said nothing of it for [`QUIET`]
+    /// without an `idle`, which a PUB socket may have dropped: each message of it on IOPub waits
+    /// again, and what comes once it is over is nobody's.
+    #[test]
+    fn a_run_whose_idle_never_comes_ends_after_its_reply() {
+        let mut runs = Runs::default();
+        runs.register("ours".to_string(), 1);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let reply = json!({"status": "error", "execution_count": 2});
+        runs.take(&message(Channel::Shell, "execute_reply", reply), at(0));
+        let stream = json!({"name": "stdout", "text": "late\n"});
+        runs.take(&message(Channel::Iopub, "stream", stream), at(1_000));
+        assert_eq!(runs.due(), Some(at(1_100)));
+        assert!(matches!(runs.flush(at(1_100))[..], [News::Stream { .. }]));
+        assert_eq!(runs.due(), Some(at(5_000)));
+        assert!(runs.flush(at(4_999)).is_empty());
+        let done = News::Done {
+            run: 1,
+            status: Status::Error,
+            count: Some(2),
+        };
+        assert_eq!(runs.flush(at(5_000)), [done]);
+        let idle = message(Channel::Iopub, "status", json!({"execution_state": "idle"}));
+        assert!(runs.take(&idle, at(5_001)).is_empty());
     }
 
     /// What waits for a link that is behind keeps what the window would end up showing: a clear

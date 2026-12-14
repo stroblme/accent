@@ -12,8 +12,12 @@ const WAIT: u64 = 90_000;
 /// The notebook the drill writes and runs: a print, a result, `input()`, a sleep to interrupt,
 /// a cell an interrupt leaves unrun, one of a stream that grows across two flushes, an 80 × 40
 /// PNG, a table with a plain text of its own and a traceback, a markdown cell with the PNG
-/// attached, for Copy Output, a flood: a line past what a line holds, then a print loop, and a
-/// hundred such lines printed alone, in two flushes, of which the view shows the newest.
+/// attached, for Copy Output, a flood: a line past what a line holds, then a loop writing to the
+/// output's descriptor, and a hundred such lines printed alone, in two flushes, of which the view
+/// shows the newest. The descriptor, which ipykernel reads on a thread of its own, as a SIGINT
+/// that lands as `OutStream.write` takes its buffer lock on the main thread can leave the lock
+/// held and the kernel's IOPub silent for good (ISSUES.md): a loop of prints was stuck so after
+/// one interrupt in about seventeen, and one of a megabyte a print after one in 124.
 const NOTEBOOK: &str = r#"{
  "cells": [
   {"cell_type": "code", "execution_count": null, "id": "a1", "metadata": {}, "outputs": [],
@@ -35,7 +39,7 @@ const NOTEBOOK: &str = r#"{
   {"cell_type": "markdown", "id": "a7", "metadata": {}, "source": ["![dot](attachment:dot.png)"],
    "attachments": {"dot.png": {"image/png": "iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAARElEQVR42u3PQQ0AAAgEoItiVKMaxRZ+ZKMAqZ5XIiwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsfGsBdbbBD06BAAwAAAAASUVORK5CYII="}}},
   {"cell_type": "code", "execution_count": null, "id": "a8", "metadata": {}, "outputs": [],
-   "source": ["print('x' * 100_000)\n", "while True: print('x' * 1000)"]},
+   "source": ["print('x' * 100_000)\n", "import os\n", "while True: os.write(1, (b'x' * 999 + b'\\n') * 100)"]},
   {"cell_type": "code", "execution_count": null, "id": "a9", "metadata": {}, "outputs": [],
    "source": ["import time\n", "for i in range(100):\n", "    print('x' * 20_000)\n",
     "    if i == 49: time.sleep(0.5)"]}
