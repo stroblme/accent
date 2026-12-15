@@ -17,7 +17,11 @@ const WAIT: u64 = 90_000;
 /// shows the newest. The descriptor, which ipykernel reads on a thread of its own, as a SIGINT
 /// that lands as `OutStream.write` takes its buffer lock on the main thread can leave the lock
 /// held and the kernel's IOPub silent for good (ISSUES.md): a loop of prints was stuck so after
-/// one interrupt in about seventeen, and one of a megabyte a print after one in 124.
+/// one interrupt in about seventeen, and one of a megabyte a print after one in 124. Interrupted,
+/// the loop waits for that thread to have read its pipe empty, and half a second more for its last
+/// read to reach the stream, which ipykernel flushes before it sends the error: what was left in
+/// the pipe came after the error as an output of its own, an eleventh saved, in one run in 30 on a
+/// loaded host (2026-12-15).
 const NOTEBOOK: &str = r#"{
  "cells": [
   {"cell_type": "code", "execution_count": null, "id": "a1", "metadata": {}, "outputs": [],
@@ -39,7 +43,10 @@ const NOTEBOOK: &str = r#"{
   {"cell_type": "markdown", "id": "a7", "metadata": {}, "source": ["![dot](attachment:dot.png)"],
    "attachments": {"dot.png": {"image/png": "iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAARElEQVR42u3PQQ0AAAgEoItiVKMaxRZ+ZKMAqZ5XIiwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsfGsBdbbBD06BAAwAAAAASUVORK5CYII="}}},
   {"cell_type": "code", "execution_count": null, "id": "a8", "metadata": {}, "outputs": [],
-   "source": ["print('x' * 100_000)\n", "import os\n", "while True: os.write(1, (b'x' * 999 + b'\\n') * 100)"]},
+   "source": ["print('x' * 100_000)\n", "import fcntl, os, struct, termios, time\n", "try:\n",
+    "    while True: os.write(1, (b'x' * 999 + b'\\n') * 100)\n", "except KeyboardInterrupt:\n",
+    "    while struct.unpack('i', fcntl.ioctl(1, termios.FIONREAD, bytes(4)))[0]: time.sleep(0.05)\n",
+    "    time.sleep(0.5)\n", "    raise"]},
   {"cell_type": "code", "execution_count": null, "id": "a9", "metadata": {}, "outputs": [],
    "source": ["import time\n", "for i in range(100):\n", "    print('x' * 20_000)\n",
     "    if i == 49: time.sleep(0.5)"]}
