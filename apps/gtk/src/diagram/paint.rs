@@ -443,11 +443,12 @@ fn file_key(files: &Files, src: &str) -> u64 {
     hash(&format!("{}\n{:?}\n{src}", files.key(), files.rev()))
 }
 
-/// A picture decoded, on any thread: its pixels, an SVG's text, and whether it reads as a
-/// document where its kind says.
+/// A picture decoded, on any thread: its pixels, an SVG's text, a JPEG's bytes where an output
+/// keeps them ([`as_drawn`]), and whether it reads as a document where its kind says.
 struct Decoded {
     texture: gdk::Texture,
     svg: Option<glib::Bytes>,
+    jpeg: Option<glib::Bytes>,
     document: OnceCell<bool>,
 }
 
@@ -461,12 +462,36 @@ fn decode(bytes: Vec<u8>, mime: &str) -> Option<Decoded> {
     };
     let bytes = glib::Bytes::from_owned(bytes);
     let texture = crate::look::picture(&bytes, mime).ok()?;
+    let jpeg = (mime == "image/jpeg" && as_drawn(&bytes)).then(|| bytes.clone());
     let svg = (mime == "image/svg+xml").then_some(bytes);
     Some(Decoded {
         texture,
         svg,
+        jpeg,
         document,
     })
+}
+
+/// Whether a PDF or an SVG holding `jpeg` as it is shows what GDK decoded from it: upright, since
+/// GDK leaves an EXIF turn out where a browser drawing the SVG makes it, with no colour profile,
+/// which such a browser applies and GDK does not, and a baseline or progressive frame in grey or
+/// RGB, which a PDF's `DCTDecode` reads, some writers storing a CMYK JPEG's ink inverted.
+fn as_drawn(jpeg: &[u8]) -> bool {
+    if accent_core::orientation::read(&mut std::io::Cursor::new(jpeg)) != 1 {
+        return false;
+    }
+    let mut at = 2;
+    while let Some(&[0xFF, marker, hi, lo, ref rest @ ..]) = jpeg.get(at..) {
+        match marker {
+            0xE2 if rest.starts_with(b"ICC_PROFILE\0") => return false,
+            // The frame header's components, after its precision, height and width.
+            0xC0..=0xC2 => return matches!(rest.get(5), Some(1 | 3)),
+            // A lossless or arithmetic-coded frame (DHT, JPG and DAC share the range).
+            0xC3..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC) => return false,
+            _ => at += 2 + usize::from(u16::from_be_bytes([hi, lo])),
+        }
+    }
+    false
 }
 
 /// A cell's picture, decoded, and whether it reads as a document.
@@ -474,6 +499,8 @@ pub struct Picture {
     texture: gdk::Texture,
     /// An SVG's text, which librsvg draws at the size shown (`sharp`).
     svg: Option<Rc<Svg>>,
+    /// A JPEG's own bytes, which a PDF and an SVG hold in place of its pixels ([`own_pixels`]).
+    jpeg: Option<glib::Bytes>,
     /// Set for an SVG and an animation; a still raster's is measured on the canvas's worker as it
     /// is decoded, or else the first time a theme that remaps documents asks (`look::measure`).
     document: OnceCell<bool>,
@@ -487,6 +514,7 @@ impl Picture {
         Rc::new(Picture {
             texture,
             svg,
+            jpeg: decoded.jpeg,
             document: decoded.document,
         })
     }
@@ -752,7 +780,8 @@ pub fn prim(
                                     }
                                 }
                                 (None, Some(Out::Pdf | Out::Svg), _) => {
-                                    own_pixels(&snapshot.append_cairo(&grect(&dest)), t, &dest)
+                                    let cr = snapshot.append_cairo(&grect(&dest));
+                                    own_pixels(&cr, t, &dest, p.jpeg.as_ref())
                                 }
                                 _ => snapshot.append_scaled_texture(
                                     t,
@@ -981,7 +1010,15 @@ pub fn outline(
 /// `texture` over `dest` on `cr` as its own pixels, which a PDF or an SVG keeps as they are and
 /// scales as it is viewed or printed: GSK's scaled texture would put it in at the frame's
 /// resolution, three pixels a unit (`render::DETAIL`), nine times a picture's own at its size.
-pub(crate) fn own_pixels(cr: &cairo::Context, texture: &gdk::Texture, dest: &Rect) {
+/// Given the `jpeg` it was decoded from, they hold its bytes instead, which cairo neither
+/// compresses nor encodes: a 12-megapixel photo of 1.6 MB had been a 22 MB PDF exported in 3 s
+/// and a 20 MB SVG in 8 s (2026-12-15).
+pub(crate) fn own_pixels(
+    cr: &cairo::Context,
+    texture: &gdk::Texture,
+    dest: &Rect,
+    jpeg: Option<&glib::Bytes>,
+) {
     let (w, h) = (texture.width(), texture.height());
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h);
     let Some(mut surface) = surface.ok().filter(|_| dest.w > 0.0 && dest.h > 0.0) else {
@@ -992,6 +1029,10 @@ pub(crate) fn own_pixels(cr: &cairo::Context, texture: &gdk::Texture, dest: &Rec
         // Cairo's ARGB32 is the format a texture downloads in.
         Ok(mut pixels) => texture.download(&mut pixels, stride),
         Err(_) => return,
+    }
+    // After the pixels, whose write lets go of any.
+    if let Some(jpeg) = jpeg {
+        let _ = surface.set_mime_data(cairo::MIME_TYPE_JPEG, jpeg.clone());
     }
     cr.translate(dest.x, dest.y);
     cr.scale(dest.w / f64::from(w), dest.h / f64::from(h));
@@ -1446,6 +1487,30 @@ fn set(layout: &pango::Layout, spans: &[(Range<usize>, Span)]) -> Rc<[Set]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A JPEG goes out as its own bytes only where they show what GDK decoded: upright, with no
+    /// colour profile, and a baseline or progressive frame in grey or RGB.
+    #[test]
+    fn a_jpeg_goes_out_as_its_bytes_only_where_they_show_what_gdk_decoded() {
+        // The start, `app`, and a frame header of `n` components, with no tables or scan.
+        let jpeg = |app: &[u8], n: u8| {
+            let frame = [0xFF, 0xC2, 0, 8 + 3 * n, 8, 0, 2, 0, 2, n];
+            [&[0xFF, 0xD8][..], app, &frame, &[0xFF, 0xDA, 0, 2]].concat()
+        };
+        // An Exif segment turning it a quarter (orientation 6).
+        let entry = [0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0];
+        let exif = [&b"Exif\0\0II*\0\x08\0\0\0\x01\0"[..], &entry].concat();
+        let turned = [&[0xFF, 0xE1, 0, 34][..], &exif].concat();
+        assert!(as_drawn(&jpeg(&[], 3)) && as_drawn(&jpeg(&[], 1)));
+        assert!(!as_drawn(&jpeg(&[], 4)), "CMYK");
+        assert!(!as_drawn(&jpeg(&turned, 3)), "turned");
+        let profile = [&[0xFF, 0xE2, 0, 16][..], b"ICC_PROFILE\0\x01\x01"].concat();
+        assert!(!as_drawn(&jpeg(&profile, 3)), "a colour profile");
+        let mut arithmetic = jpeg(&[], 3);
+        arithmetic[3] = 0xC9;
+        assert!(!as_drawn(&arithmetic), "arithmetic-coded");
+        assert!(!as_drawn(b"\x89PNG\r\n\x1a\n"));
+    }
 
     /// A formula that lays out is a placeholder, a display one on a line of its own; one that
     /// does not is its source.
