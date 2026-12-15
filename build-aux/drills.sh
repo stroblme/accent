@@ -384,16 +384,18 @@ drill_pdf_words() {
 		'bench words find typed query="beta"' \
 		'bench words escape open=false on_page=true' \
 		'bench words search seeded "second line here"' \
-		'bench words rule isn same=true note="isn" pdf="isn"' \
-		'bench words rule a,b same=true note="a" pdf="a"' \
-		'bench words rule beta_ same=true note="beta_gamma" pdf="beta_gamma"' \
 		'bench words preview double selected=Some("gamma")' \
 		'bench words preview seeded query="gamma"' \
 		'bench words cell double selected=Some("psi")' \
 		'bench words cell seeded query="psi"' \
 		'bench words cell search Some("omega")' \
 		'bench words diagram seeded query="eta"'
-	grep -q '^bench words colour light other=true current=true ' "$dir/words" &&
+	# The page's own word rule is held. The note's double click beside it is GTK's and Pango's, whose
+	# word breaks differ between releases (Fedora 44 selects nothing on `a,b`), so it is only printed.
+	grep -qx 'bench words rule isn .* pdf="isn"' "$dir/words" &&
+		grep -qx 'bench words rule a,b .* pdf="a"' "$dir/words" &&
+		grep -qx 'bench words rule beta_ .* pdf="beta_gamma"' "$dir/words" &&
+		grep -q '^bench words colour light other=true current=true ' "$dir/words" &&
 		grep -q '^bench words colour dark other=true current=true ' "$dir/words" &&
 		grep -q '^bench words colour plain dimmed=true ' "$dir/words" || { cat "$dir/words"; return 1; }
 }
