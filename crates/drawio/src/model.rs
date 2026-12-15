@@ -57,6 +57,21 @@ impl File {
         crate::xml::parse(bytes)
     }
 
+    /// [`from_bytes`](Self::from_bytes) held to a budget smaller than the reader's: refused as
+    /// [`Error::TooLarge`] past `elements` elements or past `inflated` bytes its compressed pages
+    /// inflate to.
+    pub fn from_bytes_within(
+        bytes: &[u8],
+        elements: usize,
+        inflated: usize,
+    ) -> Result<File, Error> {
+        let budget = crate::xml::Budget { inflated, elements };
+        match bytes.iter().all(u8::is_ascii_whitespace) {
+            true => Ok(File::blank()),
+            false => crate::xml::parse_within(bytes, budget),
+        }
+    }
+
     /// [`from_bytes`](Self::from_bytes) of a file past the reader's budget, read all the same.
     pub fn from_bytes_unbounded(bytes: &[u8]) -> Result<File, Error> {
         crate::xml::parse_unbounded(bytes)

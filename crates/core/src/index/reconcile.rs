@@ -16,7 +16,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Scan-progress interval, frequent enough to show a long walk advancing while avoiding extra
@@ -1081,16 +1081,44 @@ pub(super) fn write_bodies(tx: &rusqlite::Transaction<'_>) -> Result<()> {
 
 /// A diagram read as text, turned into its labels: `None` for one that does not parse or shows
 /// no text, which keeps its stat row and nothing to be found by.
+///
+/// A walk counts a file against its [`ALLOWANCE`] by its size, while reading a diagram may hold
+/// up to the file's budget of 64 MiB inflated and a million elements, near 700 MB of empty cells,
+/// so threads reading several small hostile diagrams at once held many times the allowance
+/// (2026-12-15: 40 diagrams of 1 MiB of empty cells, each held as 27 MiB, 434 MiB on 20 threads).
+/// So a diagram is read beside the others only within [`DIAGRAM_SHARE`], and read again alone
+/// past it: a walk holds the allowance, its threads' shares and one diagram (47 MiB). Reading
+/// every diagram alone took a walk of 2,000 small ones 2.4 s against 0.6 s. One read alone is
+/// given back to the system after (`malloc::trim`), since glibc's arena of each thread kept the
+/// last it read: with the app's `malloc::tune` the walk peaked at 281 MB resident so, 68 MB now,
+/// and 522 MB before.
 fn diagram_labels(read: crate::fs::Read) -> Option<crate::fs::Read> {
+    static ONE: Mutex<()> = Mutex::new(());
     let crate::fs::Read::Text(mut t) = read else {
         return None;
     };
-    let file = accent_drawio::File::from_bytes(t.text.as_bytes())
+    let bytes = t.text.as_bytes();
+    let (elements, inflated) = DIAGRAM_SHARE;
+    let labels = |file: accent_drawio::File| accent_drawio::text::search_text(&file);
+    let found = match accent_drawio::File::from_bytes_within(bytes, elements, inflated) {
+        Err(accent_drawio::Error::TooLarge(_)) => {
+            let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+            let read = accent_drawio::File::from_bytes(bytes).map(labels);
+            crate::malloc::trim();
+            read
+        }
+        read => read.map(labels),
+    };
+    t.text = found
         .inspect_err(|e| tracing::debug!("no labels indexed: {e}"))
         .ok()?;
-    t.text = accent_drawio::text::search_text(&file);
     (!t.text.is_empty()).then_some(crate::fs::Read::Text(t))
 }
+
+/// The elements and inflated bytes a diagram may take while it is read beside others: about 3 MB
+/// of cells at most, a twentieth of [`ALLOWANCE`], and room for a diagram of a thousand shapes and
+/// arrows.
+const DIAGRAM_SHARE: (usize, usize) = (4096, 1 << 20);
 
 /// An `.ipynb` read as text, turned into its cells' sources (`notebook::search_text`); one that
 /// does not read as a notebook is the text it is, under the cap any other file has.

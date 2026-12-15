@@ -84,7 +84,7 @@ impl Budget {
 }
 
 /// [`parse`], the file and all of its pages held to `budget` together.
-fn parse_within(bytes: &[u8], mut budget: Budget) -> Result<File, Error> {
+pub(crate) fn parse_within(bytes: &[u8], mut budget: Budget) -> Result<File, Error> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let xml = std::str::from_utf8(bytes)
         .map_err(|e| Error::Format(format!("the file is not UTF-8 text: {e}")))?;
