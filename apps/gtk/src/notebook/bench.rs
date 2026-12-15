@@ -209,6 +209,12 @@ impl NotebookTab {
         self.wheel_zoom(Some((f64::from(self.scroller.width()) / 2.0, y)), out);
     }
 
+    /// How tall cell `n`'s source is allocated: its editor's, else its placeholder's.
+    pub fn bench_source_height(&self, n: usize) -> i32 {
+        let view = self.views.borrow().get(n).cloned();
+        view.map_or(0, |v| v.source_widget().1.height())
+    }
+
     /// Where cell `n`'s top is in the view.
     pub fn bench_cell_y(&self, n: usize) -> Option<f64> {
         let bounds = self

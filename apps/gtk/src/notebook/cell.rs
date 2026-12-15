@@ -56,7 +56,7 @@ pub struct CellView {
     /// [`reveal_rendered`]: Self::reveal_rendered
     rendered: RefCell<Option<Preview>>,
     /// The height a new editor is held at, its placeholder's, until its lines are laid out as
-    /// far ([`refit`](Self::refit)).
+    /// far ([`refit`](Self::refit)); [`UNSIZED`] until the cell has a width to hold it for.
     hold: Rc<std::cell::Cell<i32>>,
     /// The editor's paste that links a URL over a selection, which Paste as Plain Text holds back.
     paste_link: OnceCell<gtk::glib::SignalHandlerId>,
@@ -472,20 +472,20 @@ impl CellView {
         // in an idle after the frame is drawn, which asks for its height a frame or more late
         // (ISSUES.md). Held at its placeholder's height, as tall as its text will be, it lays them
         // all out in its first allocation, so the cell keeps its height as the editor takes its
-        // place. A placeholder taller than the text lets go of it a moment later.
+        // place. A placeholder taller than the text lets go of it a moment later. An editor built
+        // before its cell was ever laid out, as giving the cell the keyboard while the notebook
+        // opens builds it, is held once the cell has a width ([`refit`](Self::refit)), where it
+        // grew a line a layout (2026-11-25); its placeholder stays out of sight until then, in
+        // the notebook's font.
         let held = self.placeholder.height();
-        if held > 0 {
-            view.set_size_request(-1, held);
-            self.hold.set(held);
-            let (hold, weak) = (self.hold.clone(), view.downgrade());
-            glib::timeout_add_local_once(HOLD_AT_MOST, move || {
-                if let Some(view) = weak.upgrade().filter(|_| hold.replace(0) > 0) {
-                    view.set_size_request(-1, -1);
-                }
-            });
-        }
         self.body.prepend(&view);
-        self.body.remove(&self.placeholder);
+        if held > 0 {
+            self.hold_at(&view, held);
+            self.body.remove(&self.placeholder);
+        } else {
+            self.placeholder.set_visible(false);
+            self.hold.set(UNSIZED);
+        }
         // Read rendered, the cell keeps its editor out of sight for the caret's place.
         view.set_visible(!self.shows_rendered());
         let marks = (self.kind == Kind::Code && self.marks.get() > 0).then(|| {
@@ -570,7 +570,8 @@ impl CellView {
         if let Some(page) = self.rendered.take() {
             self.body.remove(page.widget());
         }
-        self.placeholder.set_visible(true);
+        // Kept out of sight beside an editor still to be held ([`UNSIZED`]).
+        self.placeholder.set_visible(self.editor().is_none());
         if let Some(editor) = self.editor() {
             editor.view.set_visible(true);
         }
@@ -600,8 +601,16 @@ impl CellView {
     /// given: a text view re-wraps to a new width inside its own allocation, and GTK drops the
     /// resize it asks for there (ISSUES.md), so it would keep its old height until the next scroll.
     /// A new editor held at its placeholder's height asks for its own once its lines are laid
-    /// out that far.
+    /// out that far, and one built before its cell had a width is held once it has one.
     pub fn refit(&self) {
+        if let Some(editor) = self.editor()
+            && self.hold.get() == UNSIZED
+            && editor.view.width() > 0
+        {
+            let held = self.placeholder.height_at(editor.view.width());
+            self.body.remove(&self.placeholder);
+            self.hold_at(&editor.view, held);
+        }
         let held = self.hold.get();
         if let Some(editor) = self
             .editor()
@@ -616,6 +625,19 @@ impl CellView {
                 view.queue_resize();
             }
         }
+    }
+
+    /// Hold the new editor `view` at `held`, its text's height, until [`refit`](Self::refit)
+    /// lets go or [`HOLD_AT_MOST`] has passed.
+    fn hold_at(&self, view: &sourceview5::View, held: i32) {
+        view.set_size_request(-1, held);
+        self.hold.set(held);
+        let (hold, weak) = (self.hold.clone(), view.downgrade());
+        glib::timeout_add_local_once(HOLD_AT_MOST, move || {
+            if let Some(view) = weak.upgrade().filter(|_| hold.replace(0) > 0) {
+                view.set_size_request(-1, -1);
+            }
+        });
     }
 
     /// The editor's text, once it is built; until then the model's is the cell's.
@@ -691,6 +713,8 @@ const EDGE: i32 = 6;
 /// What a cell says once the kernel stopped sending output (`say_muted`).
 const MUTED: &str = "<span fgalpha=\"55%\">The kernel stopped sending output.</span>  \
                      <a href=\"restart\">Restart Kernel</a>";
+/// What [`CellView::hold`] is while an editor waits for its cell's width to be held at.
+const UNSIZED: i32 = -1;
 /// How long a new editor is held at its placeholder's height at most, for a placeholder taller
 /// than its text: long enough for a busy machine to have laid out the rest, which `refit` lets
 /// go of at once.

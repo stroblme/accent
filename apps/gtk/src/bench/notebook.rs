@@ -25,6 +25,14 @@ pub(super) fn bench_notebook(app: &Rc<App>, arg: &str) {
         return;
     }
     scratch_only(app, "ACCENT_BENCH_NOTEBOOK");
+    if let Some(rel) = arg.strip_prefix("focus:") {
+        let (app, rel) = (app.clone(), rel.to_string());
+        glib::spawn_future_local(async move {
+            focus_drill(&app, &rel).await;
+            bench_quit(&app);
+        });
+        return;
+    }
     let rels: Vec<String> = arg.split(',').map(str::to_string).collect();
     let [ipynb, marimo, big] = &rels[..] else {
         eprintln!("ACCENT_BENCH_NOTEBOOK=<ipynb>,<marimo .py>,<long ipynb>");
@@ -1375,6 +1383,57 @@ async fn hover_probe(app: &Rc<App>, tab: &Rc<NotebookTab>) {
 /// reach, the add strip in the gap under its first cell and the cell buttons beside its second;
 /// then narrow, its top and its end, the buttons beside its last cell. Nothing is written but
 /// the pictures.
+/// A markdown cell, then a code cell of five lines, as scene 7's sweep is.
+const FOCUS: &str = r##"{"cells": [
+ {"cell_type": "markdown", "id": "m", "metadata": {}, "source": ["# Sweep"]},
+ {"cell_type": "code", "execution_count": null, "id": "c", "metadata": {}, "outputs": [],
+  "source": ["import numpy as np\n", "x = np.linspace(0, 1, 50)\n", "y = np.sin(x)\n",
+   "for a, b in zip(x, y):\n", "    print(a, b)"]}
+], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}"##;
+
+/// `ACCENT_BENCH_NOTEBOOK=focus:<rel>`: [`FOCUS`] written at `<rel>`, opened, and its code cell given
+/// the keyboard before the notebook's first layout, as scene 7 does. Prints the heights the cell's
+/// editor was allocated at over the window's layouts until it kept still, and the most layouts a
+/// frame took: GDK gives up on a frame after four (`notebook::near::LAYOUTS`).
+async fn focus_drill(app: &Rc<App>, rel: &str) {
+    let _ = std::fs::write(app.root().join(rel), FOCUS);
+    let Some((tab, _)) = opened(app, rel).await else {
+        return;
+    };
+    let Some(clock) = app.window.frame_clock() else {
+        return println!("bench notebook focus no_clock");
+    };
+    tab.bench_select(1);
+    // Each height the editor is allocated, and the layouts of each frame.
+    let (heights, layouts) = (
+        Rc::new(RefCell::new(Vec::new())),
+        Rc::new(RefCell::new(Vec::new())),
+    );
+    let id = clock.connect_layout({
+        let (tab, heights, layouts) = (tab.clone(), heights.clone(), layouts.clone());
+        move |clock| {
+            let height = tab.bench_source_height(1);
+            let mut heights = heights.borrow_mut();
+            if heights.last() != Some(&height) {
+                heights.push(height);
+            }
+            let mut layouts = layouts.borrow_mut();
+            match layouts.last_mut() {
+                Some((frame, n)) if *frame == clock.frame_counter() => *n += 1,
+                _ => layouts.push((clock.frame_counter(), 1)),
+            }
+        }
+    });
+    glib::timeout_future(Duration::from_millis(1500)).await;
+    clock.disconnect(id);
+    let heights: Vec<String> = heights.borrow().iter().map(i32::to_string).collect();
+    let most = layouts.borrow().iter().map(|&(_, n)| n).max().unwrap_or(0);
+    println!(
+        "bench notebook focus heights={} most_layouts={most}",
+        heights.join(",")
+    );
+}
+
 async fn look_drill(app: &Rc<App>, rel: &str, dir: &Path) {
     let Some((tab, _)) = opened(app, rel).await else {
         return;

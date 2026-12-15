@@ -130,7 +130,7 @@ impl Placeholder {
     }
 
     /// How tall the text is at `width`, laid out once a width and font.
-    fn height(&self, width: i32) -> i32 {
+    pub fn height_at(&self, width: i32) -> i32 {
         let font = self.pango_context().font_description();
         if let Some((_, _, height)) = self
             .imp()
@@ -190,7 +190,7 @@ mod imp {
                 // It wraps at whatever width it is given, as the editor does.
                 gtk::Orientation::Horizontal => (0, 0, -1, -1),
                 _ => {
-                    let size = self.obj().height(for_size);
+                    let size = self.obj().height_at(for_size);
                     (size, size, -1, -1)
                 }
             }

@@ -557,6 +557,8 @@ use user_commands::bench_commands;
 ///   and save, marimo kept as written, a long notebook's open time and memory, presentation
 ///   (`notebook::bench_notebook`). Saves: a scratch vault under `/tmp`. `look:<ipynb>:<dir>`:
 ///   pictures of it under Light and Dark at two zooms, the add strip shown, into `<dir>`.
+///   `focus:<rel>`: a notebook it writes, its code cell given the keyboard before its first
+///   layout, and the heights its editor takes over the layouts that follow.
 /// - `ACCENT_BENCH_MOTION=<ipynb>,<folder>`: DESIGN.md's Motion sampled with animations on, then
 ///   off: a notebook's cell buttons, add strips, new cell and outputs, a Files-tree folder's arrow
 ///   and children and no turn while it scrolls, a progress bar and a Git spinner
