@@ -7,6 +7,9 @@
 /// 38 MB.
 pub const SCROLLBACK: usize = 10_000;
 
+/// The most of a shell's output kept across a restart ([`kept`]); past it the oldest lines go.
+pub const KEPT_MAX: usize = 4 << 20;
+
 /// What a replay restores beside vt100's screen: the window title the shell last set (OSC 0 or
 /// 2), and the reports a program asked for that vt100 does not model.
 #[derive(Default)]
@@ -110,10 +113,16 @@ pub fn replay(p: &mut Parser, program: bool) -> Vec<u8> {
     out
 }
 
-/// Replay shell history oldest first with attributes reset per line. Read vt100 scrollback in
-/// pages, then add newlines to move it fully into terminal history before painting a blank
-/// screen.
+/// Replay shell history oldest first, then add newlines to move it fully into terminal history
+/// before painting a blank screen.
 fn history(p: &mut Parser, out: &mut Vec<u8>) {
+    history_lines(p, out);
+    out.extend(b"\n".repeat(usize::from(p.screen().size().0) - 1));
+}
+
+/// Shell history oldest first, a line each with attributes reset after it, read from vt100's
+/// scrollback in pages.
+fn history_lines(p: &mut Parser, out: &mut Vec<u8>) {
     let screen = p.screen_mut();
     let rows = usize::from(screen.size().0);
     screen.set_scrollback(usize::MAX);
@@ -127,7 +136,54 @@ fn history(p: &mut Parser, out: &mut Vec<u8>) {
         back = back.saturating_sub(rows);
     }
     screen.set_scrollback(0);
-    out.extend(b"\n".repeat(rows - 1));
+}
+
+/// The shell's output as it is kept across a restart: the history, then the shell's own screen
+/// down to its last line of text, the one a full-screen program hides included, each line with its
+/// colours and attributes and nothing that moves the cursor or sets a mode, so that [`restore`]
+/// puts it above a new shell. Past [`KEPT_MAX`] the oldest lines go.
+pub fn kept(p: &mut Parser) -> Vec<u8> {
+    kept_within(p, KEPT_MAX)
+}
+
+fn kept_within(p: &mut Parser, max: usize) -> Vec<u8> {
+    let alt = p.screen().alternate_screen();
+    if alt {
+        p.process(b"\x1b[?47l");
+    }
+    let mut out = Vec::new();
+    history_lines(p, &mut out);
+    let screen = p.screen();
+    let last = screen
+        .rows(0, u16::MAX)
+        .enumerate()
+        .filter(|(_, text)| !text.trim().is_empty())
+        .last()
+        .map_or(0, |(row, _)| row + 1);
+    for line in screen.rows_formatted(0, u16::MAX).take(last) {
+        out.extend(line);
+        out.extend(b"\x1b[m\r\n");
+    }
+    if alt {
+        p.process(b"\x1b[?47h");
+    }
+    if out.len() > max {
+        // Whole lines only: from the first line starting within the last `max` bytes.
+        let cut = out.len() - max;
+        let start = out[cut..]
+            .windows(2)
+            .position(|pair| pair == b"\r\n")
+            .map_or(out.len(), |at| cut + at + 2);
+        out.drain(..start);
+    }
+    out
+}
+
+/// Put output [`kept`] from a shell before a restart at the top of a new shell's screen, and a dim
+/// line under it saying when it was kept (`when`), so the new shell's prompt comes below.
+pub fn restore(p: &mut Parser, kept: &[u8], when: &str) {
+    p.process(kept);
+    p.process(format!("\x1b[2mRestored output from {when}\x1b[m\r\n").as_bytes());
 }
 
 #[cfg(test)]
@@ -211,6 +267,62 @@ mod tests {
         let kept = replayed(&mut live);
         assert!(!kept.callbacks().focus_reports && !kept.callbacks().scheme_reports);
         assert!(!replay(&mut live, true).ends_with(b"\x1b[?996n"));
+    }
+
+    /// Kept output put above a new shell brings back each line with its colours, the shell's
+    /// screen behind a full-screen program and not the program's, and nothing but lines.
+    #[test]
+    fn kept_output_comes_back_above_a_new_shell() {
+        let mut live = parser(3, 20);
+        live.process(b"\x1b[1mone\x1b[m\r\n\x1b[31mtwo\x1b[m\r\nthree\r\n$ vim\r\n");
+        live.process(b"\x1b]2;vim\x07\x1b[?1049h\x1b[Hbuffer\x1b[2;1H~");
+        let kept = kept(&mut live);
+        // The program is still the one on screen.
+        assert!(live.screen().alternate_screen());
+        let text = String::from_utf8_lossy(&kept);
+        assert!(
+            !text.contains("buffer") && text.contains("$ vim"),
+            "{text:?}"
+        );
+        assert!(!text.contains("\x1b[?") && !text.contains("\x1b]") && !text.contains('H'));
+
+        let mut new = parser(3, 50);
+        restore(&mut new, &kept, "14 Dec 2026, 18:03");
+        new.process(b"$ ");
+        assert_eq!(history_of(&mut new), ("one\ntwo\nthree".into(), 3));
+        assert_eq!(
+            new.screen().contents(),
+            "$ vim\nRestored output from 14 Dec 2026, 18:03\n$ "
+        );
+        let cell = |p: &Parser, row, col| {
+            let cell = p.screen().cell(row, col).unwrap();
+            (cell.bold(), cell.dim(), cell.fgcolor())
+        };
+        new.screen_mut().set_scrollback(3);
+        assert_eq!(cell(&new, 0, 0), (true, false, vt100::Color::Default));
+        assert_eq!(cell(&new, 1, 0), (false, false, vt100::Color::Idx(1)));
+        new.screen_mut().set_scrollback(0);
+        assert!(cell(&new, 1, 0).1 && !cell(&new, 2, 0).1);
+        assert!(new.callbacks().title.is_empty());
+    }
+
+    /// Past the cap the oldest lines go, whole, and what is kept still restores.
+    #[test]
+    fn kept_output_keeps_the_newest_lines_within_its_cap() {
+        let mut live = parser(3, 20);
+        for n in 0..100 {
+            live.process(format!("\x1b[32mline {n}\x1b[m\r\n").as_bytes());
+        }
+        let all = kept(&mut live);
+        let capped = kept_within(&mut live, all.len() / 2);
+        assert!(capped.len() <= all.len() / 2 && all.ends_with(&capped));
+        assert!(String::from_utf8_lossy(&capped).contains("line 99"));
+        let mut new = parser(3, 20);
+        restore(&mut new, &capped, "now");
+        let (history, _) = history_of(&mut new);
+        let first = history.lines().next().unwrap();
+        assert!(first.starts_with("line ") && first != "line 0", "{first:?}");
+        assert!(kept(&mut parser(3, 20)).is_empty());
     }
 
     #[test]

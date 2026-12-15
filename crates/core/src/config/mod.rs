@@ -29,6 +29,7 @@ paper_size = "a4"
 indent_width = 4
 indent_lists_with_tabs = true
 forward_keys_to_terminal = false
+restore_terminal_output = true
 debug_terminal = "down"
 graph_find_opens = true
 text_limit_mib = 64
@@ -106,7 +107,9 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use file::{Reread, config_path, daily_keys, daily_target, state_path, vault_hash, xdg};
+pub use file::{
+    Reread, config_path, daily_keys, daily_target, kept_dir, state_path, vault_hash, xdg,
+};
 pub use session::{
     Breakpoint, CodePane, DiagramPlace, Edits, ExceptionFilter, GraphView, InfoPane, Layout,
     PdfPlace, PdfZoom, Session, ShellPlace, rename_in, rename_keys, touch,
@@ -256,6 +259,9 @@ pub struct Config {
     /// Terminal. Off by default: the shell then gets every key but a small reserved set the
     /// window keeps (DESIGN.md, Keyboard → Terminal).
     pub forward_keys_to_terminal: bool,
+    /// Keep each shell's output on disk, so a shell started again after a restart shows it
+    /// (DESIGN.md, Terminal). Off by default: a shell's output often holds secrets.
+    pub restore_terminal_output: bool,
     pub debug_terminal: DebugTerminal,
     /// A step through the Graph tab's find bar also opens the file it reaches beside the graph,
     /// as a click on its node does. Off by default: a step brings the node to the middle alone.
@@ -479,6 +485,7 @@ impl Default for Config {
             indent_width: 4,
             indent_lists_with_tabs: false,
             forward_keys_to_terminal: false,
+            restore_terminal_output: false,
             debug_terminal: DebugTerminal::Same,
             graph_find_opens: false,
             text_limit_mib: (crate::fs::MAX_TEXT >> 20) as i32,

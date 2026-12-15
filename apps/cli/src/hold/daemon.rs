@@ -3,10 +3,10 @@
 //! [`STALL`] so they cannot block a pty indefinitely.
 
 use super::protocol::{
-    self, ACK, ATTACH_EXISTING, CREATE, DETACHED, ERROR, EXIT, HELLO, Hello, INPUT, KILL, LIST,
-    LIST_OWNED, OUTPUT, READ, RESIZE, REVOKE, SEND, SHARE, STOP,
+    self, ACK, ATTACH_EXISTING, CREATE, DETACHED, ERROR, EXIT, FORGET, HELLO, Hello, INPUT, KILL,
+    LIST, LIST_OWNED, OUTPUT, READ, RESIZE, REVOKE, SEND, SHARE, STOP,
 };
-use super::{FAILED, LOCK, SOCKET, lock, screen};
+use super::{FAILED, LOCK, SOCKET, kept, lock, screen};
 use base64::Engine;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -22,7 +22,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -40,6 +40,11 @@ const OUTPUT_CAP: usize = 1024 * 1024;
 /// Idle timeout before the first shell starts. Allows more than `client::connect`'s two-second
 /// connection window, then removes a holder whose attaching client died.
 const WAIT: Duration = Duration::from_secs(10);
+/// Interval between writes of a kept shell's output ([`Daemon::keeper`]): what a power cut loses.
+/// Each write formats the shell's history under its screen lock, which holds up its output for
+/// 28 ms at 10,000 plain lines of 120 columns and 86 ms where every cell changes colour
+/// (release, AMCOMP, 2026-12-15).
+const KEEP_EVERY: Duration = Duration::from_secs(60);
 
 /// Distinguishes terminals so a departing one cannot detach its replacement.
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -49,6 +54,9 @@ struct Daemon {
     socket: PathBuf,
     /// Last terminal connection time for [`Daemon::watch`].
     seen: Mutex<Instant>,
+    /// Set as a signal ends the holder ([`Daemon::stop`]): from then on its last pass alone writes
+    /// kept output, and none is deleted as the shells end with it.
+    stopping: AtomicBool,
 }
 
 /// Held shells and pending kills share one lock, preventing a late attach after Close Tab.
@@ -68,6 +76,12 @@ struct Shell {
     master: File,
     input: Mutex<()>,
     screen: Mutex<Screen>,
+    /// The folder its output is kept in across a restart while that folder is there ([`folder`]),
+    /// `None` once it is to keep none. Held while its output is written, so that a Close Tab's
+    /// delete cannot come before a write already under way.
+    keep: Mutex<Option<PathBuf>>,
+    /// `output_end` when its output was last kept.
+    kept_end: AtomicU64,
 }
 
 /// Shell state shared by the pump and connections under one lock.
@@ -109,6 +123,7 @@ struct ShareRequest {
 
 /// Hold shells until the last exits; return immediately if another holder is running.
 pub fn run() -> io::Result<()> {
+    let stops = block_stops();
     let dir = super::dir()?;
     // The lock settles holders started at once by attaches racing each other: one gets it and
     // binds, the others leave, and their clients find the winner on the next try. It is held for
@@ -125,9 +140,20 @@ pub fn run() -> io::Result<()> {
         shells: Mutex::default(),
         socket,
         seen: Mutex::new(Instant::now()),
+        stopping: AtomicBool::new(false),
     });
     let watched = daemon.clone();
     thread::spawn(move || watched.watch());
+    let keeper = daemon.clone();
+    thread::spawn(move || keeper.keeper());
+    let stopped = daemon.clone();
+    thread::spawn(move || {
+        let mut signal = 0;
+        // SAFETY: `stops` is an initialised set, and `signal` a place for the answer.
+        if unsafe { libc::sigwait(&stops, &mut signal) } == 0 {
+            stopped.stop();
+        }
+    });
     for conn in listener.incoming().flatten() {
         // `super::lock`: `lock` here is the lock file.
         *super::lock(&daemon.seen) = Instant::now();
@@ -157,6 +183,12 @@ impl Daemon {
                 // Let `accent-cli kill` go before the grace period, not after it.
                 drop(conn);
                 self.kill(&String::from_utf8_lossy(&payload));
+            }
+            FORGET => {
+                let id = String::from_utf8_lossy(&payload);
+                if let Some(shell) = self.shell(&id) {
+                    shell.keep_in(&id, None);
+                }
             }
             HELLO => {
                 if let Some(hello) = Hello::decode(&payload) {
@@ -222,10 +254,10 @@ impl Daemon {
             STOP => {
                 let shell = serde_json::from_slice::<Scoped>(&payload)
                     .ok()
-                    .and_then(|request| self.owned(&request));
-                if let Some(shell) = shell {
+                    .and_then(|request| Some((self.owned(&request)?, request.id)));
+                if let Some((shell, id)) = shell {
                     let _ = protocol::write_frame(&mut conn, ACK, &[]);
-                    Self::kill_shell(&shell);
+                    Self::kill_shell(&id, &shell);
                 } else {
                     let _ = protocol::write_frame(&mut conn, ERROR, b"terminal not found");
                 }
@@ -316,6 +348,10 @@ impl Daemon {
                 return;
             }
         };
+        // A host's shell keeps its output only while its attaches say so (`attach --keep`).
+        if !existing && shell.owner == hello.owner {
+            shell.keep_in(&hello.id, folder(hello));
+        }
         let me = NEXT.fetch_add(1, Ordering::Relaxed);
         if !shell.attach(
             me,
@@ -345,7 +381,8 @@ impl Daemon {
         shell.detach(me);
     }
 
-    /// Find or start `hello`'s shell under the lock. Return `None` if a prior kill names it.
+    /// Find or start `hello`'s shell under the lock. Return `None` if a prior kill names it. A shell
+    /// started again after a restart begins with the output kept of it before.
     fn open(self: &Arc<Self>, hello: &Hello) -> io::Result<Option<Arc<Shell>>> {
         let mut shells = lock(&self.shells);
         if let Some(shell) = shells.live.get(&hello.id) {
@@ -353,6 +390,16 @@ impl Daemon {
         }
         if shells.killed.remove(&hello.id) {
             return Ok(None);
+        }
+        let keep = folder(hello);
+        let mut parser = screen::parser(hello.rows, hello.cols);
+        if let Some((bytes, when)) = keep
+            .as_deref()
+            .and_then(|dir| kept::read(dir, &hello.id))
+            .filter(|(bytes, _)| !bytes.is_empty())
+        {
+            let when = chrono::DateTime::<chrono::Local>::from(when).format("%-d %b %Y, %H:%M");
+            screen::restore(&mut parser, &bytes, &when.to_string());
         }
         let (master, slave) = open_pty()?;
         set_winsize(&master, hello.rows, hello.cols);
@@ -367,13 +414,15 @@ impl Daemon {
             master,
             input: Mutex::new(()),
             screen: Mutex::new(Screen {
-                parser: screen::parser(hello.rows, hello.cols),
+                parser,
                 client: None,
                 exit: None,
                 output: VecDeque::new(),
                 output_end: 0,
                 shared_with: None,
             }),
+            keep: Mutex::new(keep),
+            kept_end: AtomicU64::new(0),
         });
         shells.live.insert(hello.id.clone(), shell.clone());
         let (daemon, id, pumped) = (self.clone(), hello.id.clone(), shell.clone());
@@ -405,18 +454,81 @@ impl Daemon {
                 Ok(n) => shell.output(&buf[..n]),
             }
         }
-        let code = child.wait().map_or(FAILED, status);
-        self.gone(id, shell, code);
+        let ended = child.wait();
+        let signalled = ended.as_ref().is_ok_and(|ended| ended.signal().is_some());
+        self.gone(id, shell, ended.map_or(FAILED, status), signalled);
     }
 
     /// Notify an ended shell's terminal, forget the shell, and exit if it was the last. Notified
     /// while still held: another shell ending meanwhile would otherwise find none left and exit
     /// first, and a terminal that never heard how its shell ended attaches again, to a new holder
     /// that starts its command anew.
-    fn gone(&self, id: &str, shell: &Shell, code: i32) {
+    ///
+    /// A shell that exited keeps no output; one a signal ended, as a logout may before the holder
+    /// hears of it, keeps it, as the holder's own end would. Neither once the holder is stopping,
+    /// whose last pass writes what it still holds.
+    fn gone(&self, id: &str, shell: &Shell, code: i32, signalled: bool) {
         shell.ended(code);
+        if signalled {
+            self.save(id, shell, false);
+        } else if !self.stopping.load(Ordering::Relaxed) {
+            shell.keep_in(id, None);
+        }
         lock(&self.shells).live.remove(id);
         self.leave_if_idle();
+    }
+
+    /// Every [`KEEP_EVERY`], keep the output of each shell that printed something since.
+    fn keeper(&self) {
+        loop {
+            thread::sleep(KEEP_EVERY);
+            let shells: Vec<_> = lock(&self.shells)
+                .live
+                .iter()
+                .map(|(id, shell)| (id.clone(), shell.clone()))
+                .collect();
+            for (id, shell) in shells {
+                self.save(&id, &shell, false);
+            }
+        }
+    }
+
+    /// End as a logout or a reboot ends the holder, by SIGTERM (or SIGHUP, SIGINT), which leaves it
+    /// a few seconds before SIGKILL: keep every shell's output a last time, all at once so that one
+    /// whose screen is busy holds up no other, and leave as the last shell's end would. Under the
+    /// lock `open` takes, so no shell starts meanwhile.
+    fn stop(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        let shells = lock(&self.shells);
+        thread::scope(|scope| {
+            for (id, shell) in &shells.live {
+                scope.spawn(move || self.save(id, shell, true));
+            }
+        });
+        let _ = std::fs::remove_file(&self.socket);
+        std::process::exit(0);
+    }
+
+    /// Write shell `id`'s output to its kept file, if it keeps one and printed something since it
+    /// was last kept or the file is gone. Once the holder is stopping, only its `last` pass writes.
+    fn save(&self, id: &str, shell: &Shell, last: bool) {
+        let keep = lock(&shell.keep);
+        let Some(dir) = keep.as_deref().filter(|dir| kept::private(dir)) else {
+            return;
+        };
+        if self.stopping.load(Ordering::Relaxed) && !last {
+            return;
+        }
+        let there = dir.join(id).exists();
+        let bytes = {
+            let mut term = lock(&shell.screen);
+            if there && term.output_end == shell.kept_end.load(Ordering::Relaxed) {
+                return;
+            }
+            shell.kept_end.store(term.output_end, Ordering::Relaxed);
+            screen::kept(&mut term.parser)
+        };
+        let _ = kept::write(dir, id, &bytes);
     }
 
     /// Exit after [`WAIT`] without a shell or terminal, including when an attaching client dies.
@@ -454,10 +566,13 @@ impl Daemon {
                 }
             }
         };
-        Self::kill_shell(&shell);
+        Self::kill_shell(id, &shell);
     }
 
-    fn kill_shell(shell: &Shell) {
+    /// End shell `id` as Close Tab does, its kept output deleted first, so that the hangup that
+    /// ends it writes none.
+    fn kill_shell(id: &str, shell: &Shell) {
+        shell.keep_in(id, None);
         // SAFETY: a plain query on a descriptor `shell` keeps open.
         let foreground = unsafe { libc::tcgetpgrp(shell.master.as_raw_fd()) };
         let groups = [shell.pid as libc::pid_t, foreground];
@@ -711,6 +826,17 @@ impl Shell {
         command_line(&args_of(group as u32)?)
     }
 
+    /// Keep its output in `dir` from now on, or none of it, deleting what was kept elsewhere.
+    fn keep_in(&self, id: &str, dir: Option<PathBuf>) {
+        let mut keep = lock(&self.keep);
+        if *keep != dir {
+            if let Some(old) = keep.as_deref() {
+                kept::remove(old, id);
+            }
+            *keep = dir;
+        }
+    }
+
     /// Request a redraw from full-screen programs whose state replay cannot restore.
     fn nudge(&self) {
         // SAFETY: plain integer calls on a descriptor `self` keeps open.
@@ -801,9 +927,9 @@ fn spawn(hello: &Hello, slave: File) -> io::Result<Child> {
     // ours but the signal set on the stack.
     unsafe {
         cmd.pre_exec(|| {
-            // No signal blocked: std passes the mask on, and the `attach` that started this holder
-            // blocks SIGWINCH, which a shell must get. Then a session of its own, with the pty
-            // (fd 0 by now) as its controlling terminal.
+            // No signal blocked: std passes the mask on, the `attach` that started this holder
+            // blocks SIGWINCH and the holder its own ends (`block_stops`), which a shell must get.
+            // Then a session of its own, with the pty (fd 0 by now) as its controlling terminal.
             let mut none = MaybeUninit::<libc::sigset_t>::uninit();
             libc::sigemptyset(none.as_mut_ptr());
             if libc::sigprocmask(libc::SIG_SETMASK, none.as_ptr(), std::ptr::null_mut()) == -1
@@ -818,6 +944,38 @@ fn spawn(hello: &Hello, slave: File) -> io::Result<Child> {
     }
     // `cmd` drops with the holder's copies of the slave: from here only the shell holds it open.
     cmd.spawn()
+}
+
+/// Where `hello`'s shell keeps its output across a restart, while that folder is there: the one
+/// `attach --keep` names, else its owner's, an app's state directory (`--owner`). None for a shell
+/// running a command, which ends with it, or for one no app started.
+fn folder(hello: &Hello) -> Option<PathBuf> {
+    let owner = Path::new(&hello.owner);
+    if hello.run.is_some() || !kept::valid(&hello.id) {
+        return None;
+    }
+    (hello.keep.clone().filter(|dir| dir.is_absolute())).or_else(|| {
+        owner
+            .is_absolute()
+            .then(|| accent_core::config::kept_dir(owner))
+    })
+}
+
+/// Block the signals that end a holder here, and so in every thread started from now on, for the
+/// one that waits for them ([`Daemon::stop`]). Before the first thread, as `client::block_winch`;
+/// a shell unblocks them again ([`spawn`]).
+fn block_stops() -> libc::sigset_t {
+    let mut set = MaybeUninit::uninit();
+    // SAFETY: the set is initialised by `sigemptyset` before anything reads it.
+    unsafe {
+        libc::sigemptyset(set.as_mut_ptr());
+        for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+            libc::sigaddset(set.as_mut_ptr(), signal);
+        }
+        let set = set.assume_init();
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        set
+    }
 }
 
 /// Select the shell for `hello`.

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use accent_api::ssh;
 use accent_core::config::Edits;
 
-use super::holder::{cli, owner};
+use super::holder::{cli, keeping, owner};
 
 /// One of the user's commands (`[[commands]]` in config.toml), which the held shell runs in
 /// place of its prompt and ends with (DESIGN.md, Terminal).
@@ -239,9 +239,15 @@ pub(super) fn command(
             [_] => return None,
             _ => (Some(cwd.clone()), vec![user_shell()], Vec::new()),
         },
-        // ssh decides where it lands, and a cwd on this machine means nothing to it.
+        // ssh decides where it lands, and a cwd on this machine means nothing to it. A plain
+        // shell's output is kept on the host while each attach says so.
         (Shell::Remote { at, link }, _) => {
             let server = ssh::server_path(&accent_api::link::prepared(at).ok()?);
+            let keep = ["--keep".to_string()];
+            let flags = match flags.is_empty() && keeping() {
+                true => &keep[..],
+                false => flags,
+            };
             let argv = ssh::attach(at, &ssh::control_path(link), &server, id, flags);
             (None, argv, Vec::new())
         }

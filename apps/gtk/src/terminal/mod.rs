@@ -24,7 +24,7 @@ mod window;
 pub use exit::{Ended, on_exit};
 #[cfg(feature = "termprops")]
 pub use holder::install_termprops;
-pub use holder::{Facts, cli, end, end_orphans, end_stored, host_prefix, sweep};
+pub use holder::{Facts, cli, end, end_orphans, end_stored, host_prefix, keep_output, sweep};
 pub use key::{SESSION, console_key, is_key, new_key, program_key, session_key, session_name};
 pub use links::{FileLink, on_file_link};
 pub use shell::{Program, Run, Shell};
@@ -41,7 +41,7 @@ use gtk::{gdk, gio, glib};
 use vte4::TerminalExt;
 
 use attach::start;
-use holder::{Orphan, facts_after_query, kill_remote, output, take_copies};
+use holder::{Orphan, facts_after_query, forget_remote, kill_remote, output, take_copies};
 use key::id;
 use links::install_links;
 use shell::user_shell;
@@ -270,6 +270,14 @@ impl Term {
             // Nothing holds a program: its pty's hangup ends it as the tab goes. A console runs
             // nothing.
             Shell::Program(_) | Shell::Console => {}
+        }
+    }
+
+    /// Have a host's shell keep no more of its output, and delete what it kept, as Restore
+    /// Terminal Output goes off; a local shell's goes with this app's folder for it.
+    pub fn forget_output(&self) {
+        if let Shell::Remote { at, link } = &self.shell {
+            forget_remote(at, &ssh::control_path(link), id(&self.key));
         }
     }
 

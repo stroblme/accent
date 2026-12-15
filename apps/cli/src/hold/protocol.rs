@@ -34,6 +34,9 @@ pub const STOP: u8 = b't';
 pub const SHARE: u8 = b'g';
 /// Client: revoke MCP sharing for a live terminal. Payload: terminal ID.
 pub const REVOKE: u8 = b'v';
+/// Client: keep none of a shell's output from now on, and delete what was kept. Payload: terminal
+/// ID.
+pub const FORGET: u8 = b'f';
 /// Holder: what the shell wrote, or the replay of its screen.
 pub const OUTPUT: u8 = b'o';
 /// Holder: one-shot request succeeded.
@@ -106,10 +109,15 @@ pub struct Hello {
     /// more environment entry, [`RUN`], so a holder that predates it starts a plain shell instead
     /// of refusing the frame, and the socket keeps its version.
     pub run: Option<String>,
+    /// The folder its output is kept in across a restart (`attach --keep`), travelling as
+    /// [`KEEP`] as `run` does.
+    pub keep: Option<PathBuf>,
 }
 
-/// The environment entry [`Hello::run`] travels as, taken out again before the shell starts.
+/// The environment entries [`Hello::run`] and [`Hello::keep`] travel as, taken out again before
+/// the shell starts.
 const RUN: &str = "ACCENT_RUN";
+const KEEP: &str = "ACCENT_KEEP";
 
 impl Hello {
     pub fn encode(&self) -> Vec<u8> {
@@ -126,11 +134,16 @@ impl Hello {
             .run
             .as_ref()
             .map(|run| (OsStr::new(RUN), OsStr::new(run)));
+        let keep = self
+            .keep
+            .as_ref()
+            .map(|keep| (OsStr::new(KEEP), keep.as_os_str()));
         let env = self
             .env
             .iter()
             .map(|(key, value)| (key.as_os_str(), value.as_os_str()));
-        for (key, value) in env.filter(|(key, _)| *key != RUN).chain(run) {
+        let ours = |key: &&OsStr| *key != RUN && *key != KEEP;
+        for (key, value) in env.filter(|(key, _)| ours(key)).chain(run).chain(keep) {
             out.extend(key.as_bytes());
             out.push(b'=');
             out.extend(value.as_bytes());
@@ -156,10 +169,13 @@ impl Hello {
                 Some((key.to_owned(), value.to_owned()))
             })
             .collect();
-        let run = env
-            .iter()
-            .position(|(key, _)| key == RUN)
-            .map(|at| env.remove(at).1);
+        let mut take = |name: &str| {
+            env.iter()
+                .position(|(key, _)| key == name)
+                .map(|at| env.remove(at).1)
+        };
+        let run = take(RUN).map(|run| run.to_string_lossy().into_owned());
+        let keep = take(KEEP).map(PathBuf::from);
         Some(Hello {
             id,
             cwd,
@@ -167,7 +183,8 @@ impl Hello {
             rows,
             cols,
             env,
-            run: run.map(|run| run.to_string_lossy().into_owned()),
+            run,
+            keep,
         })
     }
 }
@@ -210,14 +227,23 @@ mod tests {
                 ("LS_COLORS".into(), "di=01;34:ln=01;36".into()),
             ],
             run: None,
+            keep: None,
         };
         assert_eq!(Hello::decode(&hello.encode()), Some(hello.clone()));
-        // A command rides along, and leaves the environment as it found it.
+        // A command and a folder to keep output in ride along, and leave the environment as they
+        // found it.
         let run = Hello {
             run: Some("make -j8 && echo 'a=b'".into()),
-            ..hello
+            keep: Some("/home/me/.local/state/accent/terminals".into()),
+            ..hello.clone()
         };
         assert_eq!(Hello::decode(&run.encode()), Some(run));
+        // One inherited from the attach's own environment goes no further.
+        let inherited = Hello {
+            env: vec![("ACCENT_KEEP".into(), "/elsewhere".into())],
+            ..hello
+        };
+        assert_eq!(Hello::decode(&inherited.encode()).unwrap().keep, None);
         assert_eq!(parse_size(&size(0, 80)), None);
     }
 }

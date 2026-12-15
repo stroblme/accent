@@ -200,7 +200,17 @@ impl Shell {
 
     /// Apply shared preferences to every window, comparing prior values to avoid unnecessary restyling.
     pub fn apply_config(&self, config: &Config) {
-        let changed = Changed::between(&self.applied.replace(config.clone()), config);
+        let old = self.applied.replace(config.clone());
+        let changed = Changed::between(&old, config);
+        if old.restore_terminal_output != config.restore_terminal_output {
+            terminal::keep_output(config.restore_terminal_output);
+            // What hosts keep of the open tabs' shells goes as well, where their link is up.
+            if !config.restore_terminal_output {
+                for app in self.windows.borrow().iter() {
+                    app.terminals().iter().for_each(|term| term.forget_output());
+                }
+            }
+        }
         // The theme is the display's rather than a window's, so it goes on once.
         if changed.theme {
             theme::apply(config.theme);

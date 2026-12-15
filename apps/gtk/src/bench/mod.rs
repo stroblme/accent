@@ -292,7 +292,8 @@ use user_commands::bench_commands;
 ///   Use scratch `TMPDIR` so it cannot join the user's running holder.
 /// - `ACCENT_BENCH_SHELL_KEYS=1`: `Ctrl+S` in a shell without window focus.
 /// - `ACCENT_BENCH_HOLD=open` then `back`: shell persistence and close, using
-///   one scratch state; `early`: shells closed before startup; `behind` then
+///   one scratch state, and with Restore Terminal Output the output kept across a holder ended
+///   by SIGTERM in between; `early`: shells closed before startup; `behind` then
 ///   `named`: a restored shell's tab behind another titled before it is shown.
 /// - `ACCENT_BENCH_COMMANDS=run`: the user's commands from Run Command and their shortcuts, through
 ///   XTEST; `open` then `back`: on one scratch state, only a command still running comes back;

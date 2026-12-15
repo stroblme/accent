@@ -4,10 +4,10 @@
 //! persistent state: terminal closure ends the relay while the holder retains the shell.
 
 use super::protocol::{
-    self, ACK, ATTACH_EXISTING, DETACHED, ERROR, EXIT, HELLO, Hello, INPUT, KILL, OUTPUT, RESIZE,
-    REVOKE, SHARE,
+    self, ACK, ATTACH_EXISTING, DETACHED, ERROR, EXIT, FORGET, HELLO, Hello, INPUT, KILL, OUTPUT,
+    RESIZE, REVOKE, SHARE,
 };
-use super::{FAILED, SOCKET, clip, discovery, lock};
+use super::{FAILED, SOCKET, clip, discovery, kept, lock};
 use std::io::{self, Read, Write};
 use std::mem::MaybeUninit;
 use std::os::unix::net::UnixStream;
@@ -20,14 +20,16 @@ use std::time::Duration;
 
 /// Attach this terminal to shell `id`, starting the holder and shell in `cwd` for `owner` if needed,
 /// the shell running `run` in place of its prompt when given one, in `accent-cli sandbox` of the
-/// vault at `cwd` when `sandbox` says so. Returns the shell's exit status, 0 on takeover, or
-/// [`FAILED`] if attachment fails.
+/// vault at `cwd` when `sandbox` says so, its output kept across a restart in this machine's state
+/// directory when `keep` says so. Returns the shell's exit status, 0 on takeover, or [`FAILED`] if
+/// attachment fails.
 pub fn attach(
     id: &str,
     cwd: Option<PathBuf>,
     owner: &str,
     run: Option<String>,
     sandbox: bool,
+    keep: bool,
 ) -> i32 {
     // Absolute: the holder runs in `/`.
     let cwd = std::path::absolute(cwd.unwrap_or_else(|| ".".into())).unwrap_or_default();
@@ -41,9 +43,16 @@ pub fn attach(
         },
         (run, _) => run,
     };
+    let keep = keep.then(kept::own).filter(|dir| match kept::make(dir) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("accent-cli: cannot keep the shell's output: {e}");
+            false
+        }
+    });
     let winch = block_winch();
     let saved = raw();
-    let code = relay(id, &cwd, owner, run, winch, false);
+    let code = relay(id, &cwd, owner, run, keep, winch, false);
     if let Some(saved) = saved {
         // SAFETY: `saved` is the mode `tcgetattr` gave for this descriptor.
         unsafe { libc::tcsetattr(0, libc::TCSANOW, &saved) };
@@ -91,7 +100,7 @@ pub fn attach_vault(id: &str, vault: &Path) -> i32 {
 pub fn attach_existing(id: &str, cwd: &Path, owner: &str) -> i32 {
     let winch = block_winch();
     let saved = raw();
-    let code = relay(id, cwd, owner, None, winch, true);
+    let code = relay(id, cwd, owner, None, None, winch, true);
     if let Some(saved) = saved {
         // SAFETY: `saved` is the mode `tcgetattr` gave for this descriptor.
         unsafe { libc::tcsetattr(0, libc::TCSANOW, &saved) };
@@ -99,13 +108,25 @@ pub fn attach_existing(id: &str, cwd: &Path, owner: &str) -> i32 {
     code
 }
 
-/// End shell `id`, starting a holder if needed to prevent a pending attach from creating it.
+/// End shell `id`, starting a holder if needed to prevent a pending attach from creating it, and
+/// delete the output `attach --keep` kept of it, which a shell no holder has left behind.
 pub fn kill(id: &str) -> io::Result<()> {
+    kept::remove(&kept::own(), id);
     let mut conn = match discovery::find(id)? {
         Some(socket) => UnixStream::connect(socket)?,
         None => connect()?,
     };
     protocol::write_frame(&mut conn, KILL, id.as_bytes())
+}
+
+/// Keep none of shell `id`'s output from now on, and delete what `attach --keep` kept of it.
+pub fn forget(id: &str) -> io::Result<()> {
+    let socket = discovery::find(id)?.filter(|p| p.file_name().is_some_and(|name| name == SOCKET));
+    if let Some(socket) = socket {
+        protocol::write_frame(&mut UnixStream::connect(socket)?, FORGET, id.as_bytes())?;
+    }
+    kept::remove(&kept::own(), id);
+    Ok(())
 }
 
 /// Print one JSON object per held shell. Do not start a holder to list them.
@@ -166,6 +187,7 @@ fn relay(
     cwd: &Path,
     owner: &str,
     run: Option<String>,
+    keep: Option<PathBuf>,
     winch: libc::sigset_t,
     mut existing: bool,
 ) -> i32 {
@@ -210,6 +232,7 @@ fn relay(
             cols,
             env: std::env::vars_os().collect(),
             run: run.clone(),
+            keep: keep.clone(),
         };
         let tag = if existing { ATTACH_EXISTING } else { HELLO };
         if protocol::write_frame(&mut conn, tag, &hello.encode()).is_err() {

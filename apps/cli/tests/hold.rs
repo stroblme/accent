@@ -3,7 +3,7 @@
 //! manual terminal checks.
 
 use std::io::{Read, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -38,26 +38,40 @@ impl Holder {
         let tmp = std::env::temp_dir().join(format!("accent-hold-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
-        let child = cli(&tmp)
-            .arg("hold")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .expect("accent-cli must be built");
+        let child = hold(&tmp);
         let holder = Holder {
             tmp,
             child,
             version: 3,
         };
+        holder.await_socket();
+        Some(holder)
+    }
+
+    fn await_socket(&self) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !holder.socket().exists() {
+        while !self.socket().exists() {
             assert!(
                 Instant::now() < deadline,
                 "the holder never made its socket"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
-        Some(holder)
+    }
+
+    /// End the holder as a logout or a reboot does, by SIGTERM, then start another in its place,
+    /// as the next attach would.
+    fn restart(&mut self) {
+        // SAFETY: `kill` takes plain integers, and the child is ours and not yet reaped.
+        unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "the holder outlived SIGTERM");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(self.child.wait().unwrap().success());
+        self.child = hold(&self.tmp);
+        self.await_socket();
     }
 
     /// The versioned socket; the scratch dir is ours, so its owner is our uid.
@@ -81,18 +95,41 @@ impl Holder {
 
     /// Attach to shell `id` the way `attach` does, for [`OWNER`], with a small, known environment.
     fn hello(&self, id: &str, shell: &str) -> UnixStream {
+        self.hello_as(id, shell, OWNER, &[])
+    }
+
+    /// [`Self::hello`] for `owner`, `env` added to the environment.
+    fn hello_as(&self, id: &str, shell: &str, owner: &str, env: &[&str]) -> UnixStream {
         let conn = UnixStream::connect(self.socket()).unwrap();
         conn.set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
         let mut hello = vec![0, 24, 0, 80];
         let shell = format!("SHELL={shell}");
         let tmp = self.tmp.to_str().unwrap();
-        for part in [id, tmp, OWNER, &shell, "PATH=/usr/bin:/bin"] {
+        for part in [id, tmp, owner, &shell, "PATH=/usr/bin:/bin"]
+            .iter()
+            .chain(env)
+        {
             hello.extend(part.as_bytes());
             hello.push(0);
         }
         send(&conn, HELLO, &hello);
         conn
+    }
+
+    /// A state directory of the test's own, as an app's `--owner`, and the folder the holder
+    /// keeps its shells' output in, made as Restore Terminal Output makes it when `on`.
+    fn state(&self, on: bool) -> (String, PathBuf) {
+        let state = self.tmp.join("state");
+        let kept = state.join("accent/terminals");
+        if on {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&kept)
+                .unwrap();
+        }
+        (state.to_str().unwrap().to_string(), kept)
     }
 
     /// Wait for the holder to exit and remove its socket after the last shell ends.
@@ -117,10 +154,40 @@ impl Drop for Holder {
     }
 }
 
+/// Start a holder in the scratch dir `tmp`.
+fn hold(tmp: &Path) -> Child {
+    cli(tmp)
+        .arg("hold")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("accent-cli must be built")
+}
+
+/// `accent-cli` on the scratch dir `tmp`, its state directory there too, so that no output it
+/// keeps reaches the user's.
 fn cli(tmp: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_accent-cli"));
-    cmd.env("TMPDIR", tmp).stderr(Stdio::null());
+    cmd.env("TMPDIR", tmp)
+        .env("XDG_STATE_HOME", tmp.join("state"))
+        .stderr(Stdio::null());
     cmd
+}
+
+/// Wait up to 5 s for `path` to be gone.
+fn assert_removed(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while path.exists() {
+        assert!(Instant::now() < deadline, "{} was kept", path.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The text a kept file holds, once it is there and private to its user.
+fn kept_text(path: &Path) -> String {
+    let mode = std::fs::metadata(path).unwrap().mode();
+    assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+    String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned()
 }
 
 fn send(mut conn: &UnixStream, tag: u8, payload: &[u8]) {
@@ -760,4 +827,134 @@ fn a_kill_with_no_holder_running_still_comes_first() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// With Restore Terminal Output on, a holder ended by SIGTERM keeps its shell's output, which the
+/// same shell started again begins with, under a line saying so; Close Tab deletes it.
+#[test]
+fn a_kept_shell_comes_back_after_its_holder_is_stopped() {
+    let Some(mut holder) = Holder::start("kept") else {
+        return;
+    };
+    let id = "00000000000000c1";
+    let (owner, kept) = holder.state(true);
+    let conn = holder.hello_as(id, "/bin/sh", &owner, &[]);
+    send(&conn, INPUT, b"echo kept-$((40+2))\n");
+    until(&conn, Some("kept-42\r\n"));
+    drop(conn);
+    holder.restart();
+    assert!(kept_text(&kept.join(id)).contains("kept-42"));
+
+    let conn = holder.hello_as(id, "/bin/sh", &owner, &[]);
+    let (replay, code) = until(&conn, Some("Restored output from "));
+    assert_eq!(code, None);
+    assert!(replay.contains("kept-42"), "{replay:?}");
+    // Close Tab: the holder deletes it at once, before its hangup ends the shell.
+    send(
+        &UnixStream::connect(holder.socket()).unwrap(),
+        b'k',
+        id.as_bytes(),
+    );
+    assert_removed(&kept.join(id));
+    assert_eq!(until(&conn, None).1, Some(129));
+    assert!(!kept.join(id).exists(), "the hangup wrote it again");
+}
+
+/// A host's shell keeps its output in the host's state directory while its attaches say so
+/// (`attach --keep`, carried as `ACCENT_KEEP`): an attach without it deletes what was kept, and
+/// so does `forget`, after which nothing more is written.
+#[test]
+fn a_host_shell_is_kept_while_its_attaches_say_so() {
+    let Some(mut holder) = Holder::start("host") else {
+        return;
+    };
+    let id = "00000000000000c2";
+    let (_, kept) = holder.state(false);
+    let mut attach = cli(&holder.tmp)
+        .env("HOME", &holder.tmp)
+        .env("SHELL", "/bin/sh")
+        .args(["attach", "--keep", id])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = attach.stdin.take().unwrap();
+    input.write_all(b"echo host-$((40+2))\n").unwrap();
+    let (mut out, mut seen, mut bytes) = (attach.stdout.take().unwrap(), String::new(), [0; 4096]);
+    while !seen.contains("host-42\r\n") {
+        let n = out.read(&mut bytes).unwrap();
+        assert!(n > 0, "the shell never answered: {seen:?}");
+        seen.push_str(&String::from_utf8_lossy(&bytes[..n]));
+    }
+    // Made private by the attach, as no app makes a host's.
+    assert_eq!(std::fs::metadata(&kept).unwrap().mode() & 0o777, 0o700);
+    drop(input);
+    assert_eq!(attach.wait().unwrap().code(), Some(0));
+    holder.restart();
+    assert!(kept_text(&kept.join(id)).contains("host-42"));
+
+    let keep = format!("ACCENT_KEEP={}", kept.display());
+    let conn = holder.hello_as(id, "/bin/sh", "", &[&keep]);
+    let (replay, _) = until(&conn, Some("Restored output from "));
+    assert!(replay.contains("host-42"), "{replay:?}");
+    // The setting turned off since: the next attach deletes it.
+    let conn = holder.hello_as(id, "/bin/sh", "", &[]);
+    let _ = frame(&conn);
+    assert_removed(&kept.join(id));
+
+    let conn = holder.hello_as(id, "/bin/sh", "", &[&keep]);
+    send(&conn, INPUT, b"echo again\n");
+    until(&conn, Some("again\r\n"));
+    drop(conn);
+    assert!(
+        cli(&holder.tmp)
+            .args(["forget", id])
+            .status()
+            .unwrap()
+            .success()
+    );
+    // `forget` returns once it has asked, not once the holder has acted on it.
+    std::thread::sleep(Duration::from_millis(200));
+    holder.restart();
+    assert!(!kept.join(id).exists(), "kept after forget");
+}
+
+/// Nothing is kept while the app has not made its folder, and a shell that exits, or that runs a
+/// command, keeps nothing even then.
+#[test]
+fn a_shell_keeps_nothing_without_its_folder_or_once_it_exits() {
+    let Some(mut holder) = Holder::start("unkept") else {
+        return;
+    };
+    let (owner, kept) = holder.state(false);
+    let conn = holder.hello_as("00000000000000c3", "/bin/sh", &owner, &[]);
+    send(&conn, INPUT, b"echo unkept\n");
+    until(&conn, Some("unkept\r\n"));
+    holder.restart();
+    assert!(!kept.exists(), "the holder made the folder");
+
+    // The command's shell first, so the holder outlives the one that exits.
+    let (owner, kept) = holder.state(true);
+    let runs = "00000000000000c5";
+    let ran = holder.hello_as(
+        runs,
+        "/bin/sh",
+        &owner,
+        &["ACCENT_RUN=echo ran-$((40+2)); sleep 30"],
+    );
+    until(&ran, Some("ran-42"));
+
+    let exits = "00000000000000c4";
+    std::fs::write(kept.join(exits), b"before\r\n").unwrap();
+    let conn = holder.hello_as(exits, "/bin/sh", &owner, &[]);
+    assert!(
+        until(&conn, Some("Restored output from "))
+            .0
+            .contains("before")
+    );
+    send(&conn, INPUT, b"exit 3\n");
+    assert_eq!(until(&conn, None).1, Some(3));
+    assert_removed(&kept.join(exits));
+    holder.restart();
+    assert!(!kept.join(runs).exists(), "a command's output was kept");
 }

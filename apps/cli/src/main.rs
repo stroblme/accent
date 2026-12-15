@@ -167,6 +167,10 @@ enum Cmd {
         /// Run --run in `accent-cli sandbox` of the vault at --cwd.
         #[arg(long, requires = "run")]
         sandbox: bool,
+        /// Keep the shell's output across a restart, in this machine's state directory, while
+        /// attaches say so.
+        #[arg(long, conflicts_with_all = ["existing", "run"])]
+        keep: bool,
         id: String,
     },
     /// Run a command, an agent's, under bubblewrap at the vault root, shown only the folders
@@ -183,6 +187,8 @@ enum Cmd {
     },
     /// End a held shell and its jobs. Pending attaches with this ID are cancelled.
     Kill { id: String },
+    /// Keep none of a held shell's output across a restart from now on, and delete what was kept.
+    Forget { id: String },
     /// List held shells as JSON lines.
     Held,
     /// Share one held terminal with the MCP server for a vault.
@@ -342,14 +348,16 @@ fn main() -> Result<()> {
             owner,
             run,
             sandbox,
+            keep,
             id,
         } => std::process::exit(match (existing, vault) {
             (true, Some(vault)) => hold::client::attach_vault(&id, &vault),
             (true, None) => hold::client::attach_existing(&id, Path::new("/"), &owner),
-            (false, _) => hold::client::attach(&id, cwd, &owner, run, sandbox),
+            (false, _) => hold::client::attach(&id, cwd, &owner, run, sandbox, keep),
         }),
         Cmd::Sandbox { vault, command } => sandbox::run(&vault, &command)?,
         Cmd::Kill { id } => hold::client::kill(&id)?,
+        Cmd::Forget { id } => hold::client::forget(&id)?,
         Cmd::Held => hold::client::held()?,
         Cmd::Share { id, vault } => hold::client::share(&id, &vault)?,
         Cmd::Revoke { id } => hold::client::revoke(&id)?,

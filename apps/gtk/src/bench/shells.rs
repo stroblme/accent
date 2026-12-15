@@ -150,7 +150,9 @@ fn bench_term_save(app: &Rc<App>) {
 /// `ACCENT_BENCH_HOLD=open|back` uses two launches on one scratch state with `SHELL=/bin/bash`.
 /// Open sets a directory and marker, then quits while retaining the shell. Back reports restored
 /// key, directory, replay, rows and focus, then closes the tab. Expected same key, `at=/tmp`,
-/// `replayed=true`, `lines=rows`, `focused=true`, `held=0`.
+/// `replayed=true`, `lines=rows`, `focused=true`, `held=0`. With Restore Terminal Output on and
+/// the holder ended by SIGTERM between the two (`drill_terminal_restore`), `replayed=true
+/// restored=true` and `held=0 kept=0`: the files left in the kept output's folder.
 ///
 /// `=early` closes shells in the same tick and shortly after attach starts; expected `held=0`.
 /// Use a vault window and no existing holder so the race includes holder startup.
@@ -208,18 +210,22 @@ fn bench_hold_step(app: &Rc<App>, term: &Rc<crate::terminal::Term>, open: bool) 
         .view
         .text_format(vte4::Format::Text)
         .unwrap_or_default();
+    let restored = text.contains("Restored output from ");
     let lines = text.lines().filter(|line| !line.trim().is_empty()).count();
     let focused = gtk::prelude::GtkWindowExt::focus(&app.window)
         .is_some_and(|widget| widget == *term.view.upcast_ref::<gtk::Widget>());
     println!(
-        "bench hold back key={key} at={at} replayed={replayed} rows={} lines={lines} \
-         focused={focused} toasts={toasts}",
+        "bench hold back key={key} at={at} replayed={replayed} restored={restored} rows={} \
+         lines={lines} focused={focused} toasts={toasts}",
         term.view.row_count()
     );
     let _ = WidgetExt::activate_action(&app.window, "win.close-tab", None);
     let app = app.clone();
     glib::timeout_add_local_once(Duration::from_millis(500), move || {
-        println!("bench hold held={}", bench_held());
+        let state = accent_core::config::xdg("XDG_STATE_HOME", ".local/state");
+        let kept = std::fs::read_dir(accent_core::config::kept_dir(&state))
+            .map_or(0, |files| files.count());
+        println!("bench hold held={} kept={kept}", bench_held());
         bench_quit(&app);
     });
 }

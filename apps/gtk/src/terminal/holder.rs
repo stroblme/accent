@@ -2,9 +2,11 @@
 //! and ending the shells no tab or session needs any more.
 
 use std::collections::HashSet;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use accent_api::ssh;
 use gtk::glib;
@@ -185,6 +187,9 @@ pub fn host_prefix(info: &str) -> Option<Vec<String>> {
 
 /// End shell `key` held at `at`, locally or through the host's master.
 /// Without `accent-cli`, the local shell already ended with its tab.
+///
+/// The output kept of a local one goes too: a shell no holder has, a restored tab closed before
+/// it was ever shown, leaves it behind.
 pub fn end(key: &str, at: &str) {
     if ssh::is_remote(at) {
         let url = ssh::parse(at).map_err(|e| e.to_string());
@@ -198,9 +203,62 @@ pub fn end(key: &str, at: &str) {
         }
         return;
     }
+    if is_key(key) {
+        let _ = std::fs::remove_file(kept().join(id(key)));
+    }
     if let Some(mut argv) = cli() {
         argv.extend(["kill".to_string(), id(key).to_string()]);
         run_kill(argv, None);
+    }
+}
+
+/// Whether shells keep their output across a restart (Preferences → Restore Terminal Output),
+/// which a host's shell hears at each attach (`attach --keep`).
+static KEEP: AtomicBool = AtomicBool::new(false);
+
+/// Keep shells' output across a restart, or not: this app's folder for it made, which the holder
+/// writes into only while it is there, or taken away with everything kept in it, at once for every
+/// local shell. A host's shells hear of it as they attach, and the open ones from
+/// [`Term::forget_output`](super::Term::forget_output).
+pub fn keep_output(on: bool) {
+    KEEP.store(on, Ordering::Relaxed);
+    let dir = kept();
+    let done = match on {
+        true => std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir),
+        // Moved aside first, so that a holder writing meanwhile finds no folder rather than one
+        // being emptied.
+        false => {
+            let off = dir.with_file_name(".terminals-off");
+            let _ = std::fs::remove_dir_all(&off);
+            match std::fs::rename(&dir, &off) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                moved => moved.and_then(|()| std::fs::remove_dir_all(&off)),
+            }
+        }
+    };
+    if let Err(e) = done {
+        tracing::warn!("cannot make or remove {}: {e}", dir.display());
+    }
+}
+
+/// Whether a host's shell is attached with `--keep`.
+pub(super) fn keeping() -> bool {
+    KEEP.load(Ordering::Relaxed)
+}
+
+/// The folder this app's shells keep their output in ([`keep_output`]).
+fn kept() -> PathBuf {
+    accent_core::config::kept_dir(Path::new(&owner()))
+}
+
+/// What deletes shell `id`'s output on `at`'s host and keeps no more, over the master `ctl`.
+pub(super) fn forget_remote(at: &ssh::Url, ctl: &Path, id: &str) {
+    if let Ok(hash) = accent_api::link::prepared(at) {
+        let command = format!("{} forget {}", ssh::server_path(&hash), ssh::quote(id));
+        run_kill(ssh::run(at, ctl, &command), None);
     }
 }
 
@@ -212,22 +270,29 @@ pub fn end_stored(key: &Path) {
     }
 }
 
-/// End local held shells that no session names; leave remote hosts untouched.
+/// End local held shells that no session names, and delete the output kept of shells no session
+/// names; leave remote hosts untouched.
 ///
 /// Run once before the first window so current shells cannot be mistaken for orphans between
-/// holder startup and tab attachment. Read sessions only when the holder lists shells.
+/// holder startup and tab attachment. Read sessions only when the holder lists shells or output
+/// is kept.
 pub fn sweep() {
     let Some(mut argv) = cli() else {
         return;
     };
     argv.push("held".to_string());
-    let held = match output(&argv) {
-        Ok(out) if !out.is_empty() => out,
-        _ => return,
-    };
+    let held = output(&argv).unwrap_or_default();
+    let files: Vec<String> = std::fs::read_dir(kept())
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    if held.is_empty() && files.is_empty() {
+        return;
+    }
     // A session that cannot be read may be the one that names them.
     let Some(sessions) = accent_core::config::Session::stored() else {
-        return tracing::warn!("a session cannot be read, so no held shell is ended");
+        return tracing::warn!("a session cannot be read, so no held shell or kept output goes");
     };
     let named: HashSet<String> = sessions
         .into_iter()
@@ -236,6 +301,12 @@ pub fn sweep() {
     for key in orphans(&String::from_utf8_lossy(&held), &named, &owner()) {
         tracing::info!("ending the held shell {key}, which no session names");
         end(&key, "");
+    }
+    for name in files
+        .iter()
+        .filter(|name| !named.contains(&format!("{KEY}{name}")))
+    {
+        let _ = std::fs::remove_file(kept().join(name));
     }
 }
 

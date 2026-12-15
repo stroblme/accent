@@ -6,6 +6,7 @@ pub mod client;
 pub mod clip;
 pub mod daemon;
 mod discovery;
+mod kept;
 pub mod mcp;
 mod protocol;
 mod screen;

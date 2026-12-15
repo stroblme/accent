@@ -22,7 +22,7 @@ struct Places {
     tmp: Vec<PathBuf>,
     /// `$XDG_RUNTIME_DIR`: the session bus, the document portal, ssh links.
     runtime: Option<PathBuf>,
-    /// accent's sessions and MCP jobs.
+    /// accent's sessions, MCP jobs and the shells' kept output.
     state: PathBuf,
     /// accent's index of every vault, swapped for `agent`, the agent's own of what it is shown.
     cache: PathBuf,

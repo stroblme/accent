@@ -513,7 +513,15 @@ pub fn state_path(root: &Path) -> PathBuf {
     state_dir().join(format!("{}.json", vault_hash(root)))
 }
 
-/// Where the sessions are written, one file per vault or terminal session, and nothing else.
+/// Where the sessions are written, one file per vault or terminal session; what else accent
+/// keeps there is in folders of its own, so reading every `*.json` reads the sessions.
 pub(super) fn state_dir() -> PathBuf {
     xdg("XDG_STATE_HOME", ".local/state").join("accent")
+}
+
+/// The folder a shell's output is kept in across a restart, one file per shell, for the state
+/// directory `state` (an app's `XDG_STATE_HOME`, the holder's `--owner`): the holder writes it
+/// only while it exists, which the app's Restore Terminal Output makes it do.
+pub fn kept_dir(state: &Path) -> PathBuf {
+    state.join("accent").join("terminals")
 }

@@ -844,6 +844,15 @@ fn terminal_group(rows: &Rc<Rows>) -> adw::PreferencesGroup {
         |c| &mut c.forward_keys_to_terminal,
     ));
 
+    // Off, everything kept goes at once (`terminal::keep_output`): a shell's output often holds
+    // secrets, written here in plain text.
+    group.add(&switch_row(
+        rows,
+        "Restore Terminal Output",
+        Some("Show each shell's output again after a restart"),
+        |c| &mut c.restore_terminal_output,
+    ));
+
     let at = |place: DebugTerminal| {
         (DEBUG_TERMINALS.iter())
             .position(|(p, _)| *p == place)
