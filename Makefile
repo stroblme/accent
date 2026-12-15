@@ -517,10 +517,10 @@ pkgroot: dist pdfium
 		{ echo "missing $(call SERVER_BIN,$$arch).xz: run make server first"; exit 1; }; done
 	rm -rf $(PKGROOT) $(PKGROOT)-debug
 	$(MAKE) --no-print-directory install DESTDIR=$(PKGROOT) PREFIX=/usr
-	@# The symbols `install` split off stay out of the package, kept beside it for a debug one.
+	@# The symbols `install` split off stay out of the package, kept beside it for the debug one.
 	mkdir -p $(PKGROOT)-debug/usr/lib && mv $(PKGROOT)/usr/lib/debug $(PKGROOT)-debug/usr/lib/
 
-## deb: package the app as a .deb in the target folder, for the Debian or Ubuntu it is built on
+## deb: package the app and its symbols as two .debs in the target folder, for the Debian or Ubuntu it is built on
 #
 # dpkg-shlibdeps names the package behind each library the binaries link, reading the version
 # floors from this system's symbol files. It wants a source tree's debian/control, so it gets an
@@ -540,8 +540,23 @@ deb: pkgroot
 		"Homepage: https://github.com/stroblme/accent" "Description: Markdown and PDF knowledge editor" \
 		> $(PKGROOT)/DEBIAN/control
 	dpkg-deb --root-owner-group --build $(PKGROOT) $(DIST_DIR)/accent_$(VERSION)_$$(dpkg --print-architecture).deb
+	@# The symbols in a second package, as debhelper makes a -dbgsym one: by build id, for this
+	@# exact build, with the main package's doc folder as its own, and folders as `install` makes
+	@# them whatever the umask.
+	mkdir -p $(PKGROOT)-debug/DEBIAN $(PKGROOT)-debug/usr/share/doc
+	ln -sfn accent $(PKGROOT)-debug/usr/share/doc/accent-dbgsym
+	printf '%s\n' "Package: accent-dbgsym" "Source: accent" "Version: $(VERSION)" \
+		"Architecture: $$(dpkg --print-architecture)" \
+		"Installed-Size: $$(du -sk --exclude=DEBIAN $(PKGROOT)-debug | cut -f1)" \
+		"Maintainer: Melvin Strobl <stroblme@posteo.de>" "Depends: accent (= $(VERSION))" \
+		"Section: debug" "Priority: optional" "Auto-Built-Package: debug-symbols" \
+		"Build-Ids: $$(cd $(PKGROOT)-debug/usr/lib/debug/.build-id && echo */*.debug | sed 's|/||g; s|\.debug||g')" \
+		"Description: debug symbols for accent" > $(PKGROOT)-debug/DEBIAN/control
+	chmod -R go-w $(PKGROOT)-debug
+	dpkg-deb --root-owner-group --build $(PKGROOT)-debug \
+		$(DIST_DIR)/accent-dbgsym_$(VERSION)_$$(dpkg --print-architecture).deb
 
-## rpm: package the app as an .rpm in the target folder, for the Fedora or openSUSE it is built on
+## rpm: package the app and its symbols as two .rpms in the target folder, for the Fedora or openSUSE it is built on
 rpm: pkgroot
 	rpmbuild -bb --build-in-place --define "_topdir $(abspath $(DIST_DIR))/rpm" \
 		--define "ver $(VERSION)" --define "pkgroot $(PKGROOT)" build-aux/accent.spec

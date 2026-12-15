@@ -25,6 +25,7 @@ flatpak install --user accent-<version>-<arch>.flatpak
 ```
 
 The same release carries native packages for Ubuntu 26.04 or newer, Debian testing, Fedora 44 or newer and openSUSE Tumbleweed, which install with `sudo apt install ./<file>.deb`, `sudo dnf install ./<file>.rpm` or `sudo zypper install --allow-unsigned-rpm ./<file>.rpm`.
+The files ending in `-dbgsym.deb` or `-debuginfo.rpm` hold each package's debug symbols, which only a backtrace in gdb or coredumpctl needs.
 On NixOS, `nix run github:stroblme/accent` builds and starts it.
 
 For a native install on any other recent GNOME Linux system, use the [installer](https://github.com/stroblme/accent/blob/main/install.sh):

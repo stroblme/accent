@@ -78,6 +78,8 @@ sudo dnf install ./accent-<version>-fedora-44-<arch>.rpm	# Fedora
 sudo zypper install --allow-unsigned-rpm ./accent-<version>-opensuse-tumbleweed-<arch>.rpm
 ```
 
+Each package's debug symbols come in a second one ending in `-dbgsym.deb` or `-debuginfo.rpm`, which only a backtrace in gdb or coredumpctl needs.
+
 On NixOS, `nix run github:stroblme/accent` builds and starts it from the flake in this repository.
 
 If you rather like to build Accent yourself, go for the following one-liner:

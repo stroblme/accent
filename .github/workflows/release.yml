@@ -108,7 +108,8 @@ jobs:
           if-no-files-found: error
 
   # A .deb or .rpm per distribution, each built and install-tested in containers of that
-  # distribution (build-aux/native-package.sh). Its newer releases take the same package.
+  # distribution (build-aux/native-package.sh), and beside it its symbols' -dbgsym .deb or
+  # -debuginfo .rpm, which the upload's pattern takes too. Its newer releases take the same packages.
   native:
     name: ${{ matrix.distro }} package (${{ matrix.arch }})
     needs: [tests, server]
