@@ -342,8 +342,9 @@ use user_commands::bench_commands;
 ///   double-clicked as the find bar's query, not two lines nor over a query typed in the bar, and
 ///   a line over an open bar, and Escape handing the page the keyboard back; Ctrl+Shift+F taking
 ///   a line to Search; the matches' pixels against the editor's `search-match` colour, light and
-///   dark, pictured under `ACCENT_BENCH_SHOTS=<dir>`; writes and removes `words-drill.pdf` and
-///   `words-drill.md`),
+///   dark, pictured under `ACCENT_BENCH_SHOTS=<dir>`; then Ctrl+F over a presented note taking the
+///   preview's selection, a table cell's, which Ctrl+Shift+F takes too, and a diagram label's being
+///   edited; writes and removes `words-drill.pdf`, `words-drill.md` and `words-drill.drawio`),
 ///   `reread` (a stroke drawn in one tab while the file is open in a window of its own too, as
 ///   Open in New Window opens it: the frames that tab showed not sharp while it read the file
 ///   again, which renders changed, and a page it held out of reach drawn afresh after a zoom,

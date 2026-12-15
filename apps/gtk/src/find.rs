@@ -573,9 +573,10 @@ impl Bar {
                 self.line.select_region(0, -1);
             }
             _ => {
-                let selected = match self.finder() {
-                    Some(finder) => finder.selected_query(),
-                    None => self.wiring.get().and_then(|w| (w.selected)()),
+                // From what is looked at: a note presented hides its editor's selection.
+                let selected = match (self.presenting(), self.finder()) {
+                    (false, Some(finder)) => finder.selected_query(),
+                    _ => self.wiring.get().and_then(|w| (w.selected)()),
                 };
                 if let Some(selected) = &selected {
                     self.query.set_text(selected);

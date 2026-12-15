@@ -4,9 +4,11 @@
 //! real Ctrl+F takes a word double-clicked as the find bar's query, leaves the query alone over a
 //! selection of two lines and over one typed in the bar, takes a line triple-clicked over a bar
 //! already open, and Escape gives the page the keyboard back; Ctrl+Shift+F takes a line to Search.
-//! Last the find's matches as the window draws them at 300 %, light and dark, against the editor's
-//! `search-match` colour, pictured under `ACCENT_BENCH_SHOTS=<dir>` beside a note's matches.
-//! Writes and removes `words-drill.pdf` and `words-drill.md`.
+//! The find's matches as the window draws them at 300 %, light and dark, against the editor's
+//! `search-match` colour, pictured under `ACCENT_BENCH_SHOTS=<dir>` beside a note's matches. Last
+//! Ctrl+F over a note presented takes the preview's selection, a table cell's, which Ctrl+Shift+F
+//! takes too, and a diagram label's being edited. Writes and removes `words-drill.pdf`,
+//! `words-drill.md` and `words-drill.drawio`.
 
 use super::pdf::opened;
 use super::*;
@@ -14,6 +16,7 @@ use accent_core::pdf::{PdfDoc, Rect};
 
 const NAME: &str = "words-drill.pdf";
 const NOTE: &str = "words-drill.md";
+const DIAGRAM: &str = "words-drill.drawio";
 const FIRST: &str = "alpha beta_gamma delta, e.g. done";
 const SECOND: &str = "second line here";
 
@@ -32,9 +35,12 @@ fn objects() -> Vec<String> {
 }
 
 pub(super) fn run(app: &Rc<App>) {
-    let paths = [NAME, NOTE].map(|name| app.root().join(name));
+    let paths = [NAME, NOTE, DIAGRAM].map(|name| app.root().join(name));
+    let note = "alpha beta alpha gamma alpha\n\n| head |\n| --- |\n| omega psi |\n";
+    let diagram = r#"<mxfile host="accent"><diagram name="Page-1" id="p"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="z" value="zeta eta" style="rounded=0;" parent="1" vertex="1"><mxGeometry x="40" y="40" width="160" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
     let written = std::fs::write(&paths[0], accent_pdf::fixtures::document_of(&objects()))
-        .and_then(|()| std::fs::write(&paths[1], "alpha beta alpha gamma alpha\n"));
+        .and_then(|()| std::fs::write(&paths[1], note))
+        .and_then(|()| std::fs::write(&paths[2], diagram));
     if let Err(e) = written {
         println!("bench words wrote=false {e}");
         return bench_quit(app);
@@ -42,6 +48,7 @@ pub(super) fn run(app: &Rc<App>) {
     let app = app.clone();
     glib::spawn_future_local(async move {
         drill(&app).await;
+        surfaces(&app).await;
         for path in paths {
             let _ = std::fs::remove_file(path);
         }
@@ -248,4 +255,75 @@ fn pixels(app: &Rc<App>, name: &str, points: [Option<graphene::Point>; 2]) -> [O
         let at = p.y() as usize * stride + p.x() as usize * 3;
         Some([*bytes.get(at)?, *bytes.get(at + 1)?, *bytes.get(at + 2)?])
     })
+}
+
+/// Ctrl+F over a note presented takes the preview's selection, not its editor's hidden one, and a
+/// table cell's while that has the keyboard, which Ctrl+Shift+F takes to Search too; and over a
+/// diagram the selection in the label being edited.
+async fn surfaces(app: &Rc<App>) {
+    let bar = app.pane().find.clone();
+    let select = |buffer: &gtk::TextBuffer, word: &str| {
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+        let at = text
+            .find(word)
+            .map_or(0, |b| text[..b].chars().count() as i32);
+        let end = at + word.chars().count() as i32;
+        buffer.select_range(&buffer.iter_at_offset(at), &buffer.iter_at_offset(end));
+    };
+    app.open_path(NOTE);
+    bar.close();
+    if let Some(tab) = app.open_tabs().into_iter().find(|tab| tab.rel() == NOTE) {
+        select(tab.buffer.upcast_ref(), "beta");
+    }
+    app.set_presenting(true);
+    glib::timeout_future(Duration::from_millis(1200)).await;
+    let preview = app
+        .preview
+        .borrow()
+        .as_ref()
+        .map(|p| (p.buffer(), p.text_view()));
+    if let Some((buffer, view)) = preview {
+        select(&buffer, "gamma");
+        app.open_find(crate::find::Mode::Find);
+        glib::timeout_future(Duration::from_millis(300)).await;
+        println!("bench words preview seeded query={:?}", bar.query_text());
+        let cell = find_widget(view.upcast_ref(), &|w| {
+            w.downcast_ref::<gtk::Label>()
+                .is_some_and(|l| l.text() == "omega psi")
+        });
+        if let Some(cell) = cell.and_downcast::<gtk::Label>() {
+            cell.grab_focus();
+            cell.select_region(6, 9);
+            app.open_find(crate::find::Mode::Find);
+            glib::timeout_future(Duration::from_millis(300)).await;
+            println!("bench words cell seeded query={:?}", bar.query_text());
+            cell.grab_focus();
+            cell.select_region(0, 5);
+            super::git::xtest("key ctrl+shift+f").await;
+            let search = app.sidebar.get().and_then(|s| s.search_boxes());
+            println!(
+                "bench words cell search {:?}",
+                search.map(|[query, _]| query.text().to_string())
+            );
+        }
+    }
+    bar.close();
+    app.set_presenting(false);
+    glib::timeout_future(Duration::from_millis(800)).await;
+    app.open_path(DIAGRAM);
+    let tab = until("words", "diagram", 5000, || app.active_diagram()).await;
+    let Some(tab) = tab else {
+        return println!("bench words diagram no_tab");
+    };
+    tab.select(vec!["z".to_string()]);
+    tab.edit_label();
+    let view = until("words", "label", 3000, || {
+        tab.label_view().filter(|v| v.has_focus())
+    })
+    .await;
+    if let Some(view) = view {
+        select(&view.buffer(), "eta");
+        super::git::xtest("key ctrl+f").await;
+        println!("bench words diagram seeded query={:?}", bar.query_text());
+    }
 }

@@ -355,8 +355,9 @@ drill_pdf_turned() {
 # words, a triple click selects the line and a fourth press starts over, as GTK's text view does;
 # Ctrl+F takes a word double-clicked, leaves the query alone over two lines and over one typed in
 # the bar, and takes a line over an open bar; Ctrl+Shift+F takes a line to Search; the find's
-# matches show as the editor's, light and dark, the window's pixels compared (DESIGN.md, PDF and
-# Find bar).
+# matches show as the editor's, light and dark, the window's pixels compared. Then Ctrl+F takes a
+# presented note's selection rather than its hidden editor's, a table cell's, which Ctrl+Shift+F
+# takes too, and a diagram label's being edited (DESIGN.md, PDF and Find bar).
 drill_pdf_words() {
 	test -e "$pdfium" || { echo "SKIPPED the PDF words drill: no libpdfium"; return 0; }
 	launch 90 ACCENT_BENCH_PDF=words >"$dir/words"
@@ -370,7 +371,11 @@ drill_pdf_words() {
 		'bench words find open query="alpha beta_gamma delta, e.g. done"' \
 		'bench words find typed query="beta"' \
 		'bench words escape open=false on_page=true' \
-		'bench words search seeded "second line here"'
+		'bench words search seeded "second line here"' \
+		'bench words preview seeded query="gamma"' \
+		'bench words cell seeded query="psi"' \
+		'bench words cell search Some("omega")' \
+		'bench words diagram seeded query="eta"'
 	grep -q '^bench words colour light same=true ' "$dir/words" &&
 		grep -q '^bench words colour dark same=true ' "$dir/words" || { cat "$dir/words"; return 1; }
 }

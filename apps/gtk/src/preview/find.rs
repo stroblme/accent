@@ -118,6 +118,22 @@ impl Find {
         self.0.say();
     }
 
+    /// What the page has selected, one line of it, the find bar's query on opening as a buffer's
+    /// selection is: a table cell's while that has the keyboard, else the page's.
+    pub fn selected_query(&self) -> Option<String> {
+        let page = &self.0.page;
+        let focus = page.view.root().and_then(|root| root.focus());
+        let cell = focus.filter(|f| f.is::<gtk::Label>() && f.is_ancestor(&page.view));
+        let text = match cell.and_then(|cell| crate::widgets::selected_text(&cell)) {
+            Some(text) => text,
+            None => {
+                let (start, end) = page.buffer.selection_bounds()?;
+                page.buffer.text(&start, &end, false).to_string()
+            }
+        };
+        crate::widgets::find_query(&text)
+    }
+
     /// The bar went away: nothing painted and nothing said, the query kept for F3.
     pub fn clear(&self) {
         self.0.state.borrow_mut().highlight = false;

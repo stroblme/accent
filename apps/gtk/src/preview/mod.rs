@@ -530,6 +530,10 @@ impl Preview {
         self.find.clear();
     }
 
+    pub fn selected_query(&self) -> Option<String> {
+        self.find.selected_query()
+    }
+
     pub fn connect_found(&self, f: impl Fn(&str) + 'static) {
         self.find.connect_found(f);
     }

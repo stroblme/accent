@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use accent_core::search::{self, Options};
 use accent_drawio::CellId;
+use gtk::prelude::*;
 
 use super::DiagramTab;
 
@@ -86,6 +87,14 @@ impl DiagramTab {
         if let Some(frame) = self.view.sheet().and_then(|sheet| sheet.frame_of(&cell)) {
             self.view.centre(&frame);
         }
+    }
+
+    /// The label being edited's selection, one line of it: the find bar's query on opening, as a
+    /// buffer's selection is.
+    pub fn selected_query(&self) -> Option<String> {
+        let buffer = self.label.borrow().as_ref()?.view().buffer();
+        let (start, end) = buffer.selection_bounds()?;
+        crate::widgets::find_query(&buffer.text(&start, &end, false))
     }
 
     /// Forget the query, the bar being put away.
