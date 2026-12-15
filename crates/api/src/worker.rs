@@ -1013,18 +1013,23 @@ impl Worker {
 
     /// The path that keeps the file at `rel` when the vault reaches it by another too, as the walk
     /// keeps one (`walk::scan`), asked only of a path a link leads to or a file of more than one
-    /// link, so an ordinary file costs a stat and a `canonicalize`. A link into the vault names
-    /// that path, unless the walk does not take it in; a hard link finds the row its file has,
-    /// which news never takes from it. The root is canonical (`Local::open`).
+    /// link, so an ordinary file costs a stat and a `canonicalize`. A link names the path its
+    /// file has in the vault, under the root or under a folder linked in that holds the link,
+    /// unless the walk does not take it in; a hard link finds the row its file has, which news
+    /// never takes from it. The root is canonical (`Local::open`).
     fn keeper(&self, rel: &str) -> Option<String> {
         let path = self.root.join(rel);
         let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
         let real = path.canonicalize().ok()?;
         if real != path {
-            let inside = real.strip_prefix(&self.root).ok().and_then(Path::to_str);
+            let inside = match real.strip_prefix(&self.root) {
+                Ok(inside) => inside.to_str().map(str::to_string),
+                Err(_) if path.is_symlink() => self.linked_path(rel, &real),
+                Err(_) => None,
+            };
             if let Some(inside) = inside {
-                return matches!(walk::stat_one(&self.root, inside), Ok(Some(_)))
-                    .then(|| inside.to_string());
+                return matches!(walk::stat_one(&self.root, &inside), Ok(Some(_)))
+                    .then_some(inside);
             }
         } else if meta.nlink() < 2 {
             return None;
@@ -1033,6 +1038,18 @@ impl Worker {
         let same = std::fs::metadata(self.root.join(&row))
             .is_ok_and(|m| (m.dev(), m.ino()) == (meta.dev(), meta.ino()));
         same.then_some(row)
+    }
+
+    /// The path `real`, a file outside the vault, has under the nearest folder above the link at
+    /// `rel` that holds it, a folder linked in or one inside such a folder, as the walk reaches it.
+    fn linked_path(&self, rel: &str, real: &Path) -> Option<String> {
+        let dirs = Path::new(rel).ancestors().skip(1);
+        dirs.take_while(|dir| !dir.as_os_str().is_empty())
+            .find_map(|dir| {
+                let canonical = self.root.join(dir).canonicalize().ok()?;
+                let held = real.strip_prefix(canonical).ok()?;
+                dir.join(held).to_str().map(str::to_string)
+            })
     }
 
     /// Keep `rel` among the links to nothing if it is one now: made so, or left so by its target

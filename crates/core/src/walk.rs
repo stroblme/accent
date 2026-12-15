@@ -618,9 +618,10 @@ pub fn scan_until(
     });
     let mut files = collected.into_inner().unwrap_or_else(|e| e.into_inner());
 
-    // Deterministic winner: a path no link leads to, so a link into the vault is the second path
-    // to the file it names; then the shallowest, then lexicographic. `build_parallel` yields in
-    // an arbitrary order, so "first path wins" only means anything after a sort.
+    // Deterministic winner: a path no link leads to, then one under a linked folder that is no
+    // link itself, so a link is the second path to the file it names, in a linked folder too; then
+    // the shallowest, then lexicographic. `build_parallel` yields in an arbitrary order, so "first
+    // path wins" only means anything after a sort.
     files.sort_unstable_by(|a, b| {
         let (da, db) = (
             a.rel_path.matches('/').count(),
@@ -629,13 +630,18 @@ pub fn scan_until(
         da.cmp(&db).then_with(|| a.rel_path.cmp(&b.rel_path))
     });
     let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let linked = |f: &FileMeta| f.canonical != real_root.join(&f.rel_path);
+    // Asked only of two paths to one file, so an ordinary file costs no `lstat`.
+    let rank = |f: &FileMeta| match f.canonical == real_root.join(&f.rel_path) {
+        true => 0,
+        false if !root.join(&f.rel_path).is_symlink() => 1,
+        false => 2,
+    };
     let mut keeper: HashMap<(u64, u64), usize> = HashMap::with_capacity(files.len());
     for (i, f) in files.iter().enumerate() {
         keeper
             .entry((f.dev, f.ino))
             .and_modify(|k| {
-                if linked(&files[*k]) && !linked(f) {
+                if rank(f) < rank(&files[*k]) {
                     *k = i;
                 }
             })
@@ -1093,6 +1099,23 @@ mod tests {
             reason: SkipReason::Dangling,
         };
         assert_eq!(r.skipped, [dead]);
+    }
+
+    /// A link to a file beside it in a linked folder is that file's second path, as a link in the
+    /// vault is, though the folder's own link leads to every path there.
+    #[test]
+    fn a_link_beside_its_file_in_a_linked_folder_is_its_alias() {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("gone.md"), "here").unwrap();
+        symlink("gone.md", outside.path().join("dead.md")).unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        symlink(outside.path(), vault.path().join("linked")).unwrap();
+
+        let r = scan(vault.path(), &ScanOptions::default());
+        let aliases: Vec<(&str, &str)> = (r.aliases.iter())
+            .map(|a| (a.rel_path.as_str(), a.target_rel_path.as_str()))
+            .collect();
+        assert_eq!(aliases, [("linked/dead.md", "linked/gone.md")]);
     }
 
     #[test]

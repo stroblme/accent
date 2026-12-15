@@ -389,7 +389,8 @@ fn a_link_to_nothing_is_listed_with_its_file_once_that_appears() {
 }
 
 /// A link to nothing the walk finds in a folder linked in from outside the vault is listed with
-/// its file once that appears, as one in the vault is. Depends on real inotify events.
+/// its file once that appears, as one in the vault is, and a walk of the folder keeps it so.
+/// Depends on real inotify events.
 #[test]
 fn a_link_to_nothing_in_a_linked_folder_is_listed_once_its_file_appears() {
     let outside = tempfile::tempdir().unwrap();
@@ -408,6 +409,31 @@ fn a_link_to_nothing_in_a_linked_folder_is_listed_once_its_file_appears() {
         poll_until(listed, BUDGET),
         "the link was not listed with its file"
     );
+    // A linked folder is walked with the vault (`Index::reconcile_with`), and the walk waited for
+    // is this one, the events before it drained.
+    while f.events.try_recv().is_ok() {}
+    f.vault.rescan_dir("linked").unwrap();
+    assert!(f.wait(|e| matches!(e, Event::Reconciled(_))).is_some());
+    assert!(listed(), "the walk made the link the row");
+    assert_eq!(f.vault.file_paths(false).unwrap(), ["linked/gone.md"]);
+}
+
+/// A link and the file beside it made at once in a linked folder, the link first, are listed as
+/// the walk lists them: the file as the row and the link as its second path, whichever of the two
+/// the batch takes in first. Depends on real inotify events.
+#[test]
+fn a_link_made_with_its_file_in_a_linked_folder_is_its_alias() {
+    let outside = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("linked")).unwrap();
+    let f = Fixture::open_dir(root, VaultConfig::default());
+    std::os::unix::fs::symlink("gone.md", outside.path().join("dead.md")).unwrap();
+    std::fs::write(outside.path().join("gone.md"), "here\n").unwrap();
+    assert!(
+        poll_until(|| f.vault.file_paths(false).unwrap().len() == 1, BUDGET),
+        "the file went unheard"
+    );
+    assert_eq!(f.vault.file_paths(false).unwrap(), ["linked/gone.md"]);
 }
 
 /// Both paths to a file a link into the vault names are listed, the link as the second one, and
