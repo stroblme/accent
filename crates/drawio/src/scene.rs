@@ -558,8 +558,9 @@ struct Builder<'a> {
     index: HashMap<&'a str, usize>,
     /// Each cell's children, by index into `page.cells`, in document order.
     children: HashMap<&'a str, Vec<usize>>,
-    /// The boxes of the groups with `transparentBounds=1` measured so far, in their own frames.
-    boxes: HashMap<CellId, Rect>,
+    /// The boxes of the groups with `transparentBounds=1` measured so far, in their own frames,
+    /// `None` for one holding nothing.
+    boxes: HashMap<CellId, Option<Rect>>,
     /// Where each vertex is met as an edge end, measured once the first edge asks.
     ends: OnceCell<edit::Placed>,
 }
@@ -621,7 +622,7 @@ impl<'a> Builder<'a> {
             let measured = edit::transparent_all(&*self, cell);
             self.boxes.extend(measured);
         }
-        let own = self.boxes.get(&cell.id);
+        let own = self.boxes.get(&cell.id).copied().flatten();
         own.map_or(rect, |b| b.translate(rect.x, rect.y))
     }
 
@@ -649,10 +650,9 @@ impl<'a> Builder<'a> {
         let pg = parent.geometry.as_ref()?;
         // Graph.js gives such a group's state the size of its box and leaves its origin.
         let (w, h) = match edit::is_transparent(parent) {
-            true => self
-                .boxes
-                .get(&parent.id)
-                .map_or((0.0, 0.0), |b| (b.w, b.h)),
+            true => {
+                (self.boxes.get(&parent.id).copied().flatten()).map_or((0.0, 0.0), |b| (b.w, b.h))
+            }
             false => (pg.width, pg.height),
         };
         Some(Rect::new(

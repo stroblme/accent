@@ -962,6 +962,35 @@ fn arrows_on_groups_sized_by_what_they_hold_are_met_from_one_measure() {
     assert!(took < std::time::Duration::from_secs(20), "{took:?}");
 }
 
+/// A chain of groups with `transparentBounds=1` holding nothing is measured once, from its
+/// outermost, where each group measured the rest of the chain again: 20,000 took a scene 92 s in
+/// release, and the page's placing 102 s (2026-12-15).
+#[test]
+fn a_chain_of_empty_groups_sized_by_what_they_hold_is_measured_once() {
+    let mut cells = Vec::new();
+    for i in 0..20_000 {
+        let parent = if i == 0 {
+            "1".to_string()
+        } else {
+            format!("t{}", i - 1)
+        };
+        let style = "group;transparentBounds=1;";
+        cells.push(Cell::new_vertex(
+            &format!("t{i}"),
+            &parent,
+            Rect::default(),
+            style,
+            "",
+        ));
+    }
+    let p = page(cells);
+    let started = std::time::Instant::now();
+    let placed = crate::edit::Placed::of(&p);
+    assert!(scene(&p).prims.is_empty() && placed.bounds("t0").is_none());
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
+}
+
 /// Boxes nested deeper than a recursion over them has stack for are drawn, resized with what they
 /// hold, and as groups with `transparentBounds=1` measured by what they hold and drawn. A
 /// recursion ran out of a test thread's stack below 5,000 boxes drawn, 1,000 resized and 5,000

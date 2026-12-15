@@ -107,7 +107,7 @@ impl Placed {
         let page = index.on(p);
         let (mut bounds, mut ends) = (HashMap::new(), HashMap::new());
         // The groups with `transparentBounds=1` measured so far, in their own frames.
-        let mut boxes: HashMap<CellId, Rect> = HashMap::new();
+        let mut boxes: HashMap<CellId, Option<Rect>> = HashMap::new();
         // Each cell with the origin its parents give it (`Page::origin_of`), and its parent's
         // corner and size as a port on it takes them.
         type Next<'a> = (&'a Cell, Point, Option<(Rect, (f64, f64))>);
@@ -126,7 +126,11 @@ impl Placed {
             if transparent && corner.is_some() && !boxes.contains_key(&cell.id) {
                 boxes.extend(transparent_all(&page, cell));
             }
-            let held = boxes.get(&cell.id).filter(|_| transparent);
+            let held = boxes
+                .get(&cell.id)
+                .copied()
+                .flatten()
+                .filter(|_| transparent);
             let placed = match transparent {
                 true => corner.zip(held).map(|(c, b)| b.translate(c.x, c.y)),
                 false => corner,
@@ -220,12 +224,13 @@ fn held<'a>(cells: impl Iterator<Item = &'a Cell>, boxes: &HashMap<&str, Rect>) 
 /// first, innermost first, from a list instead of a recursion, as a file bounds no chain of them,
 /// and each once, so that a `parent` loop ends.
 fn transparent(p: &impl Cells, cell: &Cell) -> Option<Rect> {
-    transparent_all(p, cell).remove(&cell.id)
+    transparent_all(p, cell).remove(&cell.id).flatten()
 }
 
 /// [`transparent`] for `cell` and every group with `transparentBounds=1` it holds, by id, which a
-/// walk down through a chain of them takes once.
-pub(crate) fn transparent_all(p: &impl Cells, cell: &Cell) -> HashMap<CellId, Rect> {
+/// walk down through a chain of them takes once. One holding nothing is there as `None`, so that
+/// a chain of those is not walked again from each.
+pub(crate) fn transparent_all(p: &impl Cells, cell: &Cell) -> HashMap<CellId, Option<Rect>> {
     // Each group after every one it holds, once the list is turned round.
     let (mut order, mut next, mut seen) = (Vec::new(), vec![cell], HashSet::new());
     while let Some(group) = next.pop() {
@@ -235,16 +240,16 @@ pub(crate) fn transparent_all(p: &impl Cells, cell: &Cell) -> HashMap<CellId, Re
         }
     }
     let mut boxes: HashMap<&str, Rect> = HashMap::new();
-    for group in order.into_iter().rev() {
+    for group in order.iter().rev() {
         if let Some(inside) = held(p.children(&group.id), &boxes) {
             let style = group.style.resolve(false);
             boxes.insert(group.id.as_str(), grown(inside, room(&style)));
         }
     }
-    boxes
-        .into_iter()
-        .map(|(id, r)| (id.to_string(), r))
-        .collect()
+    let measured = order
+        .iter()
+        .map(|g| (g.id.clone(), boxes.get(g.id.as_str()).copied()));
+    measured.collect()
 }
 
 /// `r` grown by the room `style`'s `groupPadding` keeps round what a group holds ([`padding`]).
