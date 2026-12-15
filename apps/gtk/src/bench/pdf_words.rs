@@ -4,6 +4,7 @@
 //! real Ctrl+F takes a word double-clicked as the find bar's query, leaves the query alone over a
 //! selection of two lines and over one typed in the bar, takes a line triple-clicked over a bar
 //! already open, and Escape gives the page the keyboard back; Ctrl+Shift+F takes a line to Search.
+//! The find's readout, Match Whole Word and marks, and F3 with the bar put away (`rules`).
 //! The find's matches as the window draws them at 300 %, light and dark, against the editor's
 //! `search-match` colour, pictured under `ACCENT_BENCH_SHOTS=<dir>` beside a note's matches. Last
 //! Ctrl+F over a note presented takes the preview's selection, a table cell's, which Ctrl+Shift+F
@@ -188,7 +189,8 @@ async fn drill(app: &Rc<App>) -> Vec<String> {
 }
 
 /// The find bar over the page: its readout while the page is still to be searched, Match Whole
-/// Word by the editor's `\b`, and a match marked a line of the font high, as its glyph's box.
+/// Word by the editor's `\b`, a match marked a line of the font high, as its glyph's box, and F3
+/// and Shift+F3 stepping on with the bar put away.
 async fn rules(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>) {
     use accent_core::search::Options;
     let bar = app.pane().find.clone();
@@ -216,7 +218,18 @@ async fn rules(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>) {
         .is_some_and(|(m, g)| (m - g.rect.height()).abs() < 0.01)
         && mark.zip(tight).is_some_and(|(m, t)| m > t + 1.0);
     println!("bench words mark line_high={line_high} mark={mark:?} tight={tight:?}");
-    bar.close();
+    // Put away on the second of the page's matches, F3 and Shift+F3 step on from it.
+    bar.query_box().set_text("e");
+    let _ = until("words", "e", 5000, || readout() == "1 of 8").await;
+    super::git::xtest("key Return; key Escape; key F3").await;
+    let next = pdf.matches_label();
+    super::git::xtest("key shift+F3").await;
+    println!(
+        "bench words closed open={} next={next:?} previous={:?} kept={}",
+        bar.is_open(),
+        pdf.matches_label(),
+        pdf.matches_found().len()
+    );
 }
 
 /// The matches of `o` on the page at 200 %, light and dark, as the window draws them while the

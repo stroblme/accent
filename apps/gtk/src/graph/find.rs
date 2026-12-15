@@ -36,9 +36,16 @@ pub(super) struct Find {
 
 impl GraphTab {
     /// Forget the query, the bar being put away: every node is shown again where it was and the
-    /// view from before the query put back, the keyboard staying on the node found.
+    /// view from before the query put back, the keyboard staying on the node found. What it found
+    /// stays for F3 to step through, as a buffer's matches do.
     pub fn find_clear(&self) {
-        *self.finding.borrow_mut() = Find::default();
+        let mut find = self.finding.borrow_mut();
+        *find = Find {
+            hits: std::mem::take(&mut find.hits),
+            current: find.current,
+            ..Find::default()
+        };
+        drop(find);
         // An answer on its way lands no more.
         self.found.set(self.found.get() + 1);
         self.view.set_filter(None, false);
@@ -109,7 +116,11 @@ impl App {
         };
         if q.text.is_empty() && q.filters.is_empty() {
             graph.find_clear();
-            graph.finding.borrow_mut().query = text.to_string();
+            // Nothing asked, so nothing found to step through.
+            *graph.finding.borrow_mut() = Find {
+                query: text.to_string(),
+                ..Find::default()
+            };
             return;
         }
         // Plain text finds a node by its name too.

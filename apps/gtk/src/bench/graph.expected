@@ -28,6 +28,7 @@ bench graph find typed="bee" shown=["bee.md", "e.md"] readout="2 matches" kept=t
 bench graph find step current=bee.md readout="1 of 2" keyboard=bar zoom=100 %
 bench graph find opens current=e.md readout="2 of 2" opened=e.md keyboard=bar
 bench graph find closed keyboard=graph current=e.md shown=["bee.md", "c.md", "e.md"] zoom=Fit
+bench graph find closed steps next=bee.md previous=e.md whole=true
 bench graph find enter typed="c" current=c.md
 bench graph find reset all=true roots=["bee.md"] shown=["#topic", "a.md", "bee.md", "c.md", "pic.png"] readout="1 of 5"
 bench graph find unchecked all=false roots=["e.md"] shown=["a.md", "bee.md"] readout="2 matches"

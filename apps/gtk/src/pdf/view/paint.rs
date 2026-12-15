@@ -394,9 +394,9 @@ impl imp::PdfView {
         node: &gsk::RenderNode,
     ) {
         let marks = self.marks.borrow();
+        let marks = marks.get(&index).filter(|_| self.marks_shown.get());
         let spot = self.spot.get().filter(|(at, _)| *at == index);
-        let mut rects =
-            (marks.get(&index).into_iter().flatten()).chain(spot.as_ref().map(|s| &s.1));
+        let mut rects = (marks.into_iter().flatten()).chain(spot.as_ref().map(|s| &s.1));
         let Some(first) = rects.next() else {
             return;
         };

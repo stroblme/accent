@@ -219,6 +219,18 @@ fn find(app: &Rc<App>, rel: &str) {
         pane.find.line_box().emit_activate();
         glib::timeout_future(Duration::from_millis(300)).await;
         say("go to page 3");
+        // Put away, F3 and Shift+F3 step on from the hit shown.
+        run("win.find");
+        pane.find.toggles()[2].set_active(false);
+        typed("alpha");
+        glib::timeout_future(Duration::from_millis(600)).await;
+        pane.find.close();
+        run("win.find-next");
+        glib::timeout_future(Duration::from_millis(300)).await;
+        say("closed next");
+        run("win.find-previous");
+        glib::timeout_future(Duration::from_millis(300)).await;
+        say("closed previous");
         bench_quit(&app);
     });
 }

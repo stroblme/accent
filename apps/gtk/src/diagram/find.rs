@@ -15,6 +15,7 @@ use super::DiagramTab;
 #[derive(Default)]
 pub(super) struct Find {
     query: String,
+    options: Options,
     invalid: bool,
     /// Each page's cells whose label matches, by page and then document order.
     hits: Vec<(usize, CellId)>,
@@ -25,27 +26,19 @@ impl DiagramTab {
     /// Search every page's labels for `text` under `options` and show the first hit on or after
     /// the page shown, round past the last.
     pub fn find(self: &Rc<Self>, text: &str, options: Options) {
-        let compiled = (!text.is_empty()).then(|| search::pattern(text, options));
-        let hits = match &compiled {
-            Some(Ok(re)) => accent_drawio::text::labels(&self.file())
-                .into_iter()
-                .filter(|label| re.is_match(&label.text))
-                .map(|label| (label.page, label.cell))
-                .collect(),
-            _ => Vec::new(),
-        };
         *self.finding.borrow_mut() = Find {
             query: text.to_string(),
-            invalid: matches!(compiled, Some(Err(_))),
-            hits,
-            current: None,
+            options,
+            ..Find::default()
         };
         self.step_match(true);
     }
 
     /// Show the next hit or the one before, round past either end; with none shown yet, the first
-    /// from the page shown.
+    /// from the page shown. The labels are matched again first, as they may have changed since
+    /// the query was typed, the bar put away meanwhile or not (F3), the hit shown kept by its cell.
     pub fn step_match(self: &Rc<Self>, forward: bool) {
+        self.rematch();
         let next = {
             let find = self.finding.borrow();
             let total = find.hits.len();
@@ -67,6 +60,28 @@ impl DiagramTab {
             self.show_hit(at);
         }
         self.on_matches.emit(self);
+    }
+
+    /// Match every page's labels under the query, the hit shown kept by its cell.
+    fn rematch(&self) {
+        let (query, options) = {
+            let find = self.finding.borrow();
+            (find.query.clone(), find.options)
+        };
+        let compiled = (!query.is_empty()).then(|| search::pattern(&query, options));
+        let hits: Vec<_> = match &compiled {
+            Some(Ok(re)) => accent_drawio::text::labels(&self.file())
+                .into_iter()
+                .filter(|label| re.is_match(&label.text))
+                .map(|label| (label.page, label.cell))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut find = self.finding.borrow_mut();
+        let shown = find.current.and_then(|at| find.hits.get(at).cloned());
+        find.current = shown.and_then(|hit| hits.iter().position(|h| *h == hit));
+        find.invalid = matches!(compiled, Some(Err(_)));
+        find.hits = hits;
     }
 
     /// Hit `at`: its page shown, and its cell selected in the middle of the view; a presented
@@ -95,11 +110,6 @@ impl DiagramTab {
         let buffer = self.label.borrow().as_ref()?.view().buffer();
         let (start, end) = buffer.selection_bounds()?;
         crate::widgets::find_query(&buffer.text(&start, &end, false))
-    }
-
-    /// Forget the query, the bar being put away.
-    pub fn find_clear(&self) {
-        *self.finding.borrow_mut() = Find::default();
     }
 
     /// "3 of 12", or what to say when there is nothing to show.

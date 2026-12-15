@@ -882,6 +882,12 @@ impl PdfView {
         ((scale * 1000.0).round() as u32, self.imp().theme.get())
     }
 
+    /// Paint the marks, or put them away and keep them.
+    pub fn show_marks(&self, on: bool) {
+        self.imp().marks_shown.set(on);
+        self.queue_draw();
+    }
+
     /// The one match to draw more strongly than the rest.
     pub fn set_current_mark(&self, at: Option<(usize, usize)>) {
         self.imp().current_mark.set(at);
@@ -1074,6 +1080,9 @@ mod imp {
         pub theme: Cell<Theme>,
         pub thumbnails: Cell<bool>,
         pub marks: RefCell<HashMap<usize, Vec<accent_core::pdf::Rect>>>,
+        /// Whether the marks are painted: not while the find bar is put away, its matches kept
+        /// for F3, which paints only the current one.
+        pub marks_shown: Cell<bool>,
         /// Where the note links that highlight this document land, per page, each with the index
         /// of the link it came from so a click on one can open the note that holds it.
         pub highlights: RefCell<super::Highlights>,
@@ -1237,6 +1246,7 @@ mod imp {
                 theme: Cell::new(Theme::Plain),
                 thumbnails: Cell::new(false),
                 marks: RefCell::new(HashMap::new()),
+                marks_shown: Cell::new(true),
                 highlights: RefCell::new(HashMap::new()),
                 fields: RefCell::default(),
                 focus_field: Cell::new(None),

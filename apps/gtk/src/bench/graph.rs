@@ -366,6 +366,16 @@ async fn check(app: &Rc<App>, rel: &str) {
         graph.shown(),
         graph.zoom_label()
     );
+    // Put away, F3 and Shift+F3 step on through what the query found, the graph staying whole.
+    let whole = graph.shown();
+    let _ = WidgetExt::activate_action(&app.window, "win.find-next", None);
+    let next = graph.current().unwrap_or_default();
+    let _ = WidgetExt::activate_action(&app.window, "win.find-previous", None);
+    println!(
+        "bench graph find closed steps next={next} previous={} whole={}",
+        graph.current().unwrap_or_default(),
+        graph.shown() == whole
+    );
     // Enter pressed right after a query is typed, before the entry says it changed, takes the
     // best match of what was typed.
     canvas.grab_focus();

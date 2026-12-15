@@ -365,8 +365,9 @@ drill_pdf_turned() {
 # double click takes what a note's does on `isn't`, `a,b` and `beta_gamma`; Ctrl+F takes a word
 # double-clicked, leaves the query alone over two lines and over one typed in the bar, and takes a
 # line over an open bar; Ctrl+Shift+F takes a line to Search; the readout says it is searching
-# until the page has been, Match Whole Word ends a word where a buffer's `\b` does, and a match
-# is marked a line of the font high; the window draws a match and the
+# until the page has been, Match Whole Word ends a word where a buffer's `\b` does, a match is
+# marked a line of the font high, and with the bar put away F3 and Shift+F3 step on from the match
+# it left shown; the window draws a match and the
 # current one in the colours a note's editor paints them in, light and dark, and dims the current
 # one on a page left white under the dark theme. Then over a presented note a double click
 # selects a word of the preview and of a table cell, and Ctrl+F takes the preview's selection
@@ -388,6 +389,7 @@ drill_pdf_words() {
 		'bench words search seeded "second line here"' \
 		'bench words searching first="Searching…" then="No results"' \
 		'bench words whole x="1 of 1"' \
+		'bench words closed open=false next="3 of 8" previous="2 of 8" kept=8' \
 		'bench words preview double selected=Some("gamma")' \
 		'bench words preview seeded query="gamma"' \
 		'bench words cell double selected=Some("psi")' \
@@ -800,8 +802,8 @@ drill_diagram_steady() {
 }
 
 # A diagram's labels found in the find bar through its pages and round, by a regular expression
-# and not by one that does not compile, and a page gone to from Go to Diagram Page… (DESIGN.md,
-# Find bar).
+# and not by one that does not compile, a page gone to from Go to Diagram Page…, and F3 and
+# Shift+F3 stepping on with the bar put away (DESIGN.md, Find bar).
 drill_diagram_find() {
 	launch 60 ACCENT_BENCH_DIAGRAM_NAV=find:find.drawio >"$dir/find"
 	has "$dir/find" \
@@ -810,7 +812,9 @@ drill_diagram_find() {
 		'bench nav find round readout="1 of 2" page=1 selected=["a"]' \
 		'bench nav find regex readout="1 of 1" page=1 selected=["b"]' \
 		'bench nav find invalid readout="Invalid pattern" page=1 selected=["b"]' \
-		'bench nav find go to page 3 readout="" page=3 selected=[]'
+		'bench nav find go to page 3 readout="" page=3 selected=[]' \
+		'bench nav find closed next readout="2 of 2" page=2 selected=["c"]' \
+		'bench nav find closed previous readout="1 of 2" page=1 selected=["a"]'
 }
 
 # A diagram's links shown with Ctrl held and followed by a click on that popover or on a presented

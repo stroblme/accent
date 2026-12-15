@@ -570,7 +570,7 @@ impl App {
                 find::PreviewOp::Find(text, options) => pdf.find(&text, options, true),
                 find::PreviewOp::Next => pdf.step_match(true),
                 find::PreviewOp::Previous => pdf.step_match(false),
-                find::PreviewOp::Clear => pdf.find("", Default::default(), false),
+                find::PreviewOp::Clear => pdf.find_clear(),
                 // Only the Return moves a PDF. A live preview under a half-typed page number
                 // renders pages nobody asked to read, and it has already left the page Back is
                 // supposed to return to, so the committed jump would have nothing to remember.
@@ -591,8 +591,8 @@ impl App {
                 find::PreviewOp::Line { line, commit: true } => {
                     diagram.goto_page((line as usize).saturating_sub(1))
                 }
+                // The query and its hits stay for F3, as a buffer's do.
                 find::PreviewOp::Clear => {
-                    diagram.find_clear();
                     diagram.key_target().grab_focus();
                 }
                 find::PreviewOp::Line { commit: false, .. } | find::PreviewOp::Replace { .. } => {}

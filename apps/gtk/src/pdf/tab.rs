@@ -1092,7 +1092,19 @@ impl PdfTab {
         let from = shown
             .filter(|page| jump && self.view.visible_pages().contains(page))
             .unwrap_or_else(|| self.current_page());
+        // A page edit's search again leaves the marks as the bar left them.
+        if jump {
+            self.view.show_marks(true);
+        }
         self.find_from(text, options, jump, from);
+    }
+
+    /// Put the marks away, the bar going: the matches stay, and the walk finding them goes on,
+    /// for F3 to step on from the one shown as in a buffer, painting only the one it steps to.
+    pub fn find_clear(&self) {
+        self.jump.set(false);
+        self.view.show_marks(false);
+        self.view.set_current_mark(None);
     }
 
     /// Every match of the last search found so far, in page order. Only drills ask.
@@ -1111,6 +1123,7 @@ impl PdfTab {
         }
         self.jumping();
         self.view.goto_page(page, None);
+        self.view.show_marks(true);
         self.find_from(text, Options::default(), true, page);
     }
 
@@ -1137,8 +1150,8 @@ impl PdfTab {
         self.view.set_current_mark(None);
         self.query.set(self.query.get() + 1);
         // Sent even when there is nothing to look for: a query of the same kind takes over from
-        // the one running, so this is what stops a search the reader has cleared or closed the
-        // bar on, which used to finish the whole document into replies nobody reads.
+        // the one running, so this is what stops a search the reader has cleared, which used to
+        // finish the whole document into replies nobody reads.
         self.ask(Request::Search {
             query: self.query.get(),
             text: text.to_string(),
