@@ -543,8 +543,8 @@ impl Outputs {
 
     /// Hide all but the newest lines of text output `n`'s `view` while its text, `plain`, is past
     /// [`NEWEST`], a line in the view's top gutter saying how much is hidden and offering Show
-    /// All, which lays the rest out; Copy Output takes all of it either way. Says which line it
-    /// shows from, `None` for a view shown whole.
+    /// All, which lays the rest out a frame at a time ([`reveal`]); Copy Output takes all of it
+    /// either way. Says which line it shows from, `None` for a view shown whole.
     fn hide_head(&self, view: &gtk::TextView, plain: &str, n: usize) -> Option<i32> {
         let buffer = view.buffer();
         let tag = self.hides(view, n)?;
@@ -591,16 +591,11 @@ impl Outputs {
         label.connect_activate_link(move |_, _| {
             if let Some(view) = view_of.upgrade() {
                 whole.borrow_mut().insert(n);
-                let buffer = view.buffer();
-                if let Some(tag) = buffer.tag_table().lookup(HIDDEN) {
-                    let mut shown = buffer.start_iter();
-                    if shown.has_tag(&tag) {
-                        shown.forward_to_tag_toggle(Some(&tag));
-                    }
-                    wrap::char_wrap(&buffer, 0, shown.line() - 1);
-                    buffer.tag_table().remove(&tag);
-                }
                 view.set_gutter(gtk::TextWindowType::Top, None::<&gtk::Widget>);
+                view.add_tick_callback(|view, _| match reveal(&view.buffer()) {
+                    true => glib::ControlFlow::Continue,
+                    false => glib::ControlFlow::Break,
+                });
             }
             glib::Propagation::Stop
         });
@@ -1227,6 +1222,37 @@ const NEWEST: usize = 16 << 10;
 /// The tag that hides the lines of a text output before its newest ([`NEWEST`]): GTK lays out
 /// no line its text view hides whole.
 const HIDDEN: &str = "hidden";
+
+/// Show the first lines a text output still hides, whole lines of about [`NEWEST`] characters
+/// and at least one, wrapped as they show: as much as the view first laid out, once a frame, so
+/// Show All lays a long output out over as many frames, from its top, where its line was, down,
+/// and what is shown above stays where it is; the kernel drill's hundred lines of 10,000
+/// characters took one frame 1.3–1.7 s all at once, and take frames of 0.15 s at most so, over
+/// 4–6 s (2026-12-15). `false` once nothing is hidden. The tag stays in the table, which taking it
+/// out of lays the whole text out again, a frame of 1.2–1.9 s for those lines.
+fn reveal(buffer: &gtk::TextBuffer) -> bool {
+    let Some(tag) = buffer.tag_table().lookup(HIDDEN) else {
+        return false;
+    };
+    let mut start = buffer.start_iter();
+    if !start.has_tag(&tag) && !start.forward_to_tag_toggle(Some(&tag)) {
+        return false;
+    }
+    // Hidden whole lines, each run of them starting and ending where a line does.
+    let mut end = start;
+    end.forward_to_tag_toggle(Some(&tag));
+    let mut until = start;
+    until.forward_chars(NEWEST as i32);
+    until.set_line_offset(0);
+    if until <= start {
+        until = start;
+        until.forward_line();
+    }
+    let until = until.min(end);
+    wrap::char_wrap(buffer, start.line(), until.line() - 1);
+    buffer.remove_tag(&tag, &start, &until);
+    true
+}
 
 /// Where the newest whole lines of `text` that fit in [`NEWEST`] bytes start, else its last line,
 /// which holds at most [`bound::LINE`] characters, and how many lines come before; `None` for a

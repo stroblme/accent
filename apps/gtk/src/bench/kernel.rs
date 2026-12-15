@@ -242,7 +242,7 @@ pub(super) fn bench_kernel(app: &Rc<App>, rel: &str) {
         if !long_print(&app, &tab, 8).await || !flood(&app, &tab, 7).await {
             return;
         }
-        show_all(&tab, 8);
+        show_all(&app, &tab, 8).await;
         tab.bench_select(0);
 
         act("win.notebook-clear-outputs");
@@ -677,19 +677,43 @@ async fn long_print(app: &Rc<App>, tab: &Rc<NotebookTab>, n: usize) -> bool {
     true
 }
 
-/// Show All on cell `n`'s long output, which [`long_print`] found its newest lines of: the line
-/// offering it goes, and nothing stays hidden.
-fn show_all(tab: &NotebookTab, n: usize) {
+/// Show All on cell `n`'s long output, which [`long_print`] found its newest lines of, timed until
+/// the rest is laid out and drawn as [`long_print`] times its output: the line offering it goes,
+/// and nothing stays hidden. Laid out in one frame, the hundred long lines held the main thread
+/// for 1.38 s (2026-12-13).
+async fn show_all(app: &Rc<App>, tab: &NotebookTab, n: usize) {
     let view = tab
         .bench_output_widget(n, 0)
         .and_downcast::<gtk::TextView>();
     let gutter = |view: &gtk::TextView| view.gutter(gtk::TextWindowType::Top);
     let offer = view.as_ref().and_then(gutter).and_then(|g| g.first_child());
     let offer = offer.and_downcast::<gtk::Label>();
+    let frame = || app.window.frame_clock().map_or(0, |c| c.frame_counter());
+    let (t, beat, frames) = (Instant::now(), super::native::Beat::start(), frame());
+    let (cpu, _) = super::native::schedstat();
     if let Some(offer) = &offer {
         offer.emit_by_name::<bool>("activate-link", &[&"all"]);
     }
-    let hides = |view: &gtk::TextView| view.buffer().tag_table().lookup("hidden").is_some();
+    // Text the tag hides, which stays in the table once it hides none.
+    let hides = |view: &gtk::TextView| {
+        let tag = view.buffer().tag_table().lookup("hidden");
+        let mut at = view.buffer().start_iter();
+        tag.is_some_and(|tag| at.has_tag(&tag) || at.forward_to_tag_toggle(Some(&tag)))
+    };
+    let whole = || view.as_ref().is_none_or(|v| !hides(v)).then_some(());
+    if until(app, "show all", whole).await.is_none() {
+        return;
+    }
+    // Laid out to its end, which a text view does in an idle of its own.
+    painted(app).await;
+    pumped().await;
+    painted(app).await;
+    let (ms, (stall, busy)) = (ms_since(t), beat.stop());
+    let cpu = super::native::schedstat().0 - cpu;
+    println!(
+        "bench kernel_ms show_all {ms:.0} frames={} stall={stall:.0} busy={busy:.0} cpu={cpu:.0}",
+        frame() - frames
+    );
     println!(
         "bench kernel show_all offered={} hides={} offers={}",
         u8::from(offer.is_some_and(|o| o.text().ends_with("Show All"))),
