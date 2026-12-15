@@ -33,12 +33,16 @@ fn search_match_colour(buffer: &sourceview5::Buffer) -> Option<gdk::RGBA> {
         .and_then(|colour| gdk::RGBA::parse(&colour).ok())
 }
 
+/// The style scheme the editors are in, for what has no buffer to ask: a PDF's find.
+pub(crate) fn editor_scheme() -> Option<sourceview5::StyleScheme> {
+    let id = crate::theme::scheme_id(adw::StyleManager::default().is_dark());
+    sourceview5::StyleSchemeManager::default().scheme(id)
+}
+
 /// The match background and foreground of the scheme the editors are in, for a find with no
 /// buffer to ask: a PDF's matches.
 pub(crate) fn scheme_match_look() -> Option<(gdk::RGBA, Option<gdk::RGBA>)> {
-    let id = crate::theme::scheme_id(adw::StyleManager::default().is_dark());
-    let scheme = sourceview5::StyleSchemeManager::default().scheme(id)?;
-    let style = scheme.style("search-match")?;
+    let style = editor_scheme()?.style("search-match")?;
     let parse = |colour: glib::GString| gdk::RGBA::parse(&colour).ok();
     Some((
         parse(style.background()?)?,

@@ -77,8 +77,8 @@ pub(crate) use page::{
 pub(crate) use paste::{label_markdown, paste_verbatim};
 use search::matched;
 pub(crate) use search::{
-    FIND_TAG, match_style, mute, next_match, occurrence_tag, paint_occurrences, scheme_match_look,
-    selected_occurrence, selected_ranges, when_measured,
+    FIND_TAG, editor_scheme, match_style, mute, next_match, occurrence_tag, paint_occurrences,
+    scheme_match_look, selected_occurrence, selected_ranges, when_measured,
 };
 pub use search::{Finder, Found};
 pub(crate) use spelling::set_spelling;

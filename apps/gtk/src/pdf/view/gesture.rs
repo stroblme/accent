@@ -296,7 +296,9 @@ impl PdfView {
         ));
         obj.add_controller(click);
 
-        // A key, or the keyboard going elsewhere, puts the handles away, as GTK's text views do.
+        // A key, or the keyboard going elsewhere, puts the handles away, as GTK's text views do,
+        // and the keyboard coming or going paints the current match again in the selection's
+        // colour for where it is.
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(glib::clone!(
             #[weak]
@@ -310,10 +312,18 @@ impl PdfView {
         ));
         obj.add_controller(keys);
         let focus = gtk::EventControllerFocus::new();
+        focus.connect_enter(glib::clone!(
+            #[weak]
+            obj,
+            move |_| obj.queue_draw()
+        ));
         focus.connect_leave(glib::clone!(
             #[weak]
             obj,
-            move |_| obj.show_handles(false)
+            move |_| {
+                obj.show_handles(false);
+                obj.queue_draw();
+            }
         ));
         obj.add_controller(focus);
     }

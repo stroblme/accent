@@ -19,10 +19,21 @@ const NOTE: &str = "words-drill.md";
 const DIAGRAM: &str = "words-drill.drawio";
 const FIRST: &str = "alpha beta_gamma delta, e.g. done";
 const SECOND: &str = "second line here";
+/// What a word is in a note and on the page, the double click aimed at the glyph that follows.
+const WORDS: [(&str, usize); 5] = [
+    ("isn", 2),
+    ("3.14", 2),
+    ("a,b", 0),
+    ("e.g", 2),
+    ("beta_", 5),
+];
 
-/// One A4 page of two lines of Helvetica 14, 20 points apart.
+/// One A4 page of three lines of Helvetica 14, 20 points apart, the third spelling `isn't` with
+/// the quote Helvetica sets for `'`, which pdfium reads as U+2019.
 fn objects() -> Vec<String> {
-    let content = format!("BT /F1 14 Tf 60 700 Td ({FIRST}) Tj 0 -20 Td ({SECOND}) Tj ET");
+    let content = format!(
+        "BT /F1 14 Tf 60 700 Td ({FIRST}) Tj 0 -20 Td ({SECOND}) Tj 0 -20 Td (isn't 3.14 a,b) Tj ET"
+    );
     vec![
         "<</Type/Catalog/Pages 2 0 R>>".to_string(),
         "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
@@ -36,7 +47,7 @@ fn objects() -> Vec<String> {
 
 pub(super) fn run(app: &Rc<App>) {
     let paths = [NAME, NOTE, DIAGRAM].map(|name| app.root().join(name));
-    let note = "alpha beta alpha gamma alpha\n\n| head |\n| --- |\n| omega psi |\n";
+    let note = "alpha beta alpha gamma alpha\n\nisn\u{2019}t 3.14 a,b e.g. beta_gamma\n\n| head |\n| --- |\n| omega psi |\n";
     let diagram = r#"<mxfile host="accent"><diagram name="Page-1" id="p"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="z" value="zeta eta" style="rounded=0;" parent="1" vertex="1"><mxGeometry x="40" y="40" width="160" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
     let written = std::fs::write(&paths[0], accent_pdf::fixtures::document_of(&objects()))
         .and_then(|()| std::fs::write(&paths[1], note))
@@ -47,8 +58,8 @@ pub(super) fn run(app: &Rc<App>) {
     }
     let app = app.clone();
     glib::spawn_future_local(async move {
-        drill(&app).await;
-        surfaces(&app).await;
+        let pdf_words = drill(&app).await;
+        surfaces(&app, &pdf_words).await;
         for path in paths {
             let _ = std::fs::remove_file(path);
         }
@@ -56,19 +67,22 @@ pub(super) fn run(app: &Rc<App>) {
     });
 }
 
-async fn drill(app: &Rc<App>) {
+/// The PDF's part, and what its double clicks on [`WORDS`] selected.
+async fn drill(app: &Rc<App>) -> Vec<String> {
     let Some(pdf) = opened(app, NAME).await else {
-        return println!("bench words no_tab");
+        println!("bench words no_tab");
+        return Vec::new();
     };
     let view = pdf.views()[0].clone();
     let Some(reader) = view.downcast_ref::<pdfview::PdfView>().cloned() else {
-        return;
+        return Vec::new();
     };
     pdf.set_zoom(pdfview::PdfZoom::Scale(1.0));
     glib::timeout_future(Duration::from_secs(1)).await;
     let glyphs = PdfDoc::open(app.root().join(NAME)).and_then(|d| d.page_text(0));
     let Ok(glyphs) = glyphs else {
-        return println!("bench words no_text");
+        println!("bench words no_text");
+        return Vec::new();
     };
     let text: String = glyphs.iter().map(|g| g.ch).collect();
     let (sx, sy) = app.window.surface_transform();
@@ -113,6 +127,11 @@ async fn drill(app: &Rc<App>) {
     ))
     .await;
     println!("bench words fourth selected={:?}", selected());
+    let mut words = Vec::new();
+    for (word, nth) in WORDS {
+        super::git::xtest(&format!("{}; down; up; down; up", at(word, nth))).await;
+        words.push(selected());
+    }
 
     // Ctrl+F over a word double-clicked; over two lines, which keep the query; and over a line
     // triple-clicked while the bar is up.
@@ -162,16 +181,24 @@ async fn drill(app: &Rc<App>) {
         println!("bench words search seeded {:?}", search.text());
     }
     colours(app, &pdf, &reader).await;
+    words
 }
 
-/// The matches of `e` on the page at 300 %, light and dark, as the window draws them: the paper
-/// in the corner of a match beside the current one against the editor's match colour laid over
-/// its page, as GtkSourceView paints it in the note, and the current one's, pictured under
-/// `ACCENT_BENCH_SHOTS` beside the note's matches of `alpha`.
+/// The matches of `o` on the page at 200 %, light and dark, as the window draws them while the
+/// find bar has the keyboard: the middle of each letter's bowl, which is paper, in one beside the
+/// current one and in the current one, against a note's match and current match as its editor
+/// paints them, its scheme's `search-match` over its page and its selection over that, the note's
+/// matches of `alpha` pictured beside the page's under `ACCENT_BENCH_SHOTS`.
 async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfView) {
+    use crate::theme::{over, rgb_of};
     use accent_core::config::Theme;
     let bar = app.pane().find.clone();
-    pdf.set_zoom(pdfview::PdfZoom::Scale(3.0));
+    // A click on bare paper lets go of the selection, which would lie over a match.
+    if let Some(r) = reader.widget_rect(0, &Rect::from_corners((500.0, 200.0), (500.0, 200.0))) {
+        let blank = aim_at(app, reader, (r.x() as f32, r.y() as f32));
+        super::git::xtest(&format!("{blank}; down; up")).await;
+    }
+    pdf.set_zoom(pdfview::PdfZoom::Scale(2.0));
     for (name, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
         crate::theme::apply(theme);
         app.restyle_all();
@@ -183,16 +210,17 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
             v: 0.0,
         });
         let _ = WidgetExt::activate_action(&app.window, "win.find", None);
-        bar.query_box().set_text("e");
+        bar.query_box().set_text("o");
         let _ = until("words", "matches", 5000, || pdf.matches_found().len() > 1).await;
         glib::timeout_future(Duration::from_millis(800)).await;
-        // In a match's top left corner, which a round `e` leaves paper.
-        let page = |at: usize| {
+        let middle = |at: usize| {
             let (page, r) = *pdf.matches_found().get(at)?;
-            let (x, y) = (r.left + r.width() * 0.15, r.top + r.height() * 0.15);
+            let (x, y) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
             let r = reader.widget_rect(page, &Rect::from_corners((x, y), (x, y)))?;
-            let p = graphene::Point::new(r.x() as f32, r.y() as f32);
-            reader.compute_point(&app.window, &p)
+            reader.compute_point(
+                &app.window,
+                &graphene::Point::new(r.x() as f32, r.y() as f32),
+            )
         };
         let label = pdf.matches_label();
         let current = label
@@ -201,33 +229,51 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
             .and_then(|n| n.parse::<usize>().ok());
         let (current, total) = (current.unwrap_or(1) - 1, pdf.matches_found().len());
         let other = (current + 1) % total.max(1);
-        let [on_page, current] = pixels(app, &format!("pdf-{name}"), [page(other), page(current)]);
+        let page = pixels(
+            app,
+            &format!("pdf-{name}"),
+            [middle(other), middle(current)],
+        );
         app.open_path(NOTE);
         let _ = WidgetExt::activate_action(&app.window, "win.find", None);
         bar.query_box().set_text("alpha");
         glib::timeout_future(Duration::from_millis(800)).await;
         pixels(app, &format!("editor-{name}"), [None, None]);
         let tab = app.open_tabs().into_iter().find(|tab| tab.rel() == NOTE);
-        let found = tab.as_ref().and_then(|tab| tab.match_colours().0);
-        let scheme = tab.and_then(|tab| tab.buffer.style_scheme());
-        let page = scheme.and_then(|s| s.style("text")?.background());
+        let Some(tab) = tab else {
+            return println!("bench words colour {name} no_note");
+        };
+        let scheme = tab.buffer.style_scheme();
+        let paper = (scheme.as_ref()).and_then(|s| s.style("text")?.background());
         let parse = |c: &str| gdk::RGBA::parse(c).ok();
-        let editor = (found.as_deref().and_then(parse))
-            .zip(page.as_deref().and_then(parse))
-            .map(|(found, page)| crate::theme::rgb_of(crate::theme::over(found, page)));
-        let close = on_page
-            .zip(editor)
-            .is_some_and(|(a, b)| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 4));
+        let found = (tab.match_colours().0.as_deref().and_then(parse))
+            .zip(paper.as_deref().and_then(parse))
+            .map(|(found, paper)| over(found, paper));
+        // As GTK selects in the note while the bar has the keyboard.
+        let focused = tab
+            .view
+            .state_flags()
+            .contains(gtk::StateFlags::FOCUS_WITHIN);
+        let selected =
+            crate::multicaret::selection_colour(scheme.as_ref(), focused, tab.view.color());
+        let note = [found.map(rgb_of), found.map(|f| rgb_of(over(selected, f)))];
+        let same = |i: usize| {
+            (page[i].zip(note[i]))
+                .is_some_and(|(a, b)| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 4))
+        };
         let hex = |p: Option<[u8; 3]>| {
             p.map_or("-".to_string(), |[r, g, b]| {
                 format!("#{r:02x}{g:02x}{b:02x}")
             })
         };
         println!(
-            "bench words colour {name} same={close} pdf={} editor={} pdf_current={}",
-            hex(on_page),
-            hex(editor),
-            hex(current)
+            "bench words colour {name} other={} current={} pdf={} note={} pdf_current={} note_current={}",
+            same(0),
+            same(1),
+            hex(page[0]),
+            hex(note[0]),
+            hex(page[1]),
+            hex(note[1])
         );
     }
 }
@@ -257,48 +303,92 @@ fn pixels(app: &Rc<App>, name: &str, points: [Option<graphene::Point>; 2]) -> [O
     })
 }
 
-/// Ctrl+F over a note presented takes the preview's selection, not its editor's hidden one, and a
-/// table cell's while that has the keyboard, which Ctrl+Shift+F takes to Search too; and over a
-/// diagram the selection in the label being edited.
-async fn surfaces(app: &Rc<App>) {
+/// The note's double clicks on [`WORDS`] against the page's, `pdf_words`. Then over a note
+/// presented, through XTEST, a double click selects a word of the preview and of a table cell, and
+/// Ctrl+F takes the preview's selection, not its editor's hidden one, and the cell's while that has
+/// the keyboard, which Ctrl+Shift+F takes to Search too; and over a diagram Ctrl+F takes the
+/// selection in the label being edited.
+async fn surfaces(app: &Rc<App>, pdf_words: &[String]) {
     let bar = app.pane().find.clone();
-    let select = |buffer: &gtk::TextBuffer, word: &str| {
+    let offset = |buffer: &gtk::TextBuffer, word: &str| {
         let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-        let at = text
-            .find(word)
-            .map_or(0, |b| text[..b].chars().count() as i32);
-        let end = at + word.chars().count() as i32;
-        buffer.select_range(&buffer.iter_at_offset(at), &buffer.iter_at_offset(end));
+        text.find(word)
+            .map_or(0, |b| text[..b].chars().count() as i32)
+    };
+    // Where XTEST aims at the `nth` character of `word` in `view`.
+    let aim = |view: &gtk::TextView, word: &str, nth: i32| {
+        let buffer = view.buffer();
+        let r = view.iter_location(&buffer.iter_at_offset(offset(&buffer, word) + nth));
+        let (x, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, r.x(), r.y());
+        let middle = ((x + r.width() / 2) as f32, (y + r.height() / 2) as f32);
+        aim_at(app, view, middle)
+    };
+    let selected = |buffer: &gtk::TextBuffer| {
+        let (start, end) = buffer.selection_bounds()?;
+        Some(buffer.text(&start, &end, false).to_string())
     };
     app.open_path(NOTE);
     bar.close();
-    if let Some(tab) = app.open_tabs().into_iter().find(|tab| tab.rel() == NOTE) {
-        select(tab.buffer.upcast_ref(), "beta");
+    glib::timeout_future(Duration::from_millis(500)).await;
+    let tab = app.open_tabs().into_iter().find(|tab| tab.rel() == NOTE);
+    if let Some(tab) = &tab {
+        for ((word, nth), pdf) in WORDS.into_iter().zip(pdf_words) {
+            let view: &gtk::TextView = tab.view.upcast_ref();
+            super::git::xtest(&format!(
+                "{}; down; up; down; up",
+                aim(view, word, nth as i32)
+            ))
+            .await;
+            let note = selected(tab.buffer.upcast_ref()).unwrap_or_default();
+            println!(
+                "bench words rule {word} same={} note={note:?} pdf={pdf:?}",
+                &note == pdf
+            );
+        }
+        let buffer: &gtk::TextBuffer = tab.buffer.upcast_ref();
+        let at = offset(buffer, "beta ");
+        buffer.select_range(&buffer.iter_at_offset(at), &buffer.iter_at_offset(at + 4));
     }
     app.set_presenting(true);
     glib::timeout_future(Duration::from_millis(1200)).await;
-    let preview = app
-        .preview
-        .borrow()
-        .as_ref()
-        .map(|p| (p.buffer(), p.text_view()));
+    let preview = (app.preview.borrow().as_ref()).map(|p| (p.buffer(), p.text_view()));
     if let Some((buffer, view)) = preview {
-        select(&buffer, "gamma");
-        app.open_find(crate::find::Mode::Find);
-        glib::timeout_future(Duration::from_millis(300)).await;
+        super::git::xtest(&format!("{}; down; up; down; up", aim(&view, "gamma", 2))).await;
+        println!(
+            "bench words preview double selected={:?}",
+            selected(&buffer)
+        );
+        super::git::xtest("key ctrl+f").await;
         println!("bench words preview seeded query={:?}", bar.query_text());
         let cell = find_widget(view.upcast_ref(), &|w| {
             w.downcast_ref::<gtk::Label>()
                 .is_some_and(|l| l.text() == "omega psi")
         });
         if let Some(cell) = cell.and_downcast::<gtk::Label>() {
-            cell.grab_focus();
-            cell.select_region(6, 9);
-            app.open_find(crate::find::Mode::Find);
-            glib::timeout_future(Duration::from_millis(300)).await;
+            // The middle of the label's `nth` character.
+            let char_at = |nth: i32| {
+                let (ox, oy) = cell.layout_offsets();
+                let r = cell.layout().index_to_pos(nth);
+                let scale = f64::from(gtk::pango::SCALE);
+                let x = f64::from(ox) + f64::from(r.x() + r.width() / 2) / scale;
+                let y = f64::from(oy) + f64::from(r.y() + r.height() / 2) / scale;
+                aim_at(app, &cell, (x as f32, y as f32))
+            };
+            let label_selected = || {
+                let (start, end) = cell.selection_bounds()?;
+                let text = cell.text();
+                Some(
+                    text.chars()
+                        .skip(start as usize)
+                        .take((end - start) as usize)
+                        .collect::<String>(),
+                )
+            };
+            super::git::xtest(&format!("{}; down; up; down; up", char_at(7))).await;
+            println!("bench words cell double selected={:?}", label_selected());
+            super::git::xtest("key ctrl+f").await;
             println!("bench words cell seeded query={:?}", bar.query_text());
-            cell.grab_focus();
-            cell.select_region(0, 5);
+            super::git::xtest(&format!("{}; down; up; down; up", char_at(1))).await;
             super::git::xtest("key ctrl+shift+f").await;
             let search = app.sidebar.get().and_then(|s| s.search_boxes());
             println!(
@@ -322,8 +412,20 @@ async fn surfaces(app: &Rc<App>) {
     })
     .await;
     if let Some(view) = view {
-        select(&view.buffer(), "eta");
+        let buffer = view.buffer();
+        let at = offset(&buffer, "eta");
+        buffer.select_range(&buffer.iter_at_offset(at), &buffer.iter_at_offset(at + 3));
         super::git::xtest("key ctrl+f").await;
         println!("bench words diagram seeded query={:?}", bar.query_text());
     }
+}
+
+/// The XTEST step that moves the pointer to `(x, y)` of `widget`.
+fn aim_at(app: &Rc<App>, widget: &impl IsA<gtk::Widget>, (x, y): (f32, f32)) -> String {
+    let (sx, sy) = app.window.surface_transform();
+    let p = widget.compute_point(&app.window, &graphene::Point::new(x, y));
+    let (x, y) = p.map_or((0.0, 0.0), |p| {
+        (f64::from(p.x()) + sx, f64::from(p.y()) + sy)
+    });
+    format!("move {x:.0} {y:.0}")
 }

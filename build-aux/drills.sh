@@ -350,17 +350,18 @@ drill_pdf_turned() {
 		'bench turned typed under=true drawn=true'
 }
 
-# Its shells are real, so under a scratch HOME, running `true`, `false`, `pwd` and `sleep`.
-# On two lines of a PDF, through XTEST, a double click selects a word, a drag on from one grows by
-# words, a triple click selects the line and a fourth press starts over, as GTK's text view does;
-# Ctrl+F takes a word double-clicked, leaves the query alone over two lines and over one typed in
-# the bar, and takes a line over an open bar; Ctrl+Shift+F takes a line to Search; the find's
-# matches show as the editor's, light and dark, the window's pixels compared. Then Ctrl+F takes a
-# presented note's selection rather than its hidden editor's, a table cell's, which Ctrl+Shift+F
-# takes too, and a diagram label's being edited (DESIGN.md, PDF and Find bar).
+# On a PDF, through XTEST, a double click selects a word, a drag on from one grows by words, a
+# triple click selects the line and a fourth press starts over, as GTK's text view does, and a
+# double click takes what a note's does on `isn't`, `a,b` and `beta_gamma`; Ctrl+F takes a word
+# double-clicked, leaves the query alone over two lines and over one typed in the bar, and takes a
+# line over an open bar; Ctrl+Shift+F takes a line to Search; the window draws a match and the
+# current one in the colours a note's editor paints them in, light and dark. Then over a presented
+# note a double click selects a word of the preview and of a table cell, and Ctrl+F takes the
+# preview's selection rather than its hidden editor's and the cell's, which Ctrl+Shift+F takes
+# too, and a diagram label's being edited (DESIGN.md, PDF and Find bar).
 drill_pdf_words() {
 	test -e "$pdfium" || { echo "SKIPPED the PDF words drill: no libpdfium"; return 0; }
-	launch 90 ACCENT_BENCH_PDF=words >"$dir/words"
+	launch 120 ACCENT_BENCH_PDF=words >"$dir/words"
 	has "$dir/words" \
 		'bench words double selected="beta_gamma"' \
 		'bench words double_drag selected="alpha beta_gamma delta"' \
@@ -372,14 +373,20 @@ drill_pdf_words() {
 		'bench words find typed query="beta"' \
 		'bench words escape open=false on_page=true' \
 		'bench words search seeded "second line here"' \
+		'bench words rule isn same=true note="isn" pdf="isn"' \
+		'bench words rule a,b same=true note="a" pdf="a"' \
+		'bench words rule beta_ same=true note="beta_gamma" pdf="beta_gamma"' \
+		'bench words preview double selected=Some("gamma")' \
 		'bench words preview seeded query="gamma"' \
+		'bench words cell double selected=Some("psi")' \
 		'bench words cell seeded query="psi"' \
 		'bench words cell search Some("omega")' \
 		'bench words diagram seeded query="eta"'
-	grep -q '^bench words colour light same=true ' "$dir/words" &&
-		grep -q '^bench words colour dark same=true ' "$dir/words" || { cat "$dir/words"; return 1; }
+	grep -q '^bench words colour light other=true current=true ' "$dir/words" &&
+		grep -q '^bench words colour dark other=true current=true ' "$dir/words" || { cat "$dir/words"; return 1; }
 }
 
+# Its shells are real, so under a scratch HOME, running `true`, `false`, `pwd` and `sleep`.
 drill_commands() {
 	export HOME="$dir/home" SHELL=/bin/sh
 	mkdir "$HOME"

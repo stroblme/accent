@@ -549,14 +549,13 @@ impl App {
         if let Some(nb) = self.notebook_of(pane) {
             return nb.selected_query();
         }
-        // The graph has no text to select.
-        if self.graph_of(pane).is_some() {
-            return None;
-        }
+        // The window's preview is the pane's only while it presents it there, and what a find
+        // over it left selected says nothing to the image or the graph the pane shows meanwhile.
         let rendered = self.rendered_in(pane);
         let preview = match &rendered {
             Some(rendered) => rendered.preview(),
-            None => self.preview.borrow(),
+            None if self.presents_rendered(pane) => self.preview.borrow(),
+            None => return None,
         };
         preview.as_ref()?.selected_query()
     }

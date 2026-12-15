@@ -357,15 +357,24 @@ impl imp::PdfView {
         if let Some(lasso) = self.lasso.borrow().as_ref().filter(|l| l.page == index) {
             paint_lasso(snapshot, &lasso.points, rect, layout, &accent);
         }
-        // The current match, and the line Show in PDF marks as one, also in the selection's
-        // colour, as the editor's current match is its selection.
+        // The current match, and the line Show in PDF marks as one, also under the colour a note
+        // selects in, as the editor's current match is its selection: the accent while the page
+        // has the keyboard, and dimmed while the find bar has it.
         let current = self.current_mark.get().filter(|(at, _)| *at == index);
         let marks = self.marks.borrow();
         let current = current.and_then(|(_, n)| marks.get(&index)?.get(n).copied());
         let spot = self.spot.get().filter(|(at, _)| *at == index);
-        for mark in current.into_iter().chain(spot.map(|(_, spot)| spot)) {
-            let colour = theme::at(accent, theme::SELECTION_ALPHA);
-            snapshot.append_color(&colour, &layout.rect_of(rect, &mark));
+        let chosen: Vec<_> = current
+            .into_iter()
+            .chain(spot.map(|(_, spot)| spot))
+            .collect();
+        if !chosen.is_empty() {
+            let scheme = crate::editor::editor_scheme();
+            let colour =
+                crate::multicaret::selection_colour(scheme.as_ref(), obj.has_focus(), obj.color());
+            for mark in chosen {
+                snapshot.append_color(&colour, &layout.rect_of(rect, &mark));
+            }
         }
         if thumbnails {
             snapshot.pop();

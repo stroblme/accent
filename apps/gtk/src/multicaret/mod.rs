@@ -1248,30 +1248,36 @@ impl View {
     /// (for example, Solarized), otherwise libadwaita's.
     pub(crate) fn selection_colour(&self) -> gdk::RGBA {
         use sourceview5::prelude::BufferExt as _;
-        let scheme = self
-            .buffer()
-            .downcast::<sourceview5::Buffer>()
-            .ok()
-            .and_then(|buffer| buffer.style_scheme())
-            .and_then(|scheme| scheme.style("selection"))
-            .filter(|style| style.is_background_set())
-            .and_then(|style| style.background())
-            .and_then(|colour| {
-                // A scheme may write `#rgba(…)`, which GDK reads without the `#`.
-                gdk::RGBA::parse(colour.as_str())
-                    .or_else(|_| gdk::RGBA::parse(colour.trim_start_matches('#')))
-                    .ok()
-            });
+        let scheme = (self.buffer().downcast::<sourceview5::Buffer>().ok())
+            .and_then(|buffer| buffer.style_scheme());
         // The state libadwaita's `selection:focus-within` is written against.
         let focused = self.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
-        scheme.unwrap_or_else(|| match focused {
-            true => crate::theme::at(crate::theme::accent(), crate::theme::TEXT_SELECTION_ALPHA),
-            false => {
-                let text = self.color();
-                crate::theme::at(text, text.alpha() * crate::theme::UNFOCUSED_SELECTION_ALPHA)
-            }
-        })
+        selection_colour(scheme.as_ref(), focused, self.color())
     }
+}
+
+/// The colour GTK selects text in, in a view coloured by `scheme` whose text is `text`: the
+/// scheme's own when it has one (for example, Solarized), otherwise libadwaita's, the accent while
+/// the view has the keyboard and a tenth of the text while it has not.
+pub(crate) fn selection_colour(
+    scheme: Option<&sourceview5::StyleScheme>,
+    focused: bool,
+    text: gdk::RGBA,
+) -> gdk::RGBA {
+    let own = scheme
+        .and_then(|scheme| scheme.style("selection"))
+        .filter(|style| style.is_background_set())
+        .and_then(|style| style.background())
+        .and_then(|colour| {
+            // A scheme may write `#rgba(…)`, which GDK reads without the `#`.
+            gdk::RGBA::parse(colour.as_str())
+                .or_else(|_| gdk::RGBA::parse(colour.trim_start_matches('#')))
+                .ok()
+        });
+    own.unwrap_or_else(|| match focused {
+        true => crate::theme::at(crate::theme::accent(), crate::theme::TEXT_SELECTION_ALPHA),
+        false => crate::theme::at(text, text.alpha() * crate::theme::UNFOCUSED_SELECTION_ALPHA),
+    })
 }
 
 /// Claim Shift+Alt primary drags for box selection ([`View::select_box`]).

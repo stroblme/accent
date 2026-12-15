@@ -152,13 +152,21 @@ pub fn word_at(glyphs: &[Glyph], i: usize) -> Range<usize> {
     start.unwrap_or(i)..end.unwrap_or(i) + 1
 }
 
-/// The glyphs a triple click on glyph `i` selects: its visual line, without the line break pdfium
-/// adds after it, which has no box of its own and so is a line of its own here, as GTK's text view
-/// leaves the newline out.
+/// The glyphs a triple click on glyph `i` selects: its line as pdfium reads the page out, between
+/// the line breaks it puts there, which leave out the break as GTK's text view leaves out the
+/// newline. Not `line_groups`: pdfium's own spaces between words have a box of no height on the
+/// baseline, so a page that sets none of its own, as TeX does, is a group to every word there.
 pub fn line_at(glyphs: &[Glyph], i: usize) -> Range<usize> {
-    (line_groups(glyphs).into_iter())
-        .find(|line| line.contains(&i))
-        .unwrap_or(i..i + 1)
+    let breaks = |g: &Glyph| matches!(g.ch, '\r' | '\n');
+    if glyphs.get(i).is_none_or(breaks) {
+        return i..i + 1;
+    }
+    let start = glyphs[..i].iter().rposition(breaks).map_or(0, |b| b + 1);
+    let end = glyphs[i..]
+        .iter()
+        .position(breaks)
+        .map_or(glyphs.len(), |n| i + n);
+    start..end
 }
 
 /// Whether two quad lists cover the same place, to half a point.

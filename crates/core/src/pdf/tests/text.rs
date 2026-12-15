@@ -202,6 +202,8 @@ fn a_double_click_takes_the_word_and_a_triple_click_the_line() {
         });
     }
     glyphs.extend(line("ef gh", 12.0));
+    // The space a page set none of, which pdfium adds with a box of no height on the baseline.
+    glyphs[14].rect = Rect::from_corners((70.0, 20.0), (70.0, 20.0));
     let text = |r: Range<usize>| glyphs[r].iter().map(|g| g.ch).collect::<String>();
     // An underscore is part of the word, a comma ends it.
     assert_eq!(text(word_at(&glyphs, 4)), "a_b");
