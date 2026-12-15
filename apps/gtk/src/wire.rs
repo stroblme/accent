@@ -46,7 +46,7 @@ pub fn wire_pane(app: &Rc<App>, pane: &Rc<Pane>) {
             pane,
             #[upgrade_or]
             None,
-            move || app.notebook_of(&pane)?.selected_query()
+            move || app.selected_query(&pane)
         )),
         preview: Box::new(glib::clone!(
             #[weak]

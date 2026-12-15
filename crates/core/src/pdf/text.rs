@@ -137,6 +137,30 @@ pub fn line_top(glyphs: &[Glyph], line: usize) -> Option<f32> {
     glyphs[range].iter().map(|g| g.rect.top).reduce(f32::min)
 }
 
+/// The glyphs a double click on glyph `i` selects, as a text view's does: the word it is in,
+/// letters, digits and underscores as GtkSourceView reads one, or else the run of other characters
+/// between two words, neither going past the line.
+pub fn word_at(glyphs: &[Glyph], i: usize) -> Range<usize> {
+    let line = line_at(glyphs, i);
+    let word = |j: usize| glyphs[j].ch.is_alphanumeric() || glyphs[j].ch == '_';
+    let kind = word(i);
+    let start = (line.start..i)
+        .rev()
+        .take_while(|&j| word(j) == kind)
+        .last();
+    let end = (i + 1..line.end).take_while(|&j| word(j) == kind).last();
+    start.unwrap_or(i)..end.unwrap_or(i) + 1
+}
+
+/// The glyphs a triple click on glyph `i` selects: its visual line, without the line break pdfium
+/// adds after it, which has no box of its own and so is a line of its own here, as GTK's text view
+/// leaves the newline out.
+pub fn line_at(glyphs: &[Glyph], i: usize) -> Range<usize> {
+    (line_groups(glyphs).into_iter())
+        .find(|line| line.contains(&i))
+        .unwrap_or(i..i + 1)
+}
+
 /// Whether two quad lists cover the same place, to half a point.
 ///
 /// What tells an exported highlight from the note link it came from, so a second export writes

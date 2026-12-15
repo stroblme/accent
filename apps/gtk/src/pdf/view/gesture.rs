@@ -7,7 +7,6 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
 use super::PdfView;
-use crate::pdf::Span;
 use crate::pdf::geometry::page_at;
 use crate::pdf::protocol::{NamedInk, NamedPicture, Pass, fresh_id};
 use crate::pdf::tools::{
@@ -15,6 +14,7 @@ use crate::pdf::tools::{
     drag_matrix, drag_of, handle_at, lock_axis, on_knob, rotate_handle, shape_of, snap, snap_angle,
     turn_matrix, width_of,
 };
+use crate::pdf::{Span, Unit};
 use crate::scrollable::edge_speed;
 
 impl PdfView {
@@ -261,8 +261,17 @@ impl PdfView {
         click.connect_pressed(glib::clone!(
             #[weak]
             obj,
-            move |gesture, _, x, y| {
+            move |gesture, presses, x, y| {
                 obj.grab_focus();
+                // A double click selects the word under it and a triple click the line, and a
+                // drag on from either grows by words or lines; a fourth press starts over, as
+                // in GTK's text view.
+                let unit = match presses {
+                    1 => Unit::Char,
+                    2 => Unit::Word,
+                    _ => Unit::Line,
+                };
+                obj.imp().unit.set(unit);
                 // While a pen is out, a press is the start of a mark, not a link to follow; a
                 // finger's may be the start of a pan, and waits to be a tap (`drag-end`).
                 if obj.effective_mode(gesture) != Some(Mode::Read) {
@@ -271,6 +280,7 @@ impl PdfView {
                 match gesture.current_button() {
                     // A press on a handle keeps the selection it moves.
                     1 if obj.imp().thumbnails.get() || obj.grip_at(x, y).is_some() => {}
+                    1 if unit != Unit::Char => obj.select_between(x, y, x, y),
                     1 => {
                         let handler = obj.imp().on_pressed.borrow();
                         if let Some(f) = handler.as_ref() {
@@ -278,6 +288,9 @@ impl PdfView {
                         }
                     }
                     _ => {}
+                }
+                if presses >= 3 {
+                    gesture.reset();
                 }
             }
         ));
@@ -883,7 +896,7 @@ impl PdfView {
         (x.clamp(0.0, pw), y.clamp(0.0, ph))
     }
 
-    /// Report the two ends of a drag, each as a page and a point on it.
+    /// Report the two ends of a drag, each as a page and a point on it, and what each takes in.
     fn select_between(&self, x0: f64, y0: f64, x1: f64, y1: f64) {
         let (Some(from), Some(to)) = (
             self.nearest_page_point(x0, y0),
@@ -891,9 +904,10 @@ impl PdfView {
         ) else {
             return;
         };
+        let unit = self.imp().unit.get();
         let handler = self.imp().on_select.borrow();
         if let Some(f) = handler.as_ref() {
-            f(self, Span { from, to });
+            f(self, Span { from, to, unit });
         }
     }
 

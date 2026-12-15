@@ -37,7 +37,9 @@ pub use ink::{
 };
 pub use ledger::{Ink, NamedInk, NamedPicture, NamedText, Renamed, Walked, fresh_id};
 pub use picture::{MAX_SIDE, Picture, PlacedPicture, picture_corners, picture_size, upright};
-pub use text::{line_top, link_with_alias, same_quads, selection_link, selection_quads};
+pub use text::{
+    line_at, line_top, link_with_alias, same_quads, selection_link, selection_quads, word_at,
+};
 pub use typed::{BASELINE, LEADING, PADDING, TextStyle, Typed, TypedText, typeable};
 
 use std::path::{Path, PathBuf};

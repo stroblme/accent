@@ -104,6 +104,18 @@ impl Anchor {
 pub struct Span {
     pub from: (usize, (f32, f32)),
     pub to: (usize, (f32, f32)),
+    pub unit: Unit,
+}
+
+/// What each end of a selection takes in, as GTK's text view selects: the character under it, or
+/// after a double click the word and after a triple click the line, a drag on from either then
+/// growing by words or lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Unit {
+    #[default]
+    Char,
+    Word,
+    Line,
 }
 
 /// Lay the pages out in one column at `scale`, centred in `viewport_w`.

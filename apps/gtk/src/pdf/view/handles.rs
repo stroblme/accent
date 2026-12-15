@@ -8,8 +8,8 @@ use gtk::subclass::prelude::*;
 use gtk::{graphene, gsk};
 
 use super::PdfView;
-use crate::pdf::Span;
 use crate::pdf::tools::Hand;
+use crate::pdf::{Span, Unit};
 use crate::theme;
 
 /// A handle's disc, in logical pixels: libadwaita's `cursor-handle > contents`, round but for
@@ -155,6 +155,7 @@ impl PdfView {
                 Span {
                     from: grip.keep,
                     to: at,
+                    unit: Unit::Char,
                 },
             );
         }

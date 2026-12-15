@@ -534,6 +534,17 @@ impl App {
         ));
     }
 
+    /// What `pane` shows selected where its find bar searches no buffer, one line of it, as the
+    /// query the bar opens with: a PDF's selection or a notebook cell's.
+    pub fn selected_query(&self, pane: &Pane) -> Option<String> {
+        if let Some(pdf) = self.pdf_of(pane) {
+            // Only from the page: a find selects nothing there, so from the bar's own box the
+            // selection would put back a query typed over since.
+            return crate::widgets::find_query(&pdf.selection_in(&self.focused()?)?);
+        }
+        self.notebook_of(pane)?.selected_query()
+    }
+
     /// A pane's find bar addressing the rendered preview, which is what it does over a preview
     /// tab and while presenting a note.
     pub fn preview_find(self: &Rc<Self>, pane: &Pane, op: find::PreviewOp) {

@@ -404,6 +404,13 @@ pub(crate) fn search_query(selected: &str) -> Option<String> {
     (!first.is_empty()).then(|| first.to_string())
 }
 
+/// What a selection searches for as a find bar opens over it: all of it, if it is one line and
+/// not empty. Lines selected are a block to work on rather than a phrase to look for, and leave
+/// the bar's query as it was.
+pub(crate) fn find_query(selected: &str) -> Option<String> {
+    (!selected.is_empty() && !selected.contains(['\n', '\r'])).then(|| selected.to_string())
+}
+
 /// Show a menu on `host` at `anchor` and return its popover for close notifications.
 ///
 /// Unparent on an idle after `closed`: closing occurs inside the item's click, and removing

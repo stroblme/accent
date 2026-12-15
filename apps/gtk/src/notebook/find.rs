@@ -324,8 +324,7 @@ impl NotebookTab {
     pub fn selected_query(&self) -> Option<String> {
         let editor = self.view_of(self.selected.get())?.editor()?.clone();
         let (start, end) = editor.buffer.selection_bounds()?;
-        let text = editor.buffer.text(&start, &end, false).to_string();
-        (!text.is_empty() && !text.contains('\n')).then_some(text)
+        crate::widgets::find_query(&editor.buffer.text(&start, &end, false))
     }
 
     /// Whether the cells can be rewritten: not while read.

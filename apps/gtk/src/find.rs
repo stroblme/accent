@@ -72,7 +72,8 @@ pub struct Wiring {
     /// Whether that is a notebook, and if so whether its cells can be rewritten, which a
     /// presented one's cannot: a notebook is matched as a buffer is, and replaced in.
     pub notebook: Box<dyn Fn() -> Option<bool>>,
-    /// A notebook's one-line selection, the query on opening as a buffer's is.
+    /// The one-line selection of what is looked at instead of a buffer, the query on opening as
+    /// a buffer's is.
     pub selected: Box<dyn Fn() -> Option<String>>,
     pub preview: Box<dyn Fn(PreviewOp)>,
     /// How many pages the thing being looked at has, when it is counted in pages rather than

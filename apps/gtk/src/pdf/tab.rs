@@ -1176,8 +1176,11 @@ impl PdfTab {
         self.view.reveal(page, rect);
     }
 
-    /// "3 of 12", or what to say when there is nothing.
+    /// "3 of 12", or what to say when there is nothing, which for no query is nothing at all.
     pub fn matches_label(&self) -> String {
+        if self.searched.borrow().0.is_empty() {
+            return String::new();
+        }
         let total = self.matches.borrow().len();
         match (total, self.current.get()) {
             (0, _) => "No results".to_string(),

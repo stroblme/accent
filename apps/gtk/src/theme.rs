@@ -229,13 +229,11 @@ pub fn onto(auto: bool, inverted: bool) -> Option<Page> {
     accent_core::recolour::onto(auto, inverted, page_colours(dark), page_colours(!dark))
 }
 
-/// Opacity for PDF overlays: highlights, selection, search, adjusted strokes and page borders.
+/// Opacity for PDF overlays: highlights, selection, adjusted strokes and page borders.
 ///
 /// Keep alpha values with colour definitions in `theme.rs` to follow DESIGN.md's colour rule.
 pub const HIGHLIGHT_ALPHA: f32 = 0.2;
 pub const SELECTION_ALPHA: f32 = 0.35;
-pub const MARK_ALPHA: f32 = 0.3;
-pub const CURRENT_MARK_ALPHA: f32 = 0.6;
 pub const GHOST_ALPHA: f32 = 0.6;
 pub const PAGE_EDGE_ALPHA: f32 = 0.15;
 /// A form field a reader can fill in, as pdf.js tints one (13 %), and the ring round the one the

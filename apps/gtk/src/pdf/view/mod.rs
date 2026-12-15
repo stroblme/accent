@@ -1094,6 +1094,9 @@ mod imp {
         /// Whether that drag has travelled past its slop, which makes it a drag from then on,
         /// however near its press it comes back.
         pub moved: Cell<bool>,
+        /// What that drag's selection takes in at each end: a word after a double click, a line
+        /// after a triple, as the click gesture counts the presses.
+        pub unit: Cell<crate::pdf::Unit>,
         /// How far that drag has gone from its press, and whether Shift is held, while it scrolls
         /// the view at its edge: what each frame of that scroll takes up again
         /// ([`super::PdfView::edge_scroll`]).
@@ -1243,6 +1246,7 @@ mod imp {
                 drag_hand: Cell::new(crate::pdf::tools::Hand::Mouse),
                 slop: Cell::new(0.0),
                 moved: Cell::new(false),
+                unit: Cell::default(),
                 reach: Cell::new(None),
                 ticking: Cell::new(false),
                 mode: Cell::new(super::Mode::default()),

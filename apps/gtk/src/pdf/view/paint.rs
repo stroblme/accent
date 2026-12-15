@@ -301,8 +301,11 @@ impl imp::PdfView {
         if thumbnails {
             snapshot.push_rounded_clip(&outline);
         }
-        if let Some(node) = page_node {
-            snapshot.append_node(&node);
+        if let Some(node) = &page_node {
+            snapshot.append_node(node);
+            // Under the highlights and the selection, which lie over a match as GTK lays a
+            // selection over the editor's.
+            self.paint_matches(snapshot, index, rect, layout, node);
         }
 
         // A hairline, so a white page on a light background still reads as a page.
@@ -329,8 +332,8 @@ impl imp::PdfView {
             let colour = theme::at(accent, theme::FOCUS_ALPHA);
             snapshot.append_border(&ring, &[2.0; 4], &[colour; 4]);
         }
-        // Under the selection and the search marks: a highlight is what the page says, the
-        // other two are what the reader is doing to it right now.
+        // Over the search's matches and under the selection: a highlight is what the page says,
+        // the selection what the reader is doing to it right now.
         if let Some(page_highlights) = self.highlights.borrow().get(&index) {
             let colour = theme::at(accent, theme::HIGHLIGHT_ALPHA);
             for quad in page_highlights.iter().flat_map(|(quads, _)| quads) {
@@ -354,23 +357,54 @@ impl imp::PdfView {
         if let Some(lasso) = self.lasso.borrow().as_ref().filter(|l| l.page == index) {
             paint_lasso(snapshot, &lasso.points, rect, layout, &accent);
         }
-        if let Some(page_marks) = self.marks.borrow().get(&index) {
-            for (n, mark) in page_marks.iter().enumerate() {
-                let alpha = match self.current_mark.get() == Some((index, n)) {
-                    true => theme::CURRENT_MARK_ALPHA,
-                    false => theme::MARK_ALPHA,
-                };
-                let colour = theme::at(accent, alpha);
-                snapshot.append_color(&colour, &layout.rect_of(rect, mark));
-            }
-        }
-        if let Some((_, spot)) = self.spot.get().filter(|(at, _)| *at == index) {
-            let colour = theme::at(accent, theme::CURRENT_MARK_ALPHA);
-            snapshot.append_color(&colour, &layout.rect_of(rect, &spot));
+        // The current match, and the line Show in PDF marks as one, also in the selection's
+        // colour, as the editor's current match is its selection.
+        let current = self.current_mark.get().filter(|(at, _)| *at == index);
+        let marks = self.marks.borrow();
+        let current = current.and_then(|(_, n)| marks.get(&index)?.get(n).copied());
+        let spot = self.spot.get().filter(|(at, _)| *at == index);
+        for mark in current.into_iter().chain(spot.map(|(_, spot)| spot)) {
+            let colour = theme::at(accent, theme::SELECTION_ALPHA);
+            snapshot.append_color(&colour, &layout.rect_of(rect, &mark));
         }
         if thumbnails {
             snapshot.pop();
         }
+    }
+
+    /// Page `index`'s `node` again inside the find's matches on it and the line Show in PDF marks,
+    /// its paper and ink in the colours the editor shows a match in (`match_matrix`).
+    fn paint_matches(
+        &self,
+        snapshot: &gtk::Snapshot,
+        index: usize,
+        rect: &PageRect,
+        layout: &Layout,
+        node: &gsk::RenderNode,
+    ) {
+        let marks = self.marks.borrow();
+        let spot = self.spot.get().filter(|(at, _)| *at == index);
+        let mut rects =
+            (marks.get(&index).into_iter().flatten()).chain(spot.as_ref().map(|s| &s.1));
+        let Some(first) = rects.next() else {
+            return;
+        };
+        let Some((background, foreground)) = crate::editor::scheme_match_look() else {
+            return;
+        };
+        let path = gsk::PathBuilder::new();
+        for mark in std::iter::once(first).chain(rects) {
+            path.add_rect(&layout.rect_of(rect, mark));
+        }
+        let (matrix, offset) = match_matrix(self.theme.get(), background, foreground);
+        snapshot.push_fill(&path.to_path(), gsk::FillRule::Winding);
+        snapshot.push_color_matrix(
+            &graphene::Matrix::from_float(matrix),
+            &graphene::Vec4::from_float(offset),
+        );
+        snapshot.append_node(node);
+        snapshot.pop();
+        snapshot.pop();
     }
 }
 
@@ -649,6 +683,31 @@ fn touches(area: accent_core::pdf::Rect, scale: f32, tx: u16, ty: u16) -> bool {
         && area.bottom > tile.top
 }
 
+/// The colour matrix that shows a page in `theme` as the editor shows a matched word: its paper
+/// in the scheme's match `background`, laid over that paper, and its ink in the match
+/// `foreground`, or left as it is without one, each channel taken along the line between the two,
+/// so the antialiasing between paper and ink stays between them. GSK's matrix and offset.
+fn match_matrix(
+    theme: Theme,
+    background: gdk::RGBA,
+    foreground: Option<gdk::RGBA>,
+) -> ([f32; 16], [f32; 4]) {
+    let unit = |rgb: [u8; 3]| rgb.map(|c| f32::from(c) / 255.0);
+    let (paper, ink) = (unit(shown([255; 3], theme)), unit(shown([0; 3], theme)));
+    let a = background.alpha();
+    let back = [background.red(), background.green(), background.blue()];
+    let fore = foreground.map_or(ink, |f| [f.red(), f.green(), f.blue()]);
+    let (mut matrix, mut offset) = ([0.0; 16], [0.0; 4]);
+    for i in 0..3 {
+        let to = a * back[i] + (1.0 - a) * paper[i];
+        let scale = (to - fore[i]) / (paper[i] - ink[i]);
+        matrix[i * 5] = scale;
+        offset[i] = fore[i] - scale * ink[i];
+    }
+    matrix[15] = 1.0;
+    (matrix, offset)
+}
+
 /// The colour a page's paper is drawn in before its tiles arrive, matching what the renderer will
 /// produce so nothing flashes when they do: the theme's paper, or a plain page's white.
 pub(super) fn paper(theme: Theme) -> gdk::RGBA {
@@ -660,7 +719,33 @@ pub(super) fn paper(theme: Theme) -> gdk::RGBA {
 
 #[cfg(test)]
 mod tests {
-    use super::{Theme, shown};
+    use super::{Theme, match_matrix, shown};
+    use gtk::gdk;
+
+    #[test]
+    fn a_match_turns_the_pages_paper_and_ink_into_the_match_colours() {
+        let page = Theme::Recolour {
+            paper: [29, 29, 32],
+            ink: [192, 191, 188],
+        };
+        let back = gdk::RGBA::new(0.96, 0.83, 0.18, 0.5);
+        let fore = gdk::RGBA::new(0.14, 0.14, 0.14, 1.0);
+        let (matrix, offset) = match_matrix(page, back, Some(fore));
+        let apply =
+            |rgb: [u8; 3]| [0, 1, 2].map(|i| matrix[i * 5] * f32::from(rgb[i]) / 255.0 + offset[i]);
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+        // The paper takes the background as laid over it, half of it here.
+        let paper = [29.0, 29.0, 32.0].map(|c: f32| c / 255.0);
+        let laid = [0, 1, 2].map(|i| 0.5 * [0.96, 0.83, 0.18][i] + 0.5 * paper[i]);
+        assert!(close(apply([29, 29, 32]), laid));
+        assert!(
+            close(apply([192, 191, 188]), [0.14; 3]),
+            "the ink takes the foreground"
+        );
+        // Without a foreground a plain page's black stays black.
+        let (matrix, offset) = match_matrix(Theme::Plain, back, None);
+        assert!(offset.iter().all(|c| c.abs() < 1e-6) && matrix[15] == 1.0);
+    }
 
     #[test]
     fn a_colour_shows_as_the_page_remaps_it() {

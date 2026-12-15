@@ -9,7 +9,7 @@ use adw::prelude::*;
 use super::field;
 use super::protocol::Request;
 use super::tab::PdfTab;
-use super::{PdfView, Span};
+use super::{PdfView, Span, Unit};
 
 impl PdfTab {
     /// Put the selected text on the clipboard. Nothing selected is not an error: Ctrl+C on a
@@ -86,12 +86,19 @@ impl PdfTab {
     ///
     /// The two ends are put in document order first, so a drag pulled upwards reads the same way
     /// down as one pulled down. Each page in between contributes all of its glyphs, and the two
-    /// at the ends contribute from or up to the glyph nearest the pointer.
+    /// at the ends contribute from or up to the glyph nearest the pointer, or the start or the
+    /// end of its word or line when the span takes those in.
     pub(super) fn select(&self, span: Span) {
         let glyphs = self.glyphs.borrow();
         let Some((start, end)) = ends(&glyphs, span) else {
             return;
         };
+        let unit = |(page, i): (usize, usize)| match span.unit {
+            Unit::Char => i..i + 1,
+            Unit::Word => pdf::word_at(&glyphs[&page], i),
+            Unit::Line => pdf::line_at(&glyphs[&page], i),
+        };
+        let (start, end) = ((start.0, unit(start).start), (end.0, unit(end).end - 1));
         let mut text = String::new();
         let mut boxes = Vec::new();
         let mut ranges = Vec::new();
@@ -301,6 +308,7 @@ mod tests {
         let span = |from: usize, to: usize| Span {
             from: (from, (0.5, 0.5)),
             to: (to, (0.5, 0.5)),
+            unit: Default::default(),
         };
         // A scan at the end: the selection runs to the last glyph of the page before it.
         let pages = HashMap::from([(0, text("ab")), (1, text("cd")), (2, text(""))]);

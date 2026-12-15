@@ -33,6 +33,19 @@ fn search_match_colour(buffer: &sourceview5::Buffer) -> Option<gdk::RGBA> {
         .and_then(|colour| gdk::RGBA::parse(&colour).ok())
 }
 
+/// The match background and foreground of the scheme the editors are in, for a find with no
+/// buffer to ask: a PDF's matches.
+pub(crate) fn scheme_match_look() -> Option<(gdk::RGBA, Option<gdk::RGBA>)> {
+    let id = crate::theme::scheme_id(adw::StyleManager::default().is_dark());
+    let scheme = sourceview5::StyleSchemeManager::default().scheme(id)?;
+    let style = scheme.style("search-match")?;
+    let parse = |colour: glib::GString| gdk::RGBA::parse(&colour).ok();
+    Some((
+        parse(style.background()?)?,
+        style.foreground().and_then(parse),
+    ))
+}
+
 /// Paint a muted `search-match` colour at one-third weight so occurrences
 /// remain weaker than find hits in every theme.
 pub(crate) fn mute(buffer: &sourceview5::Buffer, tag: &gtk::TextTag) {
@@ -430,8 +443,7 @@ impl Finder {
     /// Return a one-line selection for the find bar's initial query.
     pub fn selected_query(&self) -> Option<String> {
         let (start, end) = self.buffer.selection_bounds()?;
-        Some(self.buffer.text(&start, &end, false).to_string())
-            .filter(|s| !s.is_empty() && !s.contains('\n'))
+        crate::widgets::find_query(&self.buffer.text(&start, &end, false))
     }
 
     /// Step between matches. `from_current` starts at the selection start

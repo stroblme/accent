@@ -66,6 +66,7 @@ mod pdf_select;
 mod pdf_text;
 mod pdf_turned;
 mod pdf_windows;
+mod pdf_words;
 mod pdf_zoom;
 mod present;
 mod preview;
@@ -336,6 +337,13 @@ use user_commands::bench_commands;
 ///   `turned` (on a page turned by `/Rotate` and shown from a box whose corner is not 0 0, its
 ///   line selected by an XTEST drag, a pen stroke and a text of the Text tool each in the file
 ///   where the pointer put them and drawn there; writes and removes `turned-drill.pdf`),
+///   `words` (through XTEST a double click selecting a word, a drag on from one growing by words,
+///   a triple click selecting the line and a fourth press starting over; Ctrl+F taking a word
+///   double-clicked as the find bar's query, not two lines nor over a query typed in the bar, and
+///   a line over an open bar, and Escape handing the page the keyboard back; Ctrl+Shift+F taking
+///   a line to Search; the matches' pixels against the editor's `search-match` colour, light and
+///   dark, pictured under `ACCENT_BENCH_SHOTS=<dir>`; writes and removes `words-drill.pdf` and
+///   `words-drill.md`),
 ///   `reread` (a stroke drawn in one tab while the file is open in a window of its own too, as
 ///   Open in New Window opens it: the frames that tab showed not sharp while it read the file
 ///   again, which renders changed, and a page it held out of reach drawn afresh after a zoom,
@@ -909,6 +917,9 @@ pub fn install_bench_hooks(app: &Rc<App>) {
             }
             if rel == "windows" {
                 return pdf_windows::bench_pdf_windows(&app);
+            }
+            if rel == "words" {
+                return pdf_words::run(&app);
             }
             if let Some(rel) = rel.strip_prefix("scroll:") {
                 return pdf_scroll::run(&app, rel);

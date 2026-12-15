@@ -39,7 +39,7 @@ pub mod view;
 mod window;
 
 pub use cache::{LOWRES_W, TILE, TileKey, Want};
-pub use geometry::{Anchor, PdfZoom, Span, zoom_label};
+pub use geometry::{Anchor, PdfZoom, Span, Unit, zoom_label};
 pub use protocol::{Highlights, Reply};
 pub use ring::Choice;
 pub use tools::{Mode, shape_of};

@@ -180,3 +180,36 @@ fn line_groups_split_on_a_new_line() {
     assert_eq!(item_offset(&line_groups(&glyphs), 2), (1, 0));
     assert_eq!(line_groups(&[]), Vec::<Range<usize>>::new());
 }
+
+#[test]
+fn a_double_click_takes_the_word_and_a_triple_click_the_line() {
+    // Two lines as pdfium reads them, its line break a zero box at the first one's baseline.
+    let line = |text: &str, top: f32| {
+        let glyph = |(i, ch)| Glyph {
+            ch,
+            rect: Rect::from_corners((i as f32 * 5.0, top), (i as f32 * 5.0 + 5.0, top + 10.0)),
+            index: 0,
+        };
+        text.chars().enumerate().map(glyph).collect::<Vec<_>>()
+    };
+    let mut glyphs = line("an a_b, cd", 0.0);
+    let corner = Rect::from_corners((50.0, 8.0), (50.0, 8.0));
+    for ch in ['\r', '\n'] {
+        glyphs.push(Glyph {
+            ch,
+            rect: corner,
+            index: 0,
+        });
+    }
+    glyphs.extend(line("ef gh", 12.0));
+    let text = |r: Range<usize>| glyphs[r].iter().map(|g| g.ch).collect::<String>();
+    // An underscore is part of the word, a comma ends it.
+    assert_eq!(text(word_at(&glyphs, 4)), "a_b");
+    // Between words, the run of everything that is none.
+    assert_eq!(text(word_at(&glyphs, 7)), ", ");
+    // A word at the line's end stops there, before the line break.
+    assert_eq!(text(word_at(&glyphs, 9)), "cd");
+    assert_eq!(text(word_at(&glyphs, 12)), "ef");
+    assert_eq!(text(line_at(&glyphs, 3)), "an a_b, cd");
+    assert_eq!(text(line_at(&glyphs, 15)), "ef gh");
+}
