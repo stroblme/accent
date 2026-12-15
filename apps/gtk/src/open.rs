@@ -1319,7 +1319,8 @@ impl App {
     /// request carries to the host ([`lang::Document::drop_too_long`]). One past that opens on
     /// none, as a file outside every vault, and the tab says so once (user decision 2026-11-28).
     fn takes_language(&self, tab: &Tab, vault: &Vault) -> bool {
-        if !tab.lang.doc.drop_too_long(vault.is_remote(), &tab.text()) {
+        // The text is read out only for a remote vault: a local one takes any.
+        if !vault.is_remote() || !tab.lang.doc.drop_too_long(true, &tab.text()) {
             return true;
         }
         self.say_too_long(&tab.rel());

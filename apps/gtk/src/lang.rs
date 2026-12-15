@@ -534,11 +534,12 @@ pub fn attach(tab: &Rc<Tab>, vault: Option<Arc<Vault>>, hooks: Hooks) {
     join(tab, vault);
 }
 
-/// Open the tab's document on `vault`, unless it is open there already or opening. A file from
-/// outside the vault opens only as a dependency a running server named ([`Support::dependency`]);
-/// any other keeps no vault, as a tab outside every vault has none, until it is joined again.
+/// Open the tab's document on `vault`, unless it is open there already or opening, or too long
+/// for its host ([`Document::drop_too_long`]). A file from outside the vault opens only as a
+/// dependency a running server named ([`Support::dependency`]); any other keeps no vault, as a tab
+/// outside every vault has none, until it is joined again.
 pub fn join(tab: &Rc<Tab>, vault: Arc<Vault>) {
-    if tab.lang.vault().is_some() {
+    if tab.lang.vault().is_some() || tab.lang.doc.too_long() {
         return;
     }
     let opening = open(tab, vault);
@@ -697,8 +698,8 @@ pub fn retarget(tab: &Rc<Tab>, old_rel: &str) {
     let Some(vault) = tab.lang.vault() else {
         return;
     };
-    // The old path is closed as it is dropped.
-    if tab.lang.doc.drop_too_long(vault.is_remote(), &tab.text()) {
+    // The old path is closed as it is dropped. The text is read out only for a remote vault.
+    if vault.is_remote() && tab.lang.doc.drop_too_long(true, &tab.text()) {
         return dropped(tab);
     }
     let old = old_rel.to_string();
@@ -1257,6 +1258,7 @@ mod tests {
     #[test]
     fn a_text_past_one_request_drops_its_remote_document_once() {
         let doc = Document::default();
+        *doc.support.borrow_mut() = Some(Rc::new(Support::default()));
         // Six bytes a character as JSON, so past the line in about 11 MB.
         let long = "\u{1}".repeat(accent_api::rpc::MAX_LINE / 6);
         assert!(
@@ -1264,8 +1266,9 @@ mod tests {
             "a local vault takes any text"
         );
         assert!(!doc.drop_too_long(true, "short"));
+        assert!(doc.support().is_some(), "kept for a text that fits");
         assert!(doc.drop_too_long(true, &long), "past the line");
-        assert!(doc.too_long() && doc.vault().is_none() && doc.support().is_none());
+        assert!(doc.too_long() && doc.support().is_none());
         assert!(!doc.drop_too_long(true, &format!("{long}x")), "said once");
     }
 
