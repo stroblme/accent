@@ -8,8 +8,8 @@
 //! The find's matches as the window draws them at 300 %, light and dark, against the editor's
 //! `search-match` colour, pictured under `ACCENT_BENCH_SHOTS=<dir>` beside a note's matches. Last
 //! Ctrl+F over a note presented takes the preview's selection, a table cell's, which Ctrl+Shift+F
-//! takes too, and a diagram label's being edited. Writes and removes `words-drill.pdf`,
-//! `words-drill.md` and `words-drill.drawio`.
+//! takes too, a diagram label's being edited and a notebook output's. Writes and removes
+//! `words-drill.pdf`, `words-drill.md`, `words-drill.drawio` and `words-drill.ipynb`.
 
 use super::pdf::opened;
 use super::*;
@@ -18,6 +18,7 @@ use accent_core::pdf::{PdfDoc, Rect};
 const NAME: &str = "words-drill.pdf";
 const NOTE: &str = "words-drill.md";
 const DIAGRAM: &str = "words-drill.drawio";
+const NOTEBOOK: &str = "words-drill.ipynb";
 const FIRST: &str = "alpha beta_gamma delta, e.g. done";
 const SECOND: &str = "second line here";
 /// What a word is in a note and on the page, the double click aimed at the glyph that follows.
@@ -48,12 +49,14 @@ fn objects() -> Vec<String> {
 }
 
 pub(super) fn run(app: &Rc<App>) {
-    let paths = [NAME, NOTE, DIAGRAM].map(|name| app.root().join(name));
+    let paths = [NAME, NOTE, DIAGRAM, NOTEBOOK].map(|name| app.root().join(name));
     let note = "alpha beta alpha gamma alpha\n\nisn\u{2019}t 3.14 a,b e.g. beta_gamma\n\n| head |\n| --- |\n| omega psi |\n";
     let diagram = r#"<mxfile host="accent"><diagram name="Page-1" id="p"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="z" value="zeta eta" style="rounded=0;" parent="1" vertex="1"><mxGeometry x="40" y="40" width="160" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+    let notebook = r#"{"cells":[{"cell_type":"code","execution_count":1,"metadata":{},"outputs":[{"name":"stdout","output_type":"stream","text":["kappa lambda\n"]}],"source":["print('kappa lambda')"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"#;
     let written = std::fs::write(&paths[0], accent_pdf::fixtures::document_of(&objects()))
         .and_then(|()| std::fs::write(&paths[1], note))
-        .and_then(|()| std::fs::write(&paths[2], diagram));
+        .and_then(|()| std::fs::write(&paths[2], diagram))
+        .and_then(|()| std::fs::write(&paths[3], notebook));
     if let Err(e) = written {
         println!("bench words wrote=false {e}");
         return bench_quit(app);
@@ -369,8 +372,9 @@ fn pixels(app: &Rc<App>, name: &str, points: [Option<graphene::Point>; 2]) -> [O
 /// The note's double clicks on [`WORDS`] against the page's, `pdf_words`. Then over a note
 /// presented, through XTEST, a double click selects a word of the preview and of a table cell, and
 /// Ctrl+F takes the preview's selection, not its editor's hidden one, and the cell's while that has
-/// the keyboard, which Ctrl+Shift+F takes to Search too; and over a diagram Ctrl+F takes the
-/// selection in the label being edited.
+/// the keyboard, which Ctrl+Shift+F takes to Search too; over a diagram Ctrl+F takes the
+/// selection in the label being edited, and over a notebook the one in an output with the
+/// keyboard.
 async fn surfaces(app: &Rc<App>, pdf_words: &[String]) {
     let bar = app.pane().find.clone();
     let offset = |buffer: &gtk::TextBuffer, word: &str| {
@@ -481,6 +485,27 @@ async fn surfaces(app: &Rc<App>, pdf_words: &[String]) {
         super::git::xtest("key ctrl+f").await;
         println!("bench words diagram seeded query={:?}", bar.query_text());
     }
+    // A notebook's Ctrl+F takes the selection in an output while that has the keyboard.
+    app.open_path(NOTEBOOK);
+    let output = until("words", "output", 5000, || {
+        let page = app.active_notebook()?.page.child();
+        let output = find_widget(page.upcast_ref(), &|w| {
+            w.downcast_ref::<gtk::TextView>().is_some_and(|v| {
+                let b = v.buffer();
+                !v.is_editable() && b.text(&b.start_iter(), &b.end_iter(), false) == "kappa lambda"
+            })
+        });
+        output.and_downcast::<gtk::TextView>()
+    })
+    .await;
+    let Some(output) = output else {
+        return println!("bench words notebook no_output");
+    };
+    output.grab_focus();
+    let buffer = output.buffer();
+    buffer.select_range(&buffer.iter_at_offset(6), &buffer.iter_at_offset(12));
+    super::git::xtest("key ctrl+f").await;
+    println!("bench words notebook seeded query={:?}", bar.query_text());
 }
 
 /// The XTEST step that moves the pointer to `(x, y)` of `widget`.

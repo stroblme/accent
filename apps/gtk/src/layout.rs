@@ -536,7 +536,7 @@ impl App {
 
     /// What `pane` shows selected where its find bar searches no buffer, one line of it, as the
     /// query the bar opens with: a PDF's selection, a diagram's label being edited, a notebook
-    /// cell's or the rendered preview's.
+    /// cell's or output's, or the rendered preview's.
     pub fn selected_query(&self, pane: &Pane) -> Option<String> {
         if let Some(pdf) = self.pdf_of(pane) {
             // Only from the page: a find selects nothing there, so from the bar's own box the
@@ -547,7 +547,14 @@ impl App {
             return diagram.selected_query();
         }
         if let Some(nb) = self.notebook_of(pane) {
-            return nb.selected_query();
+            // An output's selection while it has the keyboard, as Search takes it, else the
+            // selected cell's.
+            let page = nb.page.child();
+            let focus = self.focused().filter(|focus| focus.is_ancestor(&page));
+            return match focus.and_then(|focus| crate::widgets::selected_text(&focus)) {
+                Some(text) => crate::widgets::find_query(&text),
+                None => nb.selected_query(),
+            };
         }
         // The window's preview is the pane's only while it presents it there, and what a find
         // over it left selected says nothing to the image or the graph the pane shows meanwhile.

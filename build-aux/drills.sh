@@ -367,12 +367,12 @@ drill_pdf_turned() {
 # line over an open bar; Ctrl+Shift+F takes a line to Search; the readout says it is searching
 # until the page has been, Match Whole Word ends a word where a buffer's `\b` does, a match is
 # marked a line of the font high, and with the bar put away F3 and Shift+F3 step on from the match
-# it left shown; the window draws a match and the
-# current one in the colours a note's editor paints them in, light and dark, and dims the current
-# one on a page left white under the dark theme. Then over a presented note a double click
-# selects a word of the preview and of a table cell, and Ctrl+F takes the preview's selection
-# rather than its hidden editor's and the cell's, which Ctrl+Shift+F takes too, and a diagram
-# label's being edited (DESIGN.md, PDF and Find bar).
+# it left shown; the window draws a match and the current one in the colours a note's editor
+# paints them in, light and dark, and dims the current one on a page left white under the dark
+# theme. Then over a presented note a double click selects a word of the preview and of a table
+# cell, and Ctrl+F takes the preview's selection rather than its hidden editor's and the cell's,
+# which Ctrl+Shift+F takes too, a diagram label's being edited and a notebook output's (DESIGN.md,
+# PDF and Find bar).
 drill_pdf_words() {
 	test -e "$pdfium" || { echo "SKIPPED the PDF words drill: no libpdfium"; return 0; }
 	launch 120 ACCENT_BENCH_PDF=words >"$dir/words"
@@ -395,7 +395,8 @@ drill_pdf_words() {
 		'bench words cell double selected=Some("psi")' \
 		'bench words cell seeded query="psi"' \
 		'bench words cell search Some("omega")' \
-		'bench words diagram seeded query="eta"'
+		'bench words diagram seeded query="eta"' \
+		'bench words notebook seeded query="lambda"'
 	# The page's own word rule is held. The note's double click beside it is GTK's and Pango's, whose
 	# word breaks differ between releases (Fedora 44 selects nothing on `a,b`), so it is only printed.
 	grep -qx 'bench words rule isn .* pdf="isn"' "$dir/words" &&
