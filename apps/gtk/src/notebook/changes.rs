@@ -86,7 +86,7 @@ impl NotebookTab {
             && let Some(editor) = view.editor()
             && view.kind == Kind::Markdown
         {
-            crate::editor::style_note(&editor.view, &editor.buffer, Syntax::Markdown);
+            crate::editor::style_note(&editor.view, &editor.buffer, Syntax::Markdown, false);
             self.sync_model();
             self.redeclare();
         }
@@ -217,7 +217,7 @@ impl NotebookTab {
             }
         }
         if view.kind == Kind::Markdown {
-            crate::editor::style_note(&editor.view, buffer, Syntax::Markdown);
+            crate::editor::style_note(&editor.view, buffer, Syntax::Markdown, false);
             self.sync_model();
             self.redeclare();
         }

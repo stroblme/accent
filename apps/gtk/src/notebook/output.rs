@@ -676,7 +676,7 @@ impl Outputs {
         view.set_editable(false);
         view.set_cursor_visible(false);
         view.add_css_class("notebook-output");
-        highlight::apply(&buffer, Syntax::Markdown);
+        highlight::apply(&buffer, Syntax::Markdown, false);
         highlight::restyle(&buffer, &view);
         self.put(&view);
         let page = self.render_page(&view, text);

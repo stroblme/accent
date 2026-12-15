@@ -1,15 +1,23 @@
 //! Editor styling: core `Span`s and CSV `Cell`s (byte ranges) -> `gtk::TextTag`s on the buffer.
 
+use crate::codeblocks::{self, BUDGET};
 use crate::theme;
 use accent_core::csv;
 use accent_core::markdown::{self, Span, Style};
 use accent_core::note::Syntax;
 use gtk::prelude::*;
-use gtk::{gdk, pango};
+use gtk::{gdk, glib, pango};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Instant;
+
+/// How many characters either side of the caret a pass after an edit brings the tags up to date
+/// over at once, a few screens: the rest follow in idle time ([`later`]).
+const NEAR: i32 = 32 * 1024;
+/// How many characters a turn of [`later`] brings up to date at a time, until [`BUDGET`] is spent.
+const CHUNK: i32 = 16 * 1024;
 
 /// Translate analysis byte offsets to TextBuffer character offsets.
 ///
@@ -289,7 +297,17 @@ pub fn restyle(buffer: &sourceview5::Buffer, view: &sourceview5::View) {
 /// Shared results avoid duplicate parsing and coordinate conversion for link consumers.
 /// Only changed ranges are tagged to avoid full relayout. Existing buffer tags remain the
 /// source of truth after edits, reloads and Undo; theme changes restyle tags without a pass.
-pub fn apply(buffer: &sourceview5::Buffer, syntax: Syntax) -> (markdown::Analysis, Offsets) {
+/// After an edit (`edited`), whose buffer holds the last pass's tags, they are brought up to date
+/// [`NEAR`] the caret now and elsewhere in idle time, except a fence's, whose few runs a line's
+/// wrap and the sticky title read. A first pass, of a note opened or put back, whose caret may
+/// not yet be where the reader looks, tags it all at once.
+pub fn apply(
+    buffer: &sourceview5::Buffer,
+    syntax: Syntax,
+    edited: bool,
+) -> (markdown::Analysis, Offsets) {
+    #[cfg(feature = "bench")]
+    let started = Instant::now();
     let (start, end) = buffer.bounds();
     let text = buffer.text(&start, &end, true);
     let analysis = syntax.analyze(&text);
@@ -310,20 +328,189 @@ pub fn apply(buffer: &sourceview5::Buffer, syntax: Syntax) -> (markdown::Analysi
         wanted.entry(NO_SPELL).or_default().push(range);
     }
     let table = buffer.tag_table();
-    let (names, tags): (Vec<&str>, Vec<gtk::TextTag>) = TAG_NAMES
-        .iter()
-        .filter_map(|&name| Some((name, table.lookup(name)?)))
-        .unzip();
-    let have = runs_of(buffer, &tags);
-    for ((name, tag), have) in names.into_iter().zip(&tags).zip(have) {
-        sync_runs(buffer, tag, &have, wanted.remove(name).unwrap_or_default());
+    let tags: Vec<(gtk::TextTag, Vec<Range<i32>>)> = (TAG_NAMES.iter())
+        .filter_map(|&name| Some((table.lookup(name)?, wanted.remove(name).unwrap_or_default())))
+        .map(|(tag, want)| (tag, merged(want)))
+        .collect();
+    if edited
+        && let Some(fence) = table.lookup(CODEBLOCK)
+        && let Some((_, want)) = tags.iter().find(|(tag, _)| *tag == fence)
+    {
+        sync_runs(buffer, &fence, &runs(buffer, &fence), want.clone());
     }
     let blocks = match analysis.spans.iter().any(|s| s.style == Style::CodeBlock) {
         true => syntax.code_blocks(&text),
         false => Vec::new(),
     };
-    crate::codeblocks::apply(buffer, &text, &offsets, &blocks);
+    let code = codeblocks::wanted(buffer, &text, &offsets, &blocks);
+    let (caret, total) = (
+        buffer.iter_at_mark(&buffer.get_insert()).offset(),
+        buffer.char_count(),
+    );
+    let near = match edited {
+        true => (caret - NEAR).max(0)..(caret + NEAR).min(total),
+        false => 0..total,
+    };
+    let rest = Rest {
+        left: chunks(&near, total),
+        tags,
+        code: code.tags,
+        keep: code.keep,
+        blocks: code.later,
+    };
+    rest.sync(buffer, near);
+    later(buffer, rest);
+    #[cfg(feature = "bench")]
+    WORST_PASS.set(
+        WORST_PASS
+            .get()
+            .max(started.elapsed().as_secs_f64() * 1000.0),
+    );
     (analysis, offsets)
+}
+
+/// What a pass leaves to idle time: the ranges still to bring up to date, the next last, the tags
+/// it wants there, the note's and the code's, where the code's stay as they are, and the blocks of
+/// code still to highlight and colour ([`codeblocks::turn`]).
+struct Rest {
+    left: Vec<Range<i32>>,
+    tags: Vec<(gtk::TextTag, Vec<Range<i32>>)>,
+    code: Vec<(gtk::TextTag, Vec<Range<i32>>)>,
+    keep: Vec<Range<i32>>,
+    blocks: Vec<codeblocks::Block>,
+}
+
+impl Rest {
+    /// Bring the note's tags and the code's up to date over `range`, the code's where a block left
+    /// to idle time is aside.
+    fn sync(&self, buffer: &sourceview5::Buffer, range: Range<i32>) {
+        sync_in(buffer, &self.tags, &[], range.clone());
+        sync_in(buffer, &self.code, &self.keep, range);
+    }
+}
+
+/// The text of `total` characters outside `near`, cut in [`CHUNK`]s, the nearest it last.
+fn chunks(near: &Range<i32>, total: i32) -> Vec<Range<i32>> {
+    let (mut out, mut below, mut above) = (Vec::new(), near.end, near.start);
+    while below < total || above > 0 {
+        if below < total {
+            out.push(below..(below + CHUNK).min(total));
+            below += CHUNK;
+        }
+        if above > 0 {
+            out.push((above - CHUNK).max(0)..above);
+            above -= CHUNK;
+        }
+    }
+    out.reverse();
+    out
+}
+
+/// A buffer's idle job: what its last pass left, and whether the buffer has changed since, which
+/// moves all that pass found.
+struct Job {
+    rest: RefCell<Rest>,
+    moved: Cell<bool>,
+}
+
+thread_local! {
+    /// Each buffer's idle job, by the buffer's address.
+    static JOBS: RefCell<HashMap<usize, Rc<Job>>> = RefCell::default();
+}
+
+#[cfg(feature = "bench")]
+thread_local! {
+    /// The longest pass and the longest turn of an idle job so far, in ms, for
+    /// `ACCENT_BENCH_STYLE=blocks:`.
+    static WORST_PASS: Cell<f64> = const { Cell::new(0.0) };
+    static WORST_TURN: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// The longest pass since the last call, in ms.
+#[cfg(feature = "bench")]
+pub fn take_worst_pass() -> f64 {
+    WORST_PASS.take()
+}
+
+/// The longest turn of an idle job since the last call, in ms.
+#[cfg(feature = "bench")]
+pub fn take_worst_turn() -> f64 {
+    WORST_TURN.take()
+}
+
+/// Whether a pass has left `buffer` anything to do in idle time, for `ACCENT_BENCH_STYLE=blocks:`.
+#[cfg(feature = "bench")]
+pub fn busy(buffer: &sourceview5::Buffer) -> bool {
+    JOBS.with_borrow(|jobs| jobs.contains_key(&(buffer.as_ptr() as usize)))
+}
+
+/// Hand `rest` to `buffer`'s idle job, which brings its ranges up to date and then highlights
+/// and colours its blocks, [`BUDGET`] a turn: one job a buffer, whose rest every later pass
+/// replaces with its own. After an edit, which moves the places the pass found, the ranges are
+/// dropped and the blocks only highlighted, until the pass the edit brings hands the job its own.
+fn later(buffer: &sourceview5::Buffer, rest: Rest) {
+    let address = buffer.as_ptr() as usize;
+    if let Some(job) = JOBS.with_borrow(|jobs| jobs.get(&address).cloned()) {
+        job.rest.replace(rest);
+        job.moved.set(false);
+        return;
+    }
+    if rest.left.is_empty() && rest.blocks.is_empty() {
+        return;
+    }
+    let job = Rc::new(Job {
+        rest: RefCell::new(rest),
+        moved: Cell::new(false),
+    });
+    JOBS.with_borrow_mut(|jobs| jobs.insert(address, job.clone()));
+    // Told ahead of the edit: `changed` comes after a pass run in its own emission, a short
+    // note's, which would then be taken for moved with no pass to follow it.
+    let (inserted, deleted) = (job.clone(), job.clone());
+    let mut edited = Some([
+        buffer.connect_insert_text(move |_, _, _| inserted.moved.set(true)),
+        buffer.connect_delete_range(move |_, _, _| deleted.moved.set(true)),
+    ]);
+    let buffer = buffer.downgrade();
+    glib::idle_add_local(move || {
+        let started = Instant::now();
+        let alive = buffer.upgrade();
+        let more = alive
+            .as_ref()
+            .is_some_and(|buffer| job.turn(buffer, started + BUDGET));
+        #[cfg(feature = "bench")]
+        WORST_TURN.set(
+            WORST_TURN
+                .get()
+                .max(started.elapsed().as_secs_f64() * 1000.0),
+        );
+        if more {
+            return glib::ControlFlow::Continue;
+        }
+        JOBS.with_borrow_mut(|jobs| jobs.remove(&address));
+        if let (Some(buffer), Some(edited)) = (alive, edited.take()) {
+            edited.into_iter().for_each(|id| buffer.disconnect(id));
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+impl Job {
+    /// Bring a [`CHUNK`] after another up to date until `until`, then highlight and colour the
+    /// blocks: whether anything is left.
+    fn turn(&self, buffer: &sourceview5::Buffer, until: Instant) -> bool {
+        let moved = self.moved.get();
+        let rest = &mut *self.rest.borrow_mut();
+        if moved {
+            rest.left.clear();
+        }
+        while Instant::now() < until
+            && let Some(range) = rest.left.pop()
+        {
+            rest.sync(buffer, range);
+        }
+        let blocks = codeblocks::turn(buffer, &mut rest.blocks, moved, until);
+        blocks || !rest.left.is_empty()
+    }
 }
 
 /// Apply `tag` only where current ranges differ from `want`.
@@ -332,12 +519,44 @@ pub fn sync_tag(buffer: &sourceview5::Buffer, tag: &gtk::TextTag, want: Vec<Rang
     sync_runs(buffer, tag, &runs(buffer, tag), want);
 }
 
-/// [`sync_tag`] for several tags, where each lies now read in one walk over the buffer.
-pub fn sync_tags(buffer: &sourceview5::Buffer, wanted: Vec<(gtk::TextTag, Vec<Range<i32>>)>) {
-    let tags: Vec<gtk::TextTag> = wanted.iter().map(|(tag, _)| tag.clone()).collect();
-    for ((tag, want), have) in wanted.into_iter().zip(runs_of(buffer, &tags)) {
-        sync_runs(buffer, &tag, &have, want);
+/// Bring each of `tags` to the ranges it wants, sorted and apart as [`merged`] leaves them, over
+/// `range`, but for where `keep` leaves it as it is: where each lies there read in one walk.
+pub fn sync_in(
+    buffer: &sourceview5::Buffer,
+    tags: &[(gtk::TextTag, Vec<Range<i32>>)],
+    keep: &[Range<i32>],
+    range: Range<i32>,
+) {
+    if range.is_empty() || tags.is_empty() {
+        return;
     }
+    let only: Vec<gtk::TextTag> = tags.iter().map(|(tag, _)| tag.clone()).collect();
+    for ((tag, want), have) in tags.iter().zip(runs_of(buffer, &only, &range)) {
+        let at = |range: &Range<i32>| {
+            (
+                buffer.iter_at_offset(range.start),
+                buffer.iter_at_offset(range.end),
+            )
+        };
+        let (want, have) = (within(want, &range), minus(&have, keep));
+        for range in minus(&have, &want) {
+            let (s, e) = at(&range);
+            buffer.remove_tag(tag, &s, &e);
+        }
+        for range in minus(&want, &have) {
+            let (s, e) = at(&range);
+            buffer.apply_tag(tag, &s, &e);
+        }
+    }
+}
+
+/// The parts of `ranges`, sorted and apart, that lie within `range`.
+fn within(ranges: &[Range<i32>], range: &Range<i32>) -> Vec<Range<i32>> {
+    let first = ranges.partition_point(|r| r.end <= range.start);
+    (ranges[first..].iter())
+        .take_while(|r| r.start < range.end)
+        .map(|r| r.start.max(range.start)..r.end.min(range.end))
+        .collect()
 }
 
 /// [`sync_tag`], told where `tag` lies now.
@@ -397,13 +616,24 @@ pub fn runs(buffer: &sourceview5::Buffer, tag: &gtk::TextTag) -> Vec<Range<i32>>
     out
 }
 
-/// Read [`runs`] for every tag in one toggle walk, avoiding repeated scans of markup-dense text.
-fn runs_of(buffer: &sourceview5::Buffer, tags: &[gtk::TextTag]) -> Vec<Vec<Range<i32>>> {
+/// Read [`runs`] for every one of `tags` within `range` in one toggle walk, avoiding repeated scans
+/// of markup-dense text.
+fn runs_of(
+    buffer: &sourceview5::Buffer,
+    tags: &[gtk::TextTag],
+    range: &Range<i32>,
+) -> Vec<Vec<Range<i32>>> {
     let index = |tag: &gtk::TextTag| tags.iter().position(|t| t == tag);
     let mut out = vec![Vec::new(); tags.len()];
     let mut open = vec![None; tags.len()];
-    let mut at = buffer.start_iter();
-    loop {
+    let mut at = buffer.iter_at_offset(range.start);
+    // What is on where the range starts, whether it starts there or before.
+    for tag in at.tags() {
+        if let Some(i) = index(&tag) {
+            open[i] = Some(range.start);
+        }
+    }
+    while at.forward_to_tag_toggle(None::<&gtk::TextTag>) && at.offset() < range.end {
         let offset = at.offset();
         for tag in at.toggled_tags(false) {
             if let Some(i) = index(&tag)
@@ -417,14 +647,12 @@ fn runs_of(buffer: &sourceview5::Buffer, tags: &[gtk::TextTag]) -> Vec<Vec<Range
                 open[i] = Some(offset);
             }
         }
-        if !at.forward_to_tag_toggle(None::<&gtk::TextTag>) {
-            break;
-        }
     }
-    // What runs to the end of the text, where the walk has stopped.
+    // What runs on past the range, or to the end of the text, where the walk has stopped.
+    let end = at.offset().min(range.end);
     for (runs, start) in out.iter_mut().zip(open) {
         if let Some(start) = start {
-            runs.push(start..at.offset());
+            runs.push(start..end);
         }
     }
     out

@@ -6,8 +6,8 @@ use super::*;
 
 /// `ACCENT_BENCH_STYLE=blocks:<rel>` opens `rel`, a note with many blocks of code (the generated
 /// vault's 1 MB note), and prints the main loop's worst stall and busy time while it opens, to its
-/// first styling pass, and after it until every block is coloured, with the longest turn of the
-/// idle job that highlights them (`turn_ms=`). The same follows, each with the code tags that lie
+/// first styling pass, and after it until every block is coloured, with the longest styling pass
+/// (`pass_ms=`) and the longest turn of the idle job it leaves (`turn_ms=`). The same follows, each with the code tags that lie
 /// anywhere other than where a fresh pass puts them and the note's own (`code_mismatch=`,
 /// `style_mismatch=`), after a line typed into a block in the middle, after Undo, after every
 /// block's code changed and a line typed above them all while they are highlighted again (the code
@@ -42,9 +42,10 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
             .map(|b| b.code.iter().map(|r| &text[r.clone()]).collect())
             .collect();
         println!(
-            "bench blocks open ms={:.0} held_ms={held:.0} busy_ms={busy:.0} turn_ms={:.0} chars={} blocks={} distinct={}",
+            "bench blocks open ms={:.0} held_ms={held:.0} busy_ms={busy:.0} pass_ms={:.0} turn_ms={:.0} chars={} blocks={} distinct={}",
             ms_since(t),
-            crate::codeblocks::take_worst_turn(),
+            crate::highlight::take_worst_pass(),
+            crate::highlight::take_worst_turn(),
             tab.buffer.char_count(),
             blocks.len(),
             distinct.len()
@@ -52,8 +53,9 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
         let line = |case: &str, (ms, held, busy): (f64, f64, f64), extra: &str| {
             let code = crate::codeblocks::mismatches(&tab.buffer, syntax);
             println!(
-                "bench blocks {case} ms={ms:.0} held_ms={held:.0} busy_ms={busy:.0} turn_ms={:.0}{extra} code_mismatch={code} style_mismatch={:?}",
-                crate::codeblocks::take_worst_turn(),
+                "bench blocks {case} ms={ms:.0} held_ms={held:.0} busy_ms={busy:.0} pass_ms={:.0} turn_ms={:.0}{extra} code_mismatch={code} style_mismatch={:?}",
+                crate::highlight::take_worst_pass(),
+                crate::highlight::take_worst_turn(),
                 crate::highlight::mismatches(&tab.buffer)
             );
         };
@@ -81,12 +83,12 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
         // edit's own pass, 150 ms on, no code tag may lie outside a block (`stray=`), and the job
         // has to have turned meanwhile (`turned_ms=`) for that to say anything.
         tab.set_text(&changed(&text, "changed", ""));
-        crate::codeblocks::take_worst_turn();
+        crate::highlight::take_worst_turn();
         let t = Instant::now();
-        while crate::codeblocks::take_worst_turn() == 0.0 && t.elapsed() < Duration::from_secs(30) {
+        while crate::highlight::take_worst_turn() == 0.0 && t.elapsed() < Duration::from_secs(30) {
             glib::timeout_future(Duration::from_millis(1)).await;
         }
-        let busy_at_edit = crate::codeblocks::busy(&tab.buffer);
+        let busy_at_edit = crate::highlight::busy(&tab.buffer);
         let mut iter = tab.buffer.start_iter();
         tab.buffer.begin_user_action();
         tab.buffer.insert(&mut iter, "Typed above.\n\n");
@@ -96,7 +98,7 @@ pub(super) fn bench_blocks(app: &Rc<App>, rel: &str) {
         while t.elapsed() < Duration::from_millis(140) {
             glib::timeout_future(Duration::from_millis(5)).await;
             stray = stray.max(crate::codeblocks::stray(&tab.buffer, syntax));
-            turned = turned.max(crate::codeblocks::take_worst_turn());
+            turned = turned.max(crate::highlight::take_worst_turn());
         }
         let measured = settled(&tab, || {}, true).await;
         line(
@@ -130,7 +132,7 @@ async fn settled(tab: &Rc<Tab>, act: impl FnOnce(), debounced: bool) -> (f64, f6
     if debounced {
         glib::timeout_future(Duration::from_millis(400)).await;
     }
-    while crate::codeblocks::busy(&tab.buffer) && t.elapsed() < Duration::from_secs(60) {
+    while crate::highlight::busy(&tab.buffer) && t.elapsed() < Duration::from_secs(60) {
         glib::timeout_future(Duration::from_millis(2)).await;
     }
     let ms = ms_since(t);

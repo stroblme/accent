@@ -538,7 +538,7 @@ async fn bench_code_blocks(buffer: &gtk::TextBuffer) {
         return;
     };
     source.set_text("```python\ndef f():\n    return 1\n```\n```\ndef g():\n```");
-    crate::highlight::apply(source, Syntax::Markdown);
+    crate::highlight::apply(source, Syntax::Markdown, false);
     let code = sourceview5::Buffer::with_language(&python);
     code.set_text("def f():");
     let colour = |buffer: &sourceview5::Buffer, line: i32| {
@@ -879,7 +879,7 @@ async fn bench_lines(view: &multicaret::View) {
     if let Some(source) = buffer.downcast_ref::<sourceview5::Buffer>() {
         crate::highlight::install_tags(source);
         source.set_text("---\na: b\n---\n\n```\nx\n\n```\n    y\nz");
-        crate::highlight::apply(source, Syntax::Markdown);
+        crate::highlight::apply(source, Syntax::Markdown, false);
     }
     buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
     editor::toggle_task(view.upcast_ref(), Syntax::Markdown);

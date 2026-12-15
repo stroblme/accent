@@ -168,7 +168,7 @@ pub fn overlay_view(
 pub fn style_companion(flavour: Flavour, buffer: &sourceview5::Buffer, view: &sourceview5::View) {
     match flavour {
         Flavour::Note(syntax) => {
-            wrap::refence(view, || highlight::apply(buffer, syntax));
+            wrap::refence(view, || highlight::apply(buffer, syntax, false));
         }
         Flavour::Csv(delim) => highlight::apply_csv(buffer, delim),
         Flavour::Code => {}

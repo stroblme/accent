@@ -1273,23 +1273,24 @@ impl Tab {
     /// Read buffer text once to refresh styling and Ctrl-hover links. Notify
     /// the preview, whose own debounce defers rerendering across keystrokes.
     fn reanalyse(self: &Rc<Self>) {
-        self.analyse_text();
+        self.analyse_text(true);
         self.on_edited.emit(self);
     }
 
     /// Refresh all text-derived state, including change bars, after whole
     /// replacements such as reloads or templates.
     fn analyse(&self) {
-        self.analyse_text();
+        self.analyse_text(false);
         self.update_marks();
     }
 
-    /// Apply immediate note styling and link updates within the typing budget.
+    /// Apply immediate note styling and link updates within the typing budget, after an edit
+    /// (`edited`) the tags far from the caret in idle time.
     /// Code uses language-scheme highlighting and needs no corresponding pass.
-    fn analyse_text(&self) {
+    fn analyse_text(&self, edited: bool) {
         match self.flavour() {
             Flavour::Note(syntax) => {
-                let (analysis, offsets) = style_note(&self.view, &self.buffer, syntax);
+                let (analysis, offsets) = style_note(&self.view, &self.buffer, syntax, edited);
                 *self.links.borrow_mut() = analysis
                     .links
                     .into_iter()

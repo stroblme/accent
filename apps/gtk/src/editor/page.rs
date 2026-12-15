@@ -342,14 +342,16 @@ pub(crate) fn refont(view: &impl IsA<gtk::Widget>) {
     }
 }
 
-/// Style a note's text, a tab's or a notebook markdown cell's: the note's tags, and the wrap of
-/// the lines a fence took in or let go.
+/// Style a note's text, a tab's or a notebook markdown cell's: the note's tags, the far ones in
+/// idle time after an edit (`edited`, [`highlight::apply`]), and the wrap of the lines a fence
+/// took in or let go.
 pub(crate) fn style_note(
     view: &sourceview5::View,
     buffer: &sourceview5::Buffer,
     syntax: Syntax,
+    edited: bool,
 ) -> (accent_core::markdown::Analysis, highlight::Offsets) {
-    wrap::refence(view, || highlight::apply(buffer, syntax))
+    wrap::refence(view, || highlight::apply(buffer, syntax, edited))
 }
 
 /// A note's tags in the theme's colours, and its heading markers hung outside the text's left

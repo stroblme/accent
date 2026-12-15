@@ -415,7 +415,7 @@ impl CellView {
         let occurrence = crate::editor::occurrence_tag(&buffer);
         let _ = self.paste_link.set(crate::editor::interact(&view, flavour));
         if flavour.is_note() {
-            crate::editor::style_note(&view, &buffer, Syntax::Markdown);
+            crate::editor::style_note(&view, &buffer, Syntax::Markdown, false);
             // The tags' colours, and the markers' widths, are read off the view's own font and
             // colour, which it has once it is realised: in the column, under the notebook's font
             // rule, which GTK has yet to hand its Pango context (`editor::refont`). Measured in the
