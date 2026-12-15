@@ -638,7 +638,9 @@ impl App {
                 self.statusbar.set_compiled(&rel, failed, files)
             }
             Event::Diagnostics { rel, items, stale } => {
-                if let Some(tab) = self.tab_for(&rel) {
+                // One sent before a document too long for its host was dropped is about no
+                // document now ([`lang::Document::drop_too_long`]).
+                if let Some(tab) = self.tab_for(&rel).filter(|t| !t.lang.doc.too_long()) {
                     tab.lang.doc.published(stale);
                     tab.set_diagnostics(items);
                     // The count lives in the status bar, which only speaks for the active tab.

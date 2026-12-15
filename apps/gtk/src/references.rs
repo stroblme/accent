@@ -181,7 +181,7 @@ impl App {
             {
                 return self.launch(&link.target);
             }
-            // One too long for its host's language layer said so as it opened.
+            // One too long for its host's language layer said so as it opened or grew so.
             if tab.lang.doc.too_long() {
                 return;
             }
@@ -204,6 +204,10 @@ impl App {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             lang::flush(tab.clone()).await;
+            // Dropped by that flush as too long for its host, which said so.
+            if tab.lang.doc.too_long() {
+                return;
+            }
             let found = vault.definition(&tab.language_key(), pos).await;
             tracing::debug!(
                 "definition for {} at {pos:?}: {found:?}",
@@ -240,6 +244,10 @@ impl App {
         }
         let doc = cell.document();
         let Some(vault) = doc.vault() else {
+            // Cells too long for the host's language layer said so as they opened or grew so.
+            if doc.too_long() {
+                return;
+            }
             return self.needs_vault("go to a definition");
         };
         // Said once per notebook, as a code tab says it once.
@@ -255,7 +263,8 @@ impl App {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             cell.clone().flush().await;
-            let Some(at) = cell.to_document(pos) else {
+            // Dropped by that flush as too long for its host, which said so.
+            let (Some(at), false) = (cell.to_document(pos), doc.too_long()) else {
                 return;
             };
             let found = vault.definition(&doc.key(), at).await;

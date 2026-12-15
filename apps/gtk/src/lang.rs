@@ -49,6 +49,9 @@ pub struct Hooks {
     /// An expression's value in the debugged program, for the hover: `None` unless it is paused
     /// and this is a file its debugger runs.
     pub evaluate: Evaluate,
+    /// The document was dropped as too long for its host ([`Document::drop_too_long`]): the
+    /// window says so.
+    pub on_too_long: Hook,
 }
 
 /// A document open on the vault's language layer, kept in step with the text it stands for: a
@@ -77,12 +80,24 @@ pub struct Document {
     waiting: RefCell<Option<Vec<oneshot::Sender<()>>>>,
     /// The "no language server" toast has been said for this document; it is not said again.
     toasted: Cell<bool>,
-    /// The file was too long for one request to its host as its tab opened, so it opened on no
-    /// language layer, which the tab said then ([`App::takes_language`](crate::App)).
+    /// The text was too long for one request to its host, as it opened or since, so it is on no
+    /// language layer, which its owner said then ([`drop_too_long`](Self::drop_too_long)).
     too_long: Cell<bool>,
     /// The language server the document waits on to open, by name, once that has taken
     /// [`SLOW_START`]; `None` before and once it answers or fails.
     starting: RefCell<Option<String>>,
+}
+
+/// What a [`Document::flush`] came to.
+#[derive(PartialEq)]
+pub enum Flushed {
+    /// The server holds the text as it is, or there was nobody to send it to.
+    Done,
+    /// The send failed: the edits are left for the next flush.
+    Failed,
+    /// The text was too long for the host, and the document is dropped
+    /// ([`Document::drop_too_long`]): its owner says so.
+    Dropped,
 }
 
 impl Document {
@@ -109,13 +124,23 @@ impl Document {
         !self.toasted.replace(true)
     }
 
-    /// Whether the file was too long for its host's language layer, said as its tab opened.
+    /// Whether the text was too long for its host's language layer, and said so.
     pub fn too_long(&self) -> bool {
         self.too_long.get()
     }
 
-    pub fn set_too_long(&self) {
+    /// Drop the document where `text` is past what one request to its host carries, on a remote
+    /// vault (`remote`), since a document goes there whole as it opens and after an edit the host
+    /// refused: closed there, answering nothing from then on, as one too long as its tab opened
+    /// (user decision 2026-11-28). Answers whether it did, which is once, for its owner to say so.
+    pub fn drop_too_long(&self, remote: bool, text: &str) -> bool {
+        if self.too_long.get() || !remote || accent_api::rpc::carries(text) {
+            return false;
+        }
         self.too_long.set(true);
+        self.support.take();
+        self.close();
+        true
     }
 
     /// The text changed: the server's copy is stale until the next [`flush`](Self::flush).
@@ -199,8 +224,9 @@ impl Document {
     /// document holds what was sent last whatever the edits were.
     ///
     /// Concurrent callers share one round trip. Failed changes leave the version unsent for
-    /// the next caller to retry, and answer `false`: what `text` answered is not the server's.
-    pub async fn flush(self: Rc<Self>, text: impl FnOnce() -> Option<String>) -> bool {
+    /// the next caller to retry, and answer [`Flushed::Failed`]: what `text` answered is not the
+    /// server's.
+    pub async fn flush(self: Rc<Self>, text: impl FnOnce() -> Option<String>) -> Flushed {
         // Looked at again once woken: another waiter may have started the next flush by then.
         loop {
             let woken = match self.waiting.borrow_mut().as_mut() {
@@ -215,16 +241,19 @@ impl Document {
             let _ = woken.await;
         }
         let Some(vault) = self.vault() else {
-            return true;
+            return Flushed::Done;
         };
         let wanted = self.version.get();
         if self.sent.get() >= wanted {
-            return true;
+            return Flushed::Done;
         }
         let (key, Some(text)) = (self.key(), text()) else {
             self.sent.set(wanted);
-            return true;
+            return Flushed::Done;
         };
+        if self.drop_too_long(vault.is_remote(), &text) {
+            return Flushed::Dropped;
+        }
         tracing::debug!("changed {key}, {} chars", text.chars().count());
         self.diagnosed.set(false);
         let flushing = Flushing::new(self.clone());
@@ -233,11 +262,11 @@ impl Document {
         match sent {
             Ok(()) => {
                 self.sent.set(self.sent.get().max(wanted));
-                true
+                Flushed::Done
             }
             Err(e) => {
                 tracing::debug!("changing {key}: {e:#}");
-                false
+                Flushed::Failed
             }
         }
     }
@@ -668,6 +697,10 @@ pub fn retarget(tab: &Rc<Tab>, old_rel: &str) {
     let Some(vault) = tab.lang.vault() else {
         return;
     };
+    // The old path is closed as it is dropped.
+    if tab.lang.doc.drop_too_long(vault.is_remote(), &tab.text()) {
+        return dropped(tab);
+    }
     let old = old_rel.to_string();
     let opening = open(tab, vault.clone());
     let weak = Rc::downgrade(tab);
@@ -727,7 +760,21 @@ pub fn resync(tab: &Rc<Tab>) {
 /// Flush pending edits before positional requests so answers refer to current text: see
 /// [`Document::flush`].
 pub async fn flush(tab: Rc<Tab>) {
-    tab.lang.doc.clone().flush(|| Some(tab.text())).await;
+    if tab.lang.doc.clone().flush(|| Some(tab.text())).await == Flushed::Dropped {
+        dropped(&tab);
+    }
+}
+
+/// The tab's document was dropped as too long for its host: what its server said goes with it,
+/// the window says why, and the tab is outlined as one with no vault is.
+fn dropped(tab: &Rc<Tab>) {
+    tab.set_diagnostics(Vec::new());
+    show_symbols(tab, Vec::new());
+    if let Some(hooks) = tab.lang.hooks() {
+        (hooks.on_support)(tab);
+        (hooks.on_too_long)(tab);
+    }
+    restart(tab, Duration::ZERO);
 }
 
 /// RAII in-flight flush marker that wakes waiters on completion or cancellation.
@@ -1202,6 +1249,24 @@ mod tests {
         assert!(state.above_outline(0));
         assert!(!state.above_outline(3), "on the first one");
         assert!(!state.above_outline(7), "between the two");
+    }
+
+    /// A remote vault's document is dropped once its text is past what one request to the host
+    /// carries, whether as it opens or as it grows, and its owner told so the once; a local
+    /// vault's never is.
+    #[test]
+    fn a_text_past_one_request_drops_its_remote_document_once() {
+        let doc = Document::default();
+        // Six bytes a character as JSON, so past the line in about 11 MB.
+        let long = "\u{1}".repeat(accent_api::rpc::MAX_LINE / 6);
+        assert!(
+            !doc.drop_too_long(false, &long),
+            "a local vault takes any text"
+        );
+        assert!(!doc.drop_too_long(true, "short"));
+        assert!(doc.drop_too_long(true, &long), "past the line");
+        assert!(doc.too_long() && doc.vault().is_none() && doc.support().is_none());
+        assert!(!doc.drop_too_long(true, &format!("{long}x")), "said once");
     }
 
     /// Every kind names a file that is actually in the GResource directory: a missing icon is a

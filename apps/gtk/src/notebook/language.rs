@@ -37,6 +37,7 @@ pub(super) struct State {
     refresh: RefCell<Option<glib::JoinHandle<()>>>,
     on_follow: TabHook,
     on_starting: TabHook,
+    on_too_long: TabHook,
     /// The Ghost Text preference, which the markdown cells follow as a note does.
     ghost: Cell<bool>,
 }
@@ -294,15 +295,19 @@ impl NotebookTab {
         }
     }
 
-    /// Open the cells of `kind` as they stand on `vault`, once `closing` is closed there.
+    /// Open the cells of `kind` as they stand on `vault`, once `closing` is closed there, unless
+    /// they are too long for its host, which closes `closing` all the same.
     fn open_layer(self: &Rc<Self>, kind: Kind, vault: Arc<Vault>, closing: Option<String>) {
         let (Some(language), Some(key)) = (self.layer_language(kind), self.layer_key(kind)) else {
             return;
         };
         let program = self.text_of(kind);
+        let layer = self.lang.layer(kind);
+        if layer.doc.drop_too_long(vault.is_remote(), &program.text) {
+            return self.dropped(kind);
+        }
         let text = program.text.clone();
         let opened = text.clone();
-        let layer = self.lang.layer(kind);
         layer.sent.replace(Sent {
             program,
             arrived: false,
@@ -431,7 +436,7 @@ impl NotebookTab {
     async fn flush_layer(self: Rc<Self>, kind: Kind) {
         let doc = self.lang.layer(kind).doc.clone();
         let handed = RefCell::new(None);
-        let sent = doc
+        let flushed = doc
             .flush(|| {
                 let program = self.text_of(kind);
                 let text = self.lang.layer(kind).sent.borrow_mut().next(program);
@@ -439,8 +444,31 @@ impl NotebookTab {
                 text
             })
             .await;
-        if let (true, Some(text)) = (sent, handed.take()) {
-            self.lang.layer(kind).sent.borrow_mut().arrived(&text);
+        match (flushed, handed.take()) {
+            (lang::Flushed::Done, Some(text)) => {
+                self.lang.layer(kind).sent.borrow_mut().arrived(&text);
+            }
+            (lang::Flushed::Dropped, _) => self.dropped(kind),
+            _ => {}
+        }
+    }
+
+    /// The cells of `kind` were dropped from the language layer as too long for its host: what
+    /// its server said of them goes with it, and the window says why, once for the notebook.
+    fn dropped(self: &Rc<Self>, kind: Kind) {
+        let layer = self.lang.layer(kind);
+        layer.waiting.borrow_mut().clear();
+        for cell in self.lang.editors.borrow().values() {
+            if cell.kind == kind {
+                cell.painted.set(Vec::new());
+            }
+        }
+        let other = match kind {
+            Kind::Markdown => &self.lang.code,
+            _ => &self.lang.prose,
+        };
+        if !other.doc.too_long() {
+            self.lang.on_too_long.emit(self);
         }
     }
 
@@ -762,6 +790,12 @@ impl NotebookTab {
     /// [`lang::Document::starting`].
     pub fn connect_starting(&self, f: impl Fn(&Rc<NotebookTab>) + 'static) {
         self.lang.on_starting.set(Rc::new(f));
+    }
+
+    /// Called once when the cells of either kind are too long for the host's language layer:
+    /// see [`lang::Document::drop_too_long`].
+    pub fn connect_too_long(&self, f: impl Fn(&Rc<NotebookTab>) + 'static) {
+        self.lang.on_too_long.set(Rc::new(f));
     }
 }
 

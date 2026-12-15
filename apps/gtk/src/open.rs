@@ -1316,19 +1316,23 @@ impl App {
     }
 
     /// Whether `vault`'s language layer takes `tab`'s text: on a remote vault, one a single
-    /// request carries to the host ([`accent_api::rpc::carries`]), since a document goes whole as
-    /// it opens and after an edit the host refused. One past that opens on none, as a file outside
-    /// every vault, and the tab says so once (user decision 2026-11-28).
+    /// request carries to the host ([`lang::Document::drop_too_long`]). One past that opens on
+    /// none, as a file outside every vault, and the tab says so once (user decision 2026-11-28).
     fn takes_language(&self, tab: &Tab, vault: &Vault) -> bool {
-        if !vault.is_remote() || accent_api::rpc::carries(&tab.text()) {
+        if !tab.lang.doc.drop_too_long(vault.is_remote(), &tab.text()) {
             return true;
         }
-        tab.lang.doc.set_too_long();
+        self.say_too_long(&tab.rel());
+        false
+    }
+
+    /// Say that the file at `rel`, a tab's or a notebook's, has no language server for being too
+    /// long for one request to its host, as it opens or once it grows so.
+    pub(crate) fn say_too_long(&self, rel: &str) {
         self.toast(&format!(
             "No language server for {} (too long to send to its host in one request)",
-            doc::file_name(&tab.rel())
+            doc::file_name(rel)
         ));
-        false
     }
 
     pub(crate) fn mark_loose(&self, page: &adw::TabPage, key: &str) {
@@ -1519,6 +1523,17 @@ impl App {
                             return None;
                         }
                         app.debug_evaluate(expression, Context::Hover)
+                    }
+                )),
+                on_too_long: Rc::new(glib::clone!(
+                    #[weak(rename_to = app)]
+                    self,
+                    move |tab: &Rc<Tab>| {
+                        app.say_too_long(&tab.rel());
+                        // Its diagnostics went with it, and their count is the status bar's.
+                        if app.is_active(tab) {
+                            app.sync_status();
+                        }
                     }
                 )),
             },

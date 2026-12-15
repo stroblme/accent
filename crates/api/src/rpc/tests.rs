@@ -618,6 +618,7 @@ fn a_text_is_cut_into_parts_that_each_fit_as_json() {
     // One request carries a text the save sends whole, and no other.
     assert!(carries("abc") && carries(&"\"".repeat(PART / 2)));
     assert!(!carries(&"\"".repeat(PART / 2 + 1)));
+    assert!(carries(&"\u{1}".repeat(PART / 6)) && !carries(&"\u{1}".repeat(PART / 6 + 1)));
 }
 
 /// How long a call whose line is about [`MAX_LINE`] long waits on a quiet host. A debug build

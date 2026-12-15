@@ -40,7 +40,7 @@ impl App {
         };
         let doc = editor.document();
         let Some(vault) = doc.vault() else {
-            // One too long for its host's language layer said so as it opened.
+            // One too long for its host's language layer said so as it opened or grew so.
             if doc.too_long() {
                 return;
             }

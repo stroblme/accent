@@ -179,6 +179,15 @@ fn parts(text: &str, most: usize) -> Vec<&str> {
 /// Whether `text` crosses to a host whole in one request, a document's text or a save's: no more
 /// than [`PART`] bytes as a JSON string, as a save that needs no parts.
 pub fn carries(text: &str) -> bool {
+    // A character takes no fewer bytes as JSON than its own, and at most six for each of them:
+    // the window asks on every edit it sends a remote vault's host, and the walk below took
+    // 2.3 ms a mebibyte, twice what reading the text out of its buffer took (2026-12-15).
+    if text.len() <= PART / 6 {
+        return true;
+    }
+    if text.len() > PART {
+        return false;
+    }
     let mut len = 0;
     text.chars().all(|c| {
         len += escaped(c);

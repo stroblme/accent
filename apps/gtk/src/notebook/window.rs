@@ -142,6 +142,12 @@ impl App {
                 app.sync_status();
             }
         }));
+        tab.connect_too_long(on(|app, tab| {
+            app.say_too_long(&tab.key());
+            if app.is_active_notebook(tab) {
+                app.sync_status();
+            }
+        }));
         tab.connect_follow(on(|app, _| app.go_to_definition()));
         // A run's `[*]` coming and going shows in the notebook's preview tab too.
         let (weak, page) = (Rc::downgrade(self), tab.page.downgrade());
