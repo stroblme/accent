@@ -75,6 +75,8 @@ pub enum Reply {
         page: usize,
         hits: Vec<Vec<accent_core::pdf::Rect>>,
     },
+    /// The search identified by `query` has looked at every page.
+    Searched(u64),
     /// The file was read: these are its page sizes. The first one arrives when the document is
     /// opened, which is why a tab can be on screen before anything is known about it.
     Reloaded(Vec<(f32, f32)>),

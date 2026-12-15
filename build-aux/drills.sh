@@ -364,7 +364,8 @@ drill_pdf_turned() {
 # triple click selects the line and a fourth press starts over, as GTK's text view does, and a
 # double click takes what a note's does on `isn't`, `a,b` and `beta_gamma`; Ctrl+F takes a word
 # double-clicked, leaves the query alone over two lines and over one typed in the bar, and takes a
-# line over an open bar; Ctrl+Shift+F takes a line to Search; the window draws a match and the
+# line over an open bar; Ctrl+Shift+F takes a line to Search; the readout says it is searching
+# until the page has been; the window draws a match and the
 # current one in the colours a note's editor paints them in, light and dark, and dims the current
 # one on a page left white under the dark theme. Then over a presented note a double click
 # selects a word of the preview and of a table cell, and Ctrl+F takes the preview's selection
@@ -384,6 +385,7 @@ drill_pdf_words() {
 		'bench words find typed query="beta"' \
 		'bench words escape open=false on_page=true' \
 		'bench words search seeded "second line here"' \
+		'bench words searching first="Searching…" then="No results"' \
 		'bench words preview double selected=Some("gamma")' \
 		'bench words preview seeded query="gamma"' \
 		'bench words cell double selected=Some("psi")' \

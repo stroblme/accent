@@ -321,6 +321,10 @@ fn render_loop(
                         }
                         walked += 1;
                     }
+                    // Not when pushed aside above: it comes back to finish.
+                    if walked >= pages {
+                        send(view, Reply::Searched(query));
+                    }
                 }
                 Request::Ink {
                     page,

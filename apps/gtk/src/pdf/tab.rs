@@ -224,6 +224,9 @@ pub struct PdfTab {
     pub(super) searched: RefCell<(String, Options)>,
     pub(super) matches: RefCell<Vec<(usize, pdf::Rect)>>,
     pub(super) current: Cell<Option<usize>>,
+    /// Whether the search has pages still to look at, so a readout with no hit yet says it is
+    /// searching rather than that there is none.
+    pub(super) walking: Cell<bool>,
     /// The search running shows its first hit when it lands: one the reader typed, not a page
     /// edit's search again, which leaves the reader where they are.
     pub(super) jump: Cell<bool>,
@@ -389,6 +392,7 @@ pub fn open(
         searched: RefCell::default(),
         matches: RefCell::new(Vec::new()),
         current: Cell::new(None),
+        walking: Cell::new(false),
         jump: Cell::new(false),
         on_zoom: Hook::default(),
         on_page: Hook::default(),
@@ -1127,6 +1131,7 @@ impl PdfTab {
         *self.searched.borrow_mut() = (text.to_string(), options);
         self.matches.borrow_mut().clear();
         self.current.set(None);
+        self.walking.set(!text.is_empty());
         self.jump.set(jump);
         self.view.set_marks(std::collections::HashMap::new());
         self.view.set_current_mark(None);
@@ -1183,6 +1188,7 @@ impl PdfTab {
         }
         let total = self.matches.borrow().len();
         match (total, self.current.get()) {
+            (0, _) if self.walking.get() => "Searching…".to_string(),
             (0, _) => "No results".to_string(),
             (1, None) => "1 match".to_string(),
             (total, None) => format!("{total} matches"),

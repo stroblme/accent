@@ -64,6 +64,12 @@ impl PdfTab {
                 self.on_outline.emit(self);
             }
             Reply::Found { query, page, hits } => self.found(query, page, hits),
+            Reply::Searched(query) => {
+                if query == self.query.get() {
+                    self.walking.set(false);
+                    self.on_matches.emit(self);
+                }
+            }
             Reply::Highlights(map) => self.view.set_highlights(map),
             Reply::Exported(result) => {
                 if let Some(f) = self.on_export.get() {

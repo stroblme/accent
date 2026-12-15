@@ -181,8 +181,23 @@ async fn drill(app: &Rc<App>) -> Vec<String> {
         super::git::xtest("key ctrl+shift+f").await;
         println!("bench words search seeded {:?}", search.text());
     }
+    rules(app, &pdf).await;
     colours(app, &pdf, &reader).await;
     words
+}
+
+/// The find bar over the page: its readout while the page is still to be searched.
+async fn rules(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>) {
+    use accent_core::search::Options;
+    let bar = app.pane().find.clone();
+    let readout = || bar.readout().0;
+    let _ = WidgetExt::activate_action(&app.window, "win.find", None);
+    // Asked here, so the readout is read before the render thread can answer.
+    pdf.find("zzq", Options::default(), true);
+    let first = readout();
+    let _ = until("words", "searched", 5000, || readout() == "No results").await;
+    println!("bench words searching first={first:?} then={:?}", readout());
+    bar.close();
 }
 
 /// The matches of `o` on the page at 200 %, light and dark, as the window draws them while the

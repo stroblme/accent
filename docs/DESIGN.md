@@ -1263,7 +1263,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - F5 keeps the presented pane where it is, so its bar stays its own over the rendered note.
 - **A query is searched as it is typed** and its first match shown, everywhere alike: in a buffer the first from the caret, over a PDF the first on or after the page being read, wrapping round (or the page of the match shown while it is still on screen, so typing on does not move on from it), over a notebook the first from the selected cell's caret, through the cells in order, over a diagram the first label on or after the page shown, in the rendered preview the first from the selection or the top of the view.
   Over a graph none is shown, the query filtering the graph instead (Graph).
-  A long PDF's pages are searched in the background, so its count grows ("1 of 3", then "1 of 57").
+  A long PDF's pages are searched in the background, so its count grows ("1 of 3", then "1 of 57"), and until its first match lands the readout says "Searching…", where "No results" would be said too soon.
   A page edit searches the PDF again without moving the reader, and the next step goes from the page being read.
 - Enter steps to the next match and Shift+Enter to the previous, in every bar.
 - The readout says "3 of 12" in the buffer, a notebook, a PDF, a diagram, a graph and the rendered preview alike, and "12 matches" before a step, or "1 match".
