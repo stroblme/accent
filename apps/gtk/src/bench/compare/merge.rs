@@ -87,26 +87,17 @@ pub(in crate::bench) fn bench_compare_merge(app: &Rc<App>, rel: &str) {
 
         // The debounced refresh and its `git status`.
         wait(2500).await;
-        for _ in 0..120 {
-            if app.git.get().is_some_and(|git| git.changes_rows() > 0) {
-                break;
-            }
-            wait(250).await;
-        }
+        let rows = || app.git.get().is_some_and(|git| git.changes_rows() > 0);
+        until_every("compare_merge", "changes", 30_000, 250, First::Look, rows).await;
         let Some(git) = app.git.get().cloned() else {
             println!("bench compare_merge no_repo");
             return bench_quit(&app);
         };
         let section = git.activate_change(&rel);
-        let mut merge = None;
-        for _ in 0..80 {
-            wait(100).await;
-            merge = app.tab_for(&rel).and_then(|tab| tab.merging());
-            if merge.as_ref().is_some_and(|m| m.settled()) {
-                break;
-            }
-        }
-        let (Some(tab), Some(merge)) = (app.tab_for(&rel), merge) else {
+        let merge = || app.tab_for(&rel).and_then(|tab| tab.merging());
+        let settled = || merge().is_some_and(|m| m.settled());
+        until_every("compare_merge", "merge", 8000, 100, First::Sleep, settled).await;
+        let (Some(tab), Some(merge)) = (app.tab_for(&rel), merge()) else {
             println!("bench compare_merge section={section:?} merging=false");
             return bench_quit(&app);
         };
@@ -185,12 +176,8 @@ pub(in crate::bench) fn bench_compare_merge(app: &Rc<App>, rel: &str) {
                 );
             }
             let blocks = merge.counts().1;
-            for _ in 0..100 {
-                wait(100).await;
-                if merge.counts().1 != blocks {
-                    break;
-                }
-            }
+            let taken = || merge.counts().1 != blocks;
+            until_every("compare_merge", label, 10_000, 100, First::Sleep, taken).await;
             wait(800).await;
         };
         press("Accept Current").await;
@@ -251,23 +238,13 @@ pub(in crate::bench) fn bench_compare_merge(app: &Rc<App>, rel: &str) {
             })
         };
         git.activate_change(&rel);
-        for _ in 0..80 {
-            wait(100).await;
-            if merging() {
-                break;
-            }
-        }
+        until_every("compare_merge", "reopen", 8000, 100, First::Sleep, merging).await;
         let kept = app.current_session().compared.get(&rel).cloned();
         tab.leave_compare();
         if let Some(what) = kept.clone() {
             git.restore(what, &rel, || {});
         }
-        for _ in 0..80 {
-            wait(100).await;
-            if merging() {
-                break;
-            }
-        }
+        until_every("compare_merge", "restore", 8000, 100, First::Sleep, merging).await;
         println!(
             "bench compare_merge restored kept={:?} merging={}",
             kept.map(|what| what.sides),
@@ -296,12 +273,8 @@ pub(in crate::bench) fn bench_compare_merge(app: &Rc<App>, rel: &str) {
         // Mark Resolved on a file with no block left: saved, staged, and the view gone with the
         // refresh after.
         let resolved = act("win.merge-resolved");
-        for _ in 0..100 {
-            wait(100).await;
-            if tab.merging().is_none() {
-                break;
-            }
-        }
+        let gone = || tab.merging().is_none();
+        until_every("compare_merge", "resolved", 10_000, 100, First::Sleep, gone).await;
         // `git` is the pane by now: what it printed, `None` where it failed.
         let sh = |args: &[&str]| {
             let out = std::process::Command::new("git")
@@ -352,23 +325,15 @@ pub(in crate::bench) fn bench_compare_merge(app: &Rc<App>, rel: &str) {
         wait(2500).await;
         git.compare_worktree("b.md");
         let b = || app.tab_for("b.md");
-        for _ in 0..80 {
-            wait(100).await;
-            if b().and_then(|tab| tab.comparison()).is_some() {
-                break;
-            }
-        }
-        let compared = b().and_then(|tab| tab.comparison()).is_some();
+        let open = || b().and_then(|tab| tab.comparison()).is_some();
+        until_every("compare_merge", "compared", 8000, 100, First::Sleep, open).await;
+        let compared = open();
         let conflicted = !ok(&["merge", "--autostash", "-q", "side2"]);
-        for _ in 0..100 {
-            wait(100).await;
-            if b()
-                .and_then(|tab| tab.merging())
+        let merged = || {
+            b().and_then(|tab| tab.merging())
                 .is_some_and(|m| m.settled())
-            {
-                break;
-            }
-        }
+        };
+        until_every("compare_merge", "switch", 10_000, 100, First::Sleep, merged).await;
         let switched = b().and_then(|tab| tab.merging());
         println!(
             "bench compare_merge switched made={made} compared={compared} \

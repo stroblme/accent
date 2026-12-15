@@ -137,15 +137,10 @@ pub(in crate::bench) fn bench_compare_large(app: &Rc<App>, rel: &str) {
     app.open_path(rel);
     let (app, rel) = (app.clone(), rel.to_string());
     glib::spawn_future_local(async move {
-        let mut tab = None;
-        for _ in 0..400 {
-            tab = app.open_tabs().into_iter().find(|tab| tab.rel() == rel);
-            if tab.as_ref().is_some_and(|tab| tab.buffer.char_count() > 0) {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(50)).await;
-        }
-        let Some(tab) = tab else {
+        let found = || app.open_tabs().into_iter().find(|tab| tab.rel() == rel);
+        let read = || found().is_some_and(|tab| tab.buffer.char_count() > 0);
+        until("compare_large", "text", 20_000, read).await;
+        let Some(tab) = found() else {
             println!("bench compare_large no_tab");
             return bench_quit(&app);
         };

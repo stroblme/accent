@@ -41,12 +41,8 @@ pub(in crate::bench) fn bench_compare_row(app: &Rc<App>, rel: &str) {
         };
         // On a slow host, a comparison the session restores is back at once, on the loading page.
         if slow {
-            for _ in 0..200 {
-                if app.restored.get() {
-                    break;
-                }
-                wait(10).await;
-            }
+            let restored = || app.restored.get();
+            until_every("compare_row", "restore", 2000, 10, First::Look, restored).await;
             wait(300).await;
             for doc in app.docs() {
                 if matches!(doc, Doc::Diff(_)) {
@@ -65,24 +61,16 @@ pub(in crate::bench) fn bench_compare_row(app: &Rc<App>, rel: &str) {
         };
         // The debounced refresh and its `git status`, and on a remote vault the host's answer.
         wait(2500).await;
-        for _ in 0..120 {
-            if app.git.get().is_some_and(|git| git.changes_rows() > 0) {
-                break;
-            }
-            wait(250).await;
-        }
+        let rows = || app.git.get().is_some_and(|git| git.changes_rows() > 0);
+        until_every("compare_row", "changes", 30_000, 250, First::Look, rows).await;
         let Some(git) = app.git.get().filter(|git| git.has_repos()).cloned() else {
             println!("bench compare_row no_repo");
             return bench_quit(&app);
         };
         // A toast already up, the first index's, would hold the row's own back in the queue,
         // where nothing can read it.
-        for _ in 0..80 {
-            if bench_toast(&app).is_none() {
-                break;
-            }
-            wait(100).await;
-        }
+        let quiet = || bench_toast(&app).is_none();
+        until_every("compare_row", "toast", 8000, 100, First::Look, quiet).await;
         // A Staged row needs one refresh to exist before it can be made stale.
         if mode == "staged" {
             git_cmd(&["add", "--", &rel]);
@@ -92,16 +80,11 @@ pub(in crate::bench) fn bench_compare_row(app: &Rc<App>, rel: &str) {
         let own = match mode.as_str() {
             "stale" => {
                 app.open_path(&rel);
-                let mut own = None;
-                for _ in 0..40 {
-                    wait(250).await;
-                    let tab = app.open_tabs().into_iter().find(|tab| tab.rel() == rel);
-                    own = tab.and_then(|tab| tab.view.vadjustment());
-                    if own.is_some() {
-                        break;
-                    }
-                }
-                own
+                let own = || {
+                    let tab = app.open_tabs().into_iter().find(|tab| tab.rel() == rel)?;
+                    tab.view.vadjustment()
+                };
+                until_every("compare_row", "tab", 10_000, 250, First::Sleep, own).await
             }
             _ => None,
         };
@@ -149,12 +132,8 @@ pub(in crate::bench) fn bench_compare_row(app: &Rc<App>, rel: &str) {
         // A read that fails says so in that tab, whose Retry compares again.
         if failing {
             let failed = |key: &str| shows(key).is_some_and(|s| s.ends_with("/failed"));
-            for _ in 0..100 {
-                if failed(&rel) || failed(&key) {
-                    break;
-                }
-                wait(100).await;
-            }
+            let either = || failed(&rel) || failed(&key);
+            until_every("compare_row", "failed", 10_000, 100, First::Look, either).await;
             let page = [&rel, &key].into_iter().find(|key| failed(key));
             let retry = page.and_then(|key| app.doc_for(key)).and_then(|doc| {
                 find_widget(&doc.page().child(), &|w| {
@@ -175,19 +154,16 @@ pub(in crate::bench) fn bench_compare_row(app: &Rc<App>, rel: &str) {
         }
         // Both sides are read on a worker, over the wire on a remote vault; then the comparison
         // settles.
-        for _ in 0..60 {
-            wait(250).await;
+        let read = || {
             // A row's tab is up before its comparison is in, which it waits for.
-            if app.toasted.get() > said
+            app.toasted.get() > said
                 || matches!(app.doc_for(&key), Some(Doc::Diff(diff)) if diff.filled())
                 || app.open_tabs().iter().any(|tab| tab.comparison().is_some())
                 || app
                     .doc_for(&rel)
                     .is_some_and(|doc| doc.tab().is_none() && !matches!(doc, Doc::Loading(_)))
-            {
-                break;
-            }
-        }
+        };
+        until_every("compare_row", "comparison", 15_000, 250, First::Sleep, read).await;
         wait(1500).await;
         let tabs = app.open_tabs();
         let comparing = tabs.iter().find_map(|tab| Some((tab, tab.comparison()?)));
@@ -535,12 +511,8 @@ pub(in crate::bench) fn bench_compare_lines(app: &Rc<App>, rel: &str) {
         let tip = reverts.get(1).and_then(|(_, b)| b.tooltip_text());
         if let Some((top, button)) = reverts.get(1) {
             aim(*top, button).await;
-            for _ in 0..100 {
-                wait(100).await;
-                if !has_9b(&tab) {
-                    break;
-                }
-            }
+            let gone = || !has_9b(&tab);
+            until_every("compare_lines", "revert", 10_000, 100, First::Sleep, gone).await;
         }
         println!(
             "bench compare_lines hunk_reverted buttons={:?} gone={} index={:?} {}",
@@ -576,12 +548,8 @@ pub(in crate::bench) fn bench_compare_lines(app: &Rc<App>, rel: &str) {
         let staged = git(&["show", &index]);
         if let Some((top, button)) = compare.strip_buttons("Stage").first() {
             aim(*top, button).await;
-            for _ in 0..100 {
-                wait(100).await;
-                if git(&["show", &index]) != staged {
-                    break;
-                }
-            }
+            let moved = || git(&["show", &index]) != staged;
+            until_every("compare_lines", "stage", 10_000, 100, First::Sleep, moved).await;
             wait(1500).await;
         }
         println!(
@@ -767,12 +735,8 @@ pub(in crate::bench) fn bench_compare_typing(app: &Rc<App>, rel: &str) {
         };
         tab.set_text(&text(true));
         git.compare_worktree(&rel);
-        for _ in 0..200 {
-            wait(50).await;
-            if tab.comparison().is_some_and(|c| c.settled()) {
-                break;
-            }
-        }
+        let laid = || tab.comparison().is_some_and(|c| c.settled());
+        until_every("compare_typing", "settled", 10_000, 50, First::Sleep, laid).await;
         let (Some(compare), Some(theirs)) = (
             tab.comparison(),
             tab.comparison().and_then(|c| pane_view(c.widget(), false)),
@@ -781,12 +745,8 @@ pub(in crate::bench) fn bench_compare_typing(app: &Rc<App>, rel: &str) {
             return bench_quit(&app);
         };
         println!("bench compare_typing xtest move 300 15; focus");
-        for _ in 0..100 {
-            if app.window.is_active() {
-                break;
-            }
-            wait(100).await;
-        }
+        let active = || app.window.is_active();
+        until_every("compare_typing", "focus", 10_000, 100, First::Look, active).await;
         let Some((first, last)) = open_run(&tab, &compare, None).await else {
             return bench_quit(&app);
         };
@@ -985,12 +945,8 @@ pub(in crate::bench) fn bench_compare_pick(app: &Rc<App>, rel: &str) {
     glib::spawn_future_local(async move {
         let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
         // Discovery finds the second repository after the first refresh.
-        for _ in 0..120 {
-            wait(250).await;
-            if app.git.get().is_some_and(|git| git.repo_names().len() > 1) {
-                break;
-            }
-        }
+        let found = || app.git.get().is_some_and(|git| git.repo_names().len() > 1);
+        until_every("compare_pick", "repos", 30_000, 250, First::Sleep, found).await;
         let Some(git) = app.git.get().cloned() else {
             return bench_quit(&app);
         };
@@ -1104,22 +1060,14 @@ pub(in crate::bench) fn bench_compare_clicks(app: &Rc<App>) {
             git(&["rev-parse", "--short=7", "HEAD"]),
             git(&["rev-parse", "--short=7", "HEAD~1"]),
         );
-        for _ in 0..120 {
-            wait(250).await;
-            if app.git.get().is_some_and(|git| git.changes_rows() >= 5) {
-                break;
-            }
-        }
+        let rows = || app.git.get().is_some_and(|git| git.changes_rows() >= 5);
+        until_every("compare_clicks", "changes", 30_000, 250, First::Sleep, rows).await;
         let Some(panel) = app.git.get().filter(|git| git.has_repos()).cloned() else {
             println!("bench compare_clicks no_repo");
             return bench_quit(&app);
         };
-        for _ in 0..80 {
-            if bench_toast(&app).is_none() {
-                break;
-            }
-            wait(100).await;
-        }
+        let quiet = || bench_toast(&app).is_none();
+        until_every("compare_clicks", "toast", 8000, 100, First::Look, quiet).await;
         println!("bench compare_clicks rows={}", panel.changes_rows());
         let typed = RefCell::new(String::new());
         let expect = |rel: &str| -> (String, String) {
@@ -1331,16 +1279,9 @@ pub(in crate::bench) fn bench_compare_stale(app: &Rc<App>, rel: &str) {
     let (app, rel) = (app.clone(), rel.to_string());
     glib::spawn_future_local(async move {
         let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
-        let mut tab = None;
-        for _ in 0..100 {
-            wait(50).await;
-            tab = app.open_tabs().into_iter().find(|tab| tab.rel() == rel);
-            if tab.is_some() {
-                break;
-            }
-        }
-        let Some(tab) = tab else {
-            println!("bench compare_stale no_tab");
+        let opened = || app.open_tabs().into_iter().find(|tab| tab.rel() == rel);
+        let tab = until_every("compare_stale", "tab", 5000, 50, First::Sleep, opened);
+        let Some(tab) = tab.await else {
             return bench_quit(&app);
         };
         let text = |tab: &Tab| {
@@ -1355,14 +1296,9 @@ pub(in crate::bench) fn bench_compare_stale(app: &Rc<App>, rel: &str) {
             println!("bench compare_stale no_git");
             return bench_quit(&app);
         };
-        let mut listed = false;
-        for _ in 0..600 {
-            wait(50).await;
-            if panel.changes_rows() > 0 {
-                listed = true;
-                break;
-            }
-        }
+        let rows = || panel.changes_rows() > 0;
+        let listed = until_every("compare_stale", "changes", 30_000, 50, First::Sleep, rows);
+        let listed = listed.await.is_some();
         println!(
             "bench compare_stale listed={listed} after={}ms reconciled={} tab_current={}",
             started.elapsed().as_millis(),
@@ -1418,12 +1354,8 @@ pub(in crate::bench) fn bench_compare_session(app: &Rc<App>, arg: &str) {
             );
         };
         if !save {
-            for _ in 0..100 {
-                wait(100).await;
-                if app.restored.get() && app.pending.waiting().is_empty() {
-                    break;
-                }
-            }
+            let back = || app.restored.get() && app.pending.waiting().is_empty();
+            until_every("compare_session", "back", 10_000, 100, First::Sleep, back).await;
             wait(1500).await;
             print("back");
             let tab = app.open_tabs().into_iter().find(|tab| tab.rel() == rel);

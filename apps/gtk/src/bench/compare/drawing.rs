@@ -37,15 +37,7 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
                 .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
                 .unwrap_or_default()
         };
-        wait(2500).await;
-        for _ in 0..120 {
-            if app.git.get().is_some_and(|git| git.has_repos()) {
-                break;
-            }
-            wait(250).await;
-        }
-        let Some(git) = app.git.get().filter(|git| git.has_repos()).cloned() else {
-            println!("bench compare_drawing no_repo");
+        let Some(git) = repos(&app).await else {
             return bench_quit(&app);
         };
         let said = app.toasted.get();
@@ -77,12 +69,8 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
             _ => None,
         };
         let facts = || diff()?.drawing()?.facts();
-        for _ in 0..200 {
-            if facts().is_some() || app.toasted.get() > said {
-                break;
-            }
-            wait(50).await;
-        }
+        let drawn = || facts().is_some() || app.toasted.get() > said;
+        until("compare_drawing", "drawing", 10_000, drawn).await;
         let opened = started.elapsed().as_millis();
         beat.remove();
         let Some(diff) = diff() else {
@@ -110,12 +98,8 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
             // Deleted, the file is the old version alone, shown red whatever the flip said.
             let _ = std::fs::remove_file(app.root().join(&rel));
             git.compare_worktree(&rel);
-            for _ in 0..100 {
-                wait(100).await;
-                if facts().is_some_and(|f| f.old) {
-                    break;
-                }
-            }
+            let old = || facts().is_some_and(|f| f.old);
+            until_every("compare_drawing", "old", 10_000, 100, First::Sleep, old).await;
             if let Some(f) = facts() {
                 println!("bench compare_drawing deleted {}", line(&f));
             }
@@ -207,18 +191,12 @@ pub(in crate::bench) fn bench_compare_drawing(app: &Rc<App>, rel: &str) {
 fn kept(app: &Rc<App>, rels: &str, save: bool) {
     let (app, rels) = (app.clone(), rels.to_string());
     glib::spawn_future_local(async move {
-        let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
         let Some(git) = repos(&app).await else {
-            println!("bench compare_drawing no_repo");
             return bench_quit(&app);
         };
         if !save {
-            for _ in 0..100 {
-                if app.restored.get() && app.pending.waiting().is_empty() {
-                    break;
-                }
-                wait(100).await;
-            }
+            let restored = || app.restored.get() && app.pending.waiting().is_empty();
+            until("compare_drawing", "restore", 10_000, restored).await;
         }
         let filled = |key: &str| matches!(app.doc_for(key), Some(Doc::Diff(d)) if d.filled());
         for rel in rels.split(',') {
@@ -226,12 +204,7 @@ fn kept(app: &Rc<App>, rels: &str, save: bool) {
             if save {
                 git.compare_worktree(rel);
             }
-            for _ in 0..100 {
-                if filled(&key) {
-                    break;
-                }
-                wait(50).await;
-            }
+            until("compare_drawing", &key, 5000, || filled(&key)).await;
             let drawn = match app.doc_for(&key) {
                 Some(Doc::Diff(diff)) => Some(diff.drawing().is_some()),
                 _ => None,
@@ -256,9 +229,7 @@ fn kept(app: &Rc<App>, rels: &str, save: bool) {
 fn retry(app: &Rc<App>, rel: &str) {
     let (app, rel) = (app.clone(), rel.to_string());
     glib::spawn_future_local(async move {
-        let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
         let Some(git) = repos(&app).await else {
-            println!("bench compare_drawing no_repo");
             return bench_quit(&app);
         };
         let key = format!("diff:worktree:{rel}");
@@ -277,12 +248,8 @@ fn retry(app: &Rc<App>, rel: &str) {
         };
         let said = app.toasted.get();
         git.compare_worktree(&rel);
-        for _ in 0..100 {
-            if failed(&rel) || failed(&key) {
-                break;
-            }
-            wait(50).await;
-        }
+        let either = || failed(&rel) || failed(&key);
+        until("compare_drawing", "failed", 5000, either).await;
         let page = [&rel, &key].into_iter().find(|key| failed(key));
         let button = page.and_then(|key| app.doc_for(key)).and_then(|doc| {
             find_widget(&doc.page().child(), &|w| {
@@ -297,13 +264,9 @@ fn retry(app: &Rc<App>, rel: &str) {
         if let Some(button) = button.and_downcast::<gtk::Button>() {
             button.emit_clicked();
         }
-        for _ in 0..100 {
-            wait(50).await;
-            if matches!(app.doc_for(&key), Some(Doc::Diff(d)) if d.filled()) {
-                break;
-            }
-        }
-        wait(500).await;
+        let filled = || matches!(app.doc_for(&key), Some(Doc::Diff(d)) if d.filled());
+        until_every("compare_drawing", "retried", 5000, 50, First::Sleep, filled).await;
+        glib::timeout_future(Duration::from_millis(500)).await;
         let drawn = match app.doc_for(&key) {
             Some(Doc::Diff(diff)) => Some(diff.drawing().is_some()),
             _ => None,
@@ -321,13 +284,8 @@ fn retry(app: &Rc<App>, rel: &str) {
 /// The Git pane once it has found the vault's repository, `None` if it never does.
 async fn repos(app: &Rc<App>) -> Option<Rc<crate::git::Panel>> {
     glib::timeout_future(Duration::from_millis(2500)).await;
-    for _ in 0..120 {
-        if app.git.get().is_some_and(|git| git.has_repos()) {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(250)).await;
-    }
-    app.git.get().filter(|git| git.has_repos()).cloned()
+    let found = || app.git.get().filter(|git| git.has_repos()).cloned();
+    until_every("compare_drawing", "repo", 30_000, 250, First::Look, found).await
 }
 
 /// The counts of the pair shown, as `+added-removed~changed`.
