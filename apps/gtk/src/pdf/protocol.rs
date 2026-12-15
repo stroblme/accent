@@ -69,11 +69,12 @@ pub enum Reply {
     /// The bookmarks, and what the document says about itself, which changes with them: on
     /// opening, a read and a page edit.
     Outline(Vec<accent_core::pdf::Outline>, accent_core::pdf::Info),
-    /// One page's matches for the query identified by `query`; a later one abandons it.
+    /// One page's matches for the query identified by `query`, each its mark
+    /// (`PdfDoc::search_marks`); a later one abandons it.
     Found {
         query: u64,
         page: usize,
-        hits: Vec<Vec<accent_core::pdf::Rect>>,
+        hits: Vec<accent_core::pdf::Rect>,
     },
     /// The search identified by `query` has looked at every page.
     Searched(u64),

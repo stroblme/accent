@@ -163,6 +163,62 @@ fn search_matches_case_and_whole_words_when_asked() {
     assert_eq!(count("second", false, true), 1);
 }
 
+/// Match Whole Word ends a word where the editor's `\b` does, `_`, `é` and digits being word
+/// characters and brackets not, whatever pdfium's own rule says; and a mark is the box round its
+/// glyphs a line of the font high, where `search` gives the inked extent.
+
+#[test]
+fn whole_words_are_the_editors_and_marks_are_a_line_high() {
+    let content = "BT /F1 14 Tf 60 700 Td (beta_gamma [x] caf\\351 3x . end) Tj ET";
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]\
+         /Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>"
+            .to_string(),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_string(),
+        format!("<</Length {}>>stream\n{content}\nendstream", content.len()),
+    ];
+    let Some((_d, doc)) = open_pdf(&accent_pdf::fixtures::document_of(&objects)) else {
+        return;
+    };
+    let word = Options {
+        word: true,
+        ..Options::default()
+    };
+    let count = |query| doc.search(0, query, word).unwrap().len();
+    assert_eq!(count("beta"), 0, "`_` goes on with the word");
+    assert_eq!(count("beta_gamma"), 1);
+    assert_eq!(count("x"), 1, "a bracket ends a word");
+    assert_eq!(count("caf"), 0, "`é` goes on with the word");
+    assert_eq!(count("3"), 0, "a digit goes on with the word");
+    assert_eq!(
+        count("."),
+        0,
+        "nor has a `.` between spaces an edge, as in a buffer"
+    );
+    assert_eq!(
+        doc.search(0, "caf", Options::default()).unwrap().len(),
+        1,
+        "only under Match Whole Word"
+    );
+    // The mark round `.` is the line its glyph stands in, its box as a selection paints it.
+    let glyphs = doc.page_text(0).unwrap();
+    let dot = glyphs.iter().find(|g| g.ch == '.').unwrap().rect;
+    let tight = doc.search(0, ".", Options::default()).unwrap()[0][0];
+    let marks = doc.search_marks(0, ".", Options::default()).unwrap();
+    assert!(tight.height() < dot.height() / 3.0, "{tight:?} {dot:?}");
+    assert_eq!(marks, [dot]);
+}
+
+#[test]
+fn a_word_edge_is_where_the_editors_backslash_b_is() {
+    let edge = |a: Option<char>, b: Option<char>| crate::pdf::text::word_edge(a, b);
+    assert!(edge(None, Some('x')) && edge(Some('x'), None) && edge(Some('['), Some('x')));
+    assert!(!edge(Some('a'), Some('_')) && !edge(Some('f'), Some('é')));
+    assert!(!edge(Some('3'), Some('x')) && !edge(Some(' '), Some('.')) && !edge(None, None));
+}
+
 #[test]
 fn line_groups_split_on_a_new_line() {
     let g = |ch, left: f32, top: f32| Glyph {

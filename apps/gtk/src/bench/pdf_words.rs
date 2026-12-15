@@ -29,10 +29,11 @@ const WORDS: [(&str, usize); 5] = [
 ];
 
 /// One A4 page of three lines of Helvetica 14, 20 points apart, the third spelling `isn't` with
-/// the quote Helvetica sets for `'`, which pdfium reads as U+2019.
+/// the quote Helvetica sets for `'`, which pdfium reads as U+2019, and ending in `[x]`, a whole
+/// word to the editor and not to pdfium.
 fn objects() -> Vec<String> {
     let content = format!(
-        "BT /F1 14 Tf 60 700 Td ({FIRST}) Tj 0 -20 Td ({SECOND}) Tj 0 -20 Td (isn't 3.14 a,b) Tj ET"
+        "BT /F1 14 Tf 60 700 Td ({FIRST}) Tj 0 -20 Td ({SECOND}) Tj 0 -20 Td (isn't 3.14 a,b [x]) Tj ET"
     );
     vec![
         "<</Type/Catalog/Pages 2 0 R>>".to_string(),
@@ -186,7 +187,8 @@ async fn drill(app: &Rc<App>) -> Vec<String> {
     words
 }
 
-/// The find bar over the page: its readout while the page is still to be searched.
+/// The find bar over the page: its readout while the page is still to be searched, Match Whole
+/// Word by the editor's `\b`, and a match marked a line of the font high, as its glyph's box.
 async fn rules(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>) {
     use accent_core::search::Options;
     let bar = app.pane().find.clone();
@@ -197,6 +199,23 @@ async fn rules(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>) {
     let first = readout();
     let _ = until("words", "searched", 5000, || readout() == "No results").await;
     println!("bench words searching first={first:?} then={:?}", readout());
+    bar.toggles()[1].set_active(true);
+    bar.query_box().set_text("x");
+    let _ = until("words", "whole", 5000, || readout().contains("of")).await;
+    println!("bench words whole x={:?}", readout());
+    bar.toggles()[1].set_active(false);
+    bar.query_box().set_text("done");
+    let _ = until("words", "done", 5000, || readout() == "1 of 1").await;
+    let doc = PdfDoc::open(app.root().join(NAME));
+    let tight = (doc.as_ref().ok()).and_then(|d| d.search(0, "done", Options::default()).ok());
+    let tight = tight.and_then(|hits| Some(hits.first()?.first()?.height()));
+    let glyph = (doc.ok()).and_then(|d| d.page_text(0).ok()?.into_iter().find(|g| g.ch == 'd'));
+    let mark = pdf.matches_found().first().map(|(_, r)| r.height());
+    let line_high = mark
+        .zip(glyph)
+        .is_some_and(|(m, g)| (m - g.rect.height()).abs() < 0.01)
+        && mark.zip(tight).is_some_and(|(m, t)| m > t + 1.0);
+    println!("bench words mark line_high={line_high} mark={mark:?} tight={tight:?}");
     bar.close();
 }
 

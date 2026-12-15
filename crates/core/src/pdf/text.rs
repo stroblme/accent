@@ -1,6 +1,9 @@
 //! Glyphs into lines, and lines into Obsidian-style selection links and back.
 
 use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use super::{Glyph, Rect, Selection, SelectionLink};
 
@@ -167,6 +170,15 @@ pub fn line_at(glyphs: &[Glyph], i: usize) -> Range<usize> {
         .position(breaks)
         .map_or(glyphs.len(), |n| i + n);
     start..end
+}
+
+/// Whether the editor's `\b` falls between `before` and `after`, `None` being the edge of the
+/// text: one is a word character and the other is not, by `\w` (letters, digits, marks and `_`),
+/// as Match Whole Word reads a buffer (`crate::search::pattern`).
+pub(super) fn word_edge(before: Option<char>, after: Option<char>) -> bool {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w$").expect("a valid pattern"));
+    let word = |c: Option<char>| c.is_some_and(|c| WORD.is_match(c.encode_utf8(&mut [0; 4])));
+    word(before) != word(after)
 }
 
 /// Whether two quad lists cover the same place, to half a point.

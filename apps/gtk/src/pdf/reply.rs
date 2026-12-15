@@ -174,16 +174,9 @@ impl PdfTab {
     }
 
     /// One page's matches for search `query`.
-    fn found(self: &Rc<Self>, query: u64, page: usize, hits: Vec<Vec<pdf::Rect>>) {
+    fn found(self: &Rc<Self>, query: u64, page: usize, found: Vec<pdf::Rect>) {
         // A result for a query the user has already moved past.
-        if query != self.query.get() {
-            return;
-        }
-        let found: Vec<pdf::Rect> = hits
-            .iter()
-            .filter_map(|hit| hit.iter().copied().reduce(pdf::Rect::union))
-            .collect();
-        if found.is_empty() {
+        if query != self.query.get() || found.is_empty() {
             return;
         }
         // Page order is the order a reader steps through them, and the thread walks from

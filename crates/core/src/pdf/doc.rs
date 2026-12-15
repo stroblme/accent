@@ -17,6 +17,7 @@ use crate::{Error, Result};
 use accent_pdf::{Object, Pdf, Ref, Source};
 use pdfium_render::prelude::*;
 
+use super::text::word_edge;
 use super::{
     Elsewhere, Glyph, Info, Link, LinkTarget, Matrix, Outline, Rect, Remote, RgbaImage, Theme,
     apply, invert, lock, parse_date, pdfium, then,
@@ -616,11 +617,37 @@ impl PdfDoc {
         }
     }
 
-    /// Text matches on one page: one entry per match, one rect per line the match spans.
-    /// Without regard to case unless `options` says Match Case, and only whole words where it
-    /// says Match Whole Word; the query is literal whatever it says of a regular expression,
-    /// which pdfium has no way to match. An empty query finds nothing.
+    /// Text matches on one page: one entry per match, one rect per line the match spans, round
+    /// what it inks. Without regard to case unless `options` says Match Case, and only whole
+    /// words where it says Match Whole Word, a word ending where the editor's `\b` ends one
+    /// ([`word_edge`]); the query is literal whatever it says of a regular expression, which
+    /// pdfium has no way to match. An empty query finds nothing.
     pub fn search(&self, page: usize, query: &str, options: Options) -> Result<Vec<Vec<Rect>>> {
+        let found = self.matches(page, query, options, false)?;
+        Ok(found.into_iter().map(|(lines, _)| lines).collect())
+    }
+
+    /// [`search`](Self::search)'s matches as the find bar marks them: each the box round its
+    /// glyphs as [`page_text`](Self::page_text) reads them, a line of the font high, as a
+    /// selection of them is painted.
+    pub fn search_marks(&self, page: usize, query: &str, options: Options) -> Result<Vec<Rect>> {
+        let found = self.matches(page, query, options, true)?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(lines, glyphs)| glyphs.or_else(|| lines.into_iter().reduce(Rect::union)))
+            .collect())
+    }
+
+    /// pdfium's matches of `query` on `page`, each its rectangles, a line each, and with `loose`
+    /// the box round its glyphs' loose boxes. pdfium is asked for every match, and under Match
+    /// Whole Word those that run on into a word are left out here.
+    fn matches(
+        &self,
+        page: usize,
+        query: &str,
+        options: Options,
+        loose: bool,
+    ) -> Result<Vec<(Vec<Rect>, Option<Rect>)>> {
         if query.is_empty() {
             return Ok(Vec::new());
         }
@@ -631,19 +658,61 @@ impl PdfDoc {
             .text()
             .map_err(|e| Error::Pdf(format!("text page {page}: {e:?}")))?;
         let search = text
-            .search(
-                query,
-                &PdfSearchOptions::new()
-                    .match_case(options.case)
-                    .match_whole_word(options.word),
-            )
+            .search(query, &PdfSearchOptions::new().match_case(options.case))
             .map_err(|e| Error::Pdf(format!("search page {page}: {e:?}")))?;
-        Ok(search
+        let hits: Vec<Vec<Rect>> = search
             .iter(PdfSearchDirection::SearchForward)
             .map(|hit| {
                 hit.iter()
                     .map(|s| Rect::from_pdf(s.bounds(), space))
                     .collect()
+            })
+            .collect();
+        if hits.is_empty() || !(options.word || loose) {
+            return Ok(hits.into_iter().map(|lines| (lines, None)).collect());
+        }
+        // Which glyphs a match covers, which pdfium-render does not say: those whose inked box
+        // has its middle in one of the match's rectangles, each being the union of those boxes on
+        // a line (`FPDFText_GetRect`). pdfium's own spaces have no box and are none of them. The
+        // matches come in the text's order, so each is looked for from where the last one ended.
+        let glyphs: Vec<(char, Rect, Rect)> = (text.chars().iter())
+            .map(|c| {
+                let tight = (c.tight_bounds()).map_or(Rect::ZERO, |r| Rect::from_pdf(r, space));
+                let loose = (c.loose_bounds()).map_or(tight, |r| Rect::from_pdf(r, space));
+                let ch = c.unicode_char().unwrap_or(char::REPLACEMENT_CHARACTER);
+                (ch, tight, loose)
+            })
+            .collect();
+        let solid = |r: &Rect| r.width() > 0.0 && r.height() > 0.0;
+        let ch = |i: Option<usize>| i.and_then(|i| glyphs.get(i)).map(|g| g.0);
+        let mut from = 0;
+        Ok(hits
+            .into_iter()
+            .filter_map(|lines| {
+                let within = |i: &usize| {
+                    let r = glyphs[*i].1;
+                    let middle = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+                    lines.iter().any(|line| line.contains(middle))
+                };
+                let solids = (from..glyphs.len()).filter(|&i| solid(&glyphs[i].1));
+                let covered: Vec<usize> = (solids.skip_while(|i| !within(i)))
+                    .take_while(|i| within(i))
+                    .collect();
+                if let Some(&last) = covered.last() {
+                    from = last + 1;
+                }
+                let (Some(&first), Some(&last)) = (covered.first(), covered.last()) else {
+                    return Some((lines, None));
+                };
+                let whole = word_edge(ch(first.checked_sub(1)), ch(Some(first)))
+                    && word_edge(ch(Some(last)), ch(Some(last + 1)));
+                if options.word && !whole {
+                    return None;
+                }
+                let boxed = (covered.iter().map(|&i| glyphs[i].2))
+                    .filter(solid)
+                    .reduce(Rect::union);
+                Some((lines, boxed.filter(|_| loose)))
             })
             .collect())
     }

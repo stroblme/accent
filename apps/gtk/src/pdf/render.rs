@@ -308,7 +308,7 @@ fn render_loop(
                             Err(TryRecvError::Empty) => {}
                         }
                         let at = (from + walked) % pages;
-                        match doc.search(at, &text, options) {
+                        match doc.search_marks(at, &text, options) {
                             Ok(hits) if !hits.is_empty() => send(
                                 view,
                                 Reply::Found {
