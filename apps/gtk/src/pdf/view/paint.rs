@@ -698,7 +698,7 @@ fn touches(area: accent_core::pdf::Rect, scale: f32, tx: u16, ty: u16) -> bool {
 /// in the scheme's match `background`, laid over that paper, and its ink in the match
 /// `foreground`, or left as it is without one, each channel taken along the line between the two,
 /// so the antialiasing between paper and ink stays between them. GSK's matrix and offset.
-fn match_matrix(
+pub(crate) fn match_matrix(
     theme: Theme,
     background: gdk::RGBA,
     foreground: Option<gdk::RGBA>,

@@ -20,6 +20,8 @@ pub(super) struct Find {
     /// Each page's cells whose label matches, by page and then document order.
     hits: Vec<(usize, CellId)>,
     current: Option<usize>,
+    /// Whether the bar is up, painting every hit on the page shown.
+    shown: bool,
 }
 
 impl DiagramTab {
@@ -29,6 +31,7 @@ impl DiagramTab {
         *self.finding.borrow_mut() = Find {
             query: text.to_string(),
             options,
+            shown: true,
             ..Find::default()
         };
         self.step_match(true);
@@ -82,6 +85,32 @@ impl DiagramTab {
         find.current = shown.and_then(|hit| hits.iter().position(|h| *h == hit));
         find.invalid = matches!(compiled, Some(Err(_)));
         find.hits = hits;
+        drop(find);
+        self.paint_hits();
+    }
+
+    /// Paint every hit on the page shown while the bar is up, as the editor paints a note's
+    /// matches, and none once it is put away.
+    pub(super) fn paint_hits(&self) {
+        let page = self.page_index();
+        let find = self.finding.borrow();
+        let on_page = find.hits.iter().filter(|(p, _)| find.shown && *p == page);
+        self.view
+            .set_found(on_page.map(|(_, cell)| cell.clone()).collect());
+    }
+
+    /// Where the label of cell `id` was last painted, in the canvas's own coordinates. Only
+    /// `ACCENT_BENCH_DIAGRAM_NAV` asks.
+    #[cfg(feature = "bench")]
+    pub fn label_rect(&self, id: &str) -> Option<gtk::graphene::Rect> {
+        self.view.label_rect(id)
+    }
+
+    /// The bar being put away: the hits are painted no more, and the query and its hits stay for
+    /// F3, as a buffer's do.
+    pub fn find_clear(&self) {
+        self.finding.borrow_mut().shown = false;
+        self.paint_hits();
     }
 
     /// Hit `at`: its page shown, and its cell selected in the middle of the view; a presented

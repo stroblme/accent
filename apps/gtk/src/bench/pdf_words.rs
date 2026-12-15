@@ -346,13 +346,17 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
 
 /// The colour the window draws at each of `points`, and under `ACCENT_BENCH_SHOTS=<dir>` the
 /// window as `words-<name>.png` there.
-fn pixels(app: &Rc<App>, name: &str, points: [Option<graphene::Point>; 2]) -> [Option<[u8; 3]>; 2] {
+pub(super) fn pixels<const N: usize>(
+    app: &Rc<App>,
+    name: &str,
+    points: [Option<graphene::Point>; N],
+) -> [Option<[u8; 3]>; N] {
     let window = &app.window;
     let (w, h) = (window.width(), window.height());
     let snapshot = gtk::Snapshot::new();
     gtk::WidgetPaintable::new(Some(window)).snapshot(&snapshot, f64::from(w), f64::from(h));
     let (Some(node), Some(renderer)) = (snapshot.to_node(), window.renderer()) else {
-        return [None, None];
+        return [None; N];
     };
     let shown = graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
     let texture = renderer.render_texture(&node, Some(&shown));

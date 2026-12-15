@@ -215,6 +215,27 @@ impl DiagramView {
         self.queue_draw();
     }
 
+    /// Paint the labels of these cells as the find bar's hits, over the page and under the
+    /// selection.
+    pub fn set_found(&self, cells: Vec<CellId>) {
+        if *self.imp().found.borrow() != cells {
+            *self.imp().found.borrow_mut() = cells;
+            self.queue_draw();
+        }
+    }
+
+    /// Where the label of cell `id` was last painted, in the canvas's own coordinates. Only
+    /// `ACCENT_BENCH_DIAGRAM_NAV` asks.
+    #[cfg(feature = "bench")]
+    pub fn label_rect(&self, id: &str) -> Option<graphene::Rect> {
+        let sheet = self.sheet()?;
+        let index = sheet.scene.prims.iter().position(|p| p.is_label_of(id))?;
+        let block = self.imp().cache.label_box(index)?;
+        let (sx, sy) = self.shown_scroll();
+        let r = paint::grect(&self.imp().frame.get().rect(&block));
+        Some(r.offset_r(-sx as f32, -sy as f32))
+    }
+
     pub fn set_selection(&self, ids: &[CellId]) {
         *self.imp().selection.borrow_mut() = ids.to_vec();
         self.queue_draw();
@@ -674,6 +695,8 @@ mod imp {
         pub sheet: RefCell<Option<Rc<Sheet>>>,
         pub selection: RefCell<Vec<CellId>>,
         pub marks: RefCell<Vec<Mark>>,
+        /// The cells the find bar hits on the page ([`DiagramView::set_found`]).
+        pub found: RefCell<Vec<CellId>>,
         pub zoom: Cell<Zoom>,
         pub frame: Cell<Frame>,
         /// Whether the widget has had a size yet: the first layout centres the page.
@@ -734,6 +757,7 @@ mod imp {
                 sheet: RefCell::new(None),
                 selection: RefCell::new(Vec::new()),
                 marks: RefCell::new(Vec::new()),
+                found: RefCell::new(Vec::new()),
                 zoom: Cell::new(Zoom::Fit),
                 frame: Cell::new(Frame::default()),
                 laid_out: Cell::new(false),
@@ -1057,11 +1081,13 @@ mod imp {
             let hidden = editing
                 .as_ref()
                 .and_then(|id| prims.iter().position(|p| p.is_label_of(id)));
+            let meets = |i: usize, r: &Rect| bounds[i].intersects(r) && Some(i) != hidden;
             for (i, prim) in prims.iter().enumerate() {
-                if bounds[i].intersects(&visible) && Some(i) != hidden {
+                if meets(i, &visible) {
                     paint::prim(snapshot, obj.upcast_ref(), i, prim, &frame, cache, tint);
                 }
             }
+            obj.paint_found(snapshot, prims, meets, &visible, cache, tint);
             self.renders.ask(cache.end(), obj.upcast_ref());
             obj.paint_marks(snapshot, &frame, &visible);
             obj.paint_overlays(snapshot, &sheet, &frame);

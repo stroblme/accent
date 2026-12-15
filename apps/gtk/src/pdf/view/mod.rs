@@ -12,7 +12,7 @@ mod handles;
 mod paint;
 mod scroll;
 
-pub(crate) use paint::shown;
+pub(crate) use paint::{match_matrix, shown};
 
 use accent_core::pdf::Theme;
 use adw::prelude::*;

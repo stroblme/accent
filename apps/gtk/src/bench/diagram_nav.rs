@@ -26,6 +26,7 @@ const LABELS: &str = r#"<mxfile host="accent">
   </root></mxGraphModel></diagram>
   <diagram name="Three" id="find-3"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
     <mxCell id="d" value="Gamma" style="rounded=0;" parent="1" vertex="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell>
+    <mxCell id="e" value="Delta" style="rounded=0;fillColor=#333333;fontColor=#ffffff;" parent="1" vertex="1"><mxGeometry x="240" y="40" width="120" height="60" as="geometry"/></mxCell>
   </root></mxGraphModel></diagram>
 </mxfile>
 "#;
@@ -195,10 +196,53 @@ fn find(app: &Rc<App>, rel: &str) {
         };
         // Past the query box's own delay before it says what changed.
         let typed = |text: &str| pane.find.query_box().set_text(text);
+        // Where a page's colour `rgb` shows under a match: the page's paper and ink taken to the
+        // scheme's match background and foreground (`pdf::view::match_matrix`).
+        let matched = |rgb: [u8; 3]| {
+            let (background, foreground) = crate::editor::scheme_match_look()?;
+            let page = accent_core::pdf::Theme::Recolour {
+                paper: [255; 3],
+                ink: [0; 3],
+            };
+            let (m, o) = crate::pdf::view::match_matrix(page, background, foreground);
+            let channel = |i: usize| m[i * 5] * f32::from(rgb[i]) / 255.0 + o[i];
+            Some([0, 1, 2].map(|i| (channel(i).clamp(0.0, 1.0) * 255.0).round() as u8))
+        };
+        // Whether the label of `cell` is painted as a matched word is in a note, `under` its text
+        // shown as a match shows it somewhere on a grid over the text's box, about a sample a
+        // pixel, as a label this small is mostly its glyphs' edges; and whether something there stands apart from that, as
+        // its text does.
+        let painted = |cell: &str, under: [u8; 3]| {
+            let canvas = tab.key_target();
+            let r = tab.label_rect(cell);
+            let at: [_; 96] = std::array::from_fn(|i| {
+                let r = r?;
+                let (x, y) = ((i % 16) as f32 + 0.5, (i / 16) as f32 + 0.5);
+                let p = gtk::graphene::Point::new(
+                    r.x() + r.width() * x / 16.0,
+                    r.y() + r.height() * y / 6.0,
+                );
+                canvas.compute_point(&app.window, &p)
+            });
+            // How far `px` is from the colour wanted, channel by channel.
+            let gap = |px: Option<[u8; 3]>| {
+                let (a, b) = px.zip(matched(under))?;
+                Some([0, 1, 2].map(|i| u32::from(a[i].abs_diff(b[i]))))
+            };
+            let near = |px| gap(px).is_some_and(|d| d.iter().all(|d| *d <= 4));
+            let apart = |px| gap(px).is_some_and(|d| d.iter().sum::<u32>() > 150);
+            let pixels = super::pdf_words::pixels(&app, &format!("diagram-{cell}"), at);
+            (pixels.into_iter().any(near), pixels.into_iter().any(apart))
+        };
         run("win.find");
         typed("alpha");
         glib::timeout_future(Duration::from_millis(600)).await;
         say("alpha");
+        println!(
+            "bench nav find painted hit={} other={}",
+            painted("a", [255; 3]).0,
+            painted("b", [255; 3]).0
+        );
         run("win.find-next");
         glib::timeout_future(Duration::from_millis(300)).await;
         say("next");
@@ -228,9 +272,16 @@ fn find(app: &Rc<App>, rel: &str) {
         run("win.find-next");
         glib::timeout_future(Duration::from_millis(300)).await;
         say("closed next");
+        println!("bench nav find painted closed={}", painted("c", [255; 3]).0);
         run("win.find-previous");
         glib::timeout_future(Duration::from_millis(300)).await;
         say("closed previous");
+        // A light label on a dark fill reads as well, its text in the match background.
+        run("win.find");
+        typed("delta");
+        glib::timeout_future(Duration::from_millis(600)).await;
+        let (dark, readable) = painted("e", [0x33; 3]);
+        println!("bench nav find painted dark={dark} readable={readable}");
         bench_quit(&app);
     });
 }

@@ -598,8 +598,8 @@ impl App {
                 find::PreviewOp::Line { line, commit: true } => {
                     diagram.goto_page((line as usize).saturating_sub(1))
                 }
-                // The query and its hits stay for F3, as a buffer's do.
                 find::PreviewOp::Clear => {
+                    diagram.find_clear();
                     diagram.key_target().grab_focus();
                 }
                 find::PreviewOp::Line { commit: false, .. } | find::PreviewOp::Replace { .. } => {}

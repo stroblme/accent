@@ -1,10 +1,12 @@
 //! Draw canvas overlays for marked changes, selection, handles, connection points and active
 //! drags.
 
+use std::collections::HashSet;
+
 use accent_drawio::diff::Kind;
 use accent_drawio::geom::{self, rotate};
 use accent_drawio::guide;
-use accent_drawio::{Point, Rect};
+use accent_drawio::{Color, Point, Prim, Rect};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, graphene, gsk};
@@ -80,6 +82,64 @@ impl DiagramView {
                 }
             }
         }
+    }
+
+    /// The find bar's hits ([`DiagramView::set_found`]) on screen, each its label's text block
+    /// painted again as a PDF's match is: what lies there, the prims that `meet` it and the paper
+    /// under them, taken by the PDF's colour matrix to the scheme's `search-match` colours, the
+    /// paper to the match background and the ink to the match foreground, so a label reads as a
+    /// matched word does in a note, a light one on a dark fill as well. One pass for every block,
+    /// as a PDF paints its page's matches.
+    pub(super) fn paint_found(
+        &self,
+        snapshot: &gtk::Snapshot,
+        prims: &[Prim],
+        meets: impl Fn(usize, &Rect) -> bool,
+        visible: &Rect,
+        cache: &paint::Cache,
+        tint: paint::Tint,
+    ) {
+        let found = self.imp().found.borrow();
+        let found: HashSet<&str> = found.iter().map(String::as_str).collect();
+        // A hit's own label whatever its bounds, an edge label's being only its anchor.
+        let hit = |i: usize, prim: &Prim| {
+            meets(i, visible) && found.contains(prim.cell()) && prim.is_label_of(prim.cell())
+        };
+        let blocks: Vec<Rect> = (prims.iter().enumerate())
+            .filter(|(i, prim)| hit(*i, prim))
+            .filter_map(|(i, _)| cache.label_box(i))
+            .collect();
+        let Some(area) = blocks.iter().copied().reduce(|a, b| a.union(&b)) else {
+            return;
+        };
+        let Some((background, foreground)) = crate::editor::scheme_match_look() else {
+            return;
+        };
+        let [paper, ink] = [Color::WHITE, Color::BLACK].map(|c| {
+            let c = tint.colour(c);
+            [c.r, c.g, c.b]
+        });
+        let theme = accent_core::pdf::Theme::Recolour { paper, ink };
+        let (matrix, offset) = crate::pdf::view::match_matrix(theme, background, foreground);
+        let page = self.sheet().and_then(|sheet| sheet.scene.background);
+        let page = paint::rgba(tint.colour(page.unwrap_or(Color::WHITE)));
+        let frame = self.imp().frame.get();
+        let path = gsk::PathBuilder::new();
+        for block in &blocks {
+            path.add_rect(&paint::grect(&frame.rect(block)));
+        }
+        snapshot.push_fill(&path.to_path(), gsk::FillRule::Winding);
+        snapshot.push_color_matrix(
+            &graphene::Matrix::from_float(matrix),
+            &graphene::Vec4::from_float(offset),
+        );
+        snapshot.append_color(&page, &paint::grect(&frame.rect(&area)));
+        let under = |i: usize, prim: &Prim| hit(i, prim) || meets(i, &area);
+        for (i, prim) in prims.iter().enumerate().filter(|(i, prim)| under(*i, prim)) {
+            paint::prim(snapshot, self.upcast_ref(), i, prim, &frame, cache, tint);
+        }
+        snapshot.pop();
+        snapshot.pop();
     }
 
     /// The selection, its handles and whatever a drag is doing, over the page.

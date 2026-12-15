@@ -571,9 +571,13 @@ impl App {
         if self.notebook_of(pane).is_some() || self.rendered_in(pane).is_some() || graph.is_some() {
             pane.find.research();
         }
-        // A query its pane's bar was put away on while another tab was in front leaves it whole.
+        // A query its pane's bar was put away on while another tab was in front leaves it whole,
+        // and a diagram's hits painted no more.
         if let Some(graph) = graph.filter(|_| !pane.find.is_open()) {
             graph.find_clear();
+        }
+        if let Some(diagram) = self.diagram_of(pane).filter(|_| !pane.find.is_open()) {
+            diagram.find_clear();
         }
         if self.shows_shell(pane) {
             pane.find.close();
