@@ -488,7 +488,8 @@ use user_commands::bench_commands;
 ///   (`kernel::bench_kernel`). Saves: a scratch vault under `/tmp`. `ACCENT_BENCH_KERNEL_SHOT=<png>`
 ///   adds a picture of the window while a cell's last outputs wait, dimmed, for its new ones.
 ///   `spec:<rel>`: notebooks on fake kernelspecs it writes into `JUPYTER_PATH`, a scratch
-///   folder under `/tmp` (`kernel::bench_kernelspec`).
+///   folder under `/tmp` (`kernel::bench_kernelspec`). `stuck:<rel>`: cells that leave the
+///   kernel sending no output, which they say, and Restart Kernel there (`kernel::bench_kernel_stuck`).
 /// - `ACCENT_BENCH_NOTEBOOK_DEBUG=<rel>`: a notebook it writes at `<rel>`, its cells debugged in
 ///   its ipykernel (`notebook_debug::bench_notebook_debug`). Saves: a scratch vault under `/tmp`.
 /// - `ACCENT_BENCH_REPLACE=1`: Search-pane Replace All updates.

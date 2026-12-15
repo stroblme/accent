@@ -64,6 +64,9 @@ pub(super) fn bench_kernel(app: &Rc<App>, rel: &str) {
     if let Some(rel) = rel.strip_prefix("spec:") {
         return bench_kernelspec(app, rel);
     }
+    if let Some(rel) = rel.strip_prefix("stuck:") {
+        return bench_kernel_stuck(app, rel);
+    }
     let (app, rel) = (app.clone(), rel.to_string());
     glib::spawn_future_local(async move {
         if let Some(remote) = app.vault().and_then(|v| v.remote()).cloned() {
@@ -276,6 +279,114 @@ pub(super) fn bench_kernel(app: &Rc<App>, rel: &str) {
             false => println!("bench kernel closed kernel_gone=true"),
         }
         bench_quit(&app);
+    });
+}
+
+/// The cells [`bench_kernel_stuck`] runs: a flood of displays to interrupt, a cell that leaves ipykernel's
+/// IOPub silent for good as an interrupt landing in a `print` can (ISSUES.md, ipykernel 7.4.0),
+/// by keeping the lock `OutStream` writes under, each flush giving up after a second rather than
+/// ten, and a print.
+const STUCK: [&str; 3] = [
+    "from IPython.display import display\nwhile True: display(1)",
+    "import sys, time\nfor out in (sys.stdout, sys.stderr): out.flush_timeout = 1\n\
+     print('before', flush=True)\nsys.stdout._buffer_lock.acquire()\ntime.sleep(60)",
+    "print('after')",
+];
+
+/// `ACCENT_BENCH_KERNEL=stuck:<rel>`: [`STUCK`] written at `<rel>` and run: an interrupt that
+/// leaves the kernel sending output says nothing more, one that leaves it silent ends its cell
+/// saying so with Restart Kernel beside, as does the cell run after it, and Restart Kernel there
+/// takes both lines away and runs again. Prints `bench kernel stuck …` lines.
+fn bench_kernel_stuck(app: &Rc<App>, rel: &str) {
+    let (app, rel) = (app.clone(), rel.to_string());
+    glib::spawn_future_local(async move {
+        let Some(vault) = app.vault().cloned() else {
+            return bench_quit(&app);
+        };
+        let notebook = notebook_of("python3", "python", &STUCK);
+        let written = crate::work::off_thread("kernel drill", {
+            let rel = rel.clone();
+            move || vault.save(&rel, &notebook, None).map(drop)
+        });
+        if !matches!(written.await, Some(Ok(()))) {
+            println!("bench kernel stuck timeout write");
+            return bench_quit(&app);
+        }
+        app.open_path(&rel);
+        let opened = || app.doc_for(&rel).and_then(|d| d.notebook().cloned());
+        let Some(tab) = until(&app, "tab", opened).await else {
+            return;
+        };
+        let act = |action: &str| {
+            let _ = WidgetExt::activate_action(&app.window, action, None);
+        };
+        let muted = |n: usize| {
+            tab.bench_muted(n)
+                .map_or("none".to_string(), |l| l.text().into())
+        };
+        // The flood's outputs, as many as came in its two seconds, are not printed.
+        let print = |n: usize, said: &str| {
+            if n > 0 {
+                print_cell(&tab, n, &format!("stuck {said} "));
+            }
+            let execution = tab.bench_execution(n).unwrap_or_default();
+            println!(
+                "bench kernel stuck {said} execution={execution} muted={:?}",
+                muted(n)
+            );
+        };
+
+        tab.bench_select(0);
+        act("win.notebook-run-cell");
+        if !interrupt(&app, &tab, 0, false).await {
+            return;
+        }
+        print(0, "sending");
+
+        tab.bench_select(1);
+        act("win.notebook-run-cell");
+        let before = || {
+            tab.bench_cell(1)
+                .filter(|(_, outputs, _)| !outputs.is_empty())
+        };
+        if until(&app, "before", before).await.is_none() {
+            return;
+        }
+        act("win.notebook-interrupt");
+        if !done(&app, &tab, "silent interrupt").await {
+            return;
+        }
+        print(1, "silent");
+
+        tab.bench_select(2);
+        act("win.notebook-run-cell");
+        if !done(&app, &tab, "later").await {
+            return;
+        }
+        print(2, "later");
+
+        // The line's own link, as a click on it follows it.
+        if let Some(line) = tab.bench_muted(2) {
+            line.emit_by_name::<bool>("activate-link", &[&"restart"]);
+        }
+        println!(
+            "bench kernel stuck restarted muted={:?},{:?} starting={}",
+            muted(1),
+            muted(2),
+            u8::from(tab.bench_kernel_what() == "starting")
+        );
+        act("win.notebook-run-cell");
+        if !done(&app, &tab, "after restart").await {
+            return;
+        }
+        print(2, "restarted");
+        app.stop_kernel(&tab);
+        if until(&app, "kernel gone", || kernel_gone().then_some(()))
+            .await
+            .is_some()
+        {
+            bench_quit(&app);
+        }
     });
 }
 
@@ -497,11 +608,12 @@ async fn flood(app: &Rc<App>, tab: &Rc<NotebookTab>, n: usize) -> bool {
     let cut = first.ends_with(" characters left out …") && first.chars().count() <= LINE;
     let bounded = text.len() <= HEAD + TAIL + 1024 && text.contains(" left out …\n");
     println!(
-        "bench kernel flood interrupted={} bounded={} cut={} responsive={}",
+        "bench kernel flood interrupted={} bounded={} cut={} responsive={} muted={}",
         u8::from(tab.bench_execution(n).as_deref() == Some("Failed")),
         u8::from(bounded),
         u8::from(cut),
-        u8::from(ms < 10_000.0)
+        u8::from(ms < 10_000.0),
+        u8::from(tab.bench_muted(n).is_some())
     );
     true
 }

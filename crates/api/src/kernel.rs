@@ -89,10 +89,14 @@ pub enum News {
         prompt: String,
         password: bool,
     },
+    /// The run is over; `muted` when the kernel stopped sending output before its end, its
+    /// reply come but its IOPub silent (ISSUES.md, ipykernel 7.4.0), so that it shows none until
+    /// it is restarted.
     Done {
         run: u64,
         status: Status,
         count: Option<u32>,
+        muted: bool,
     },
     /// Over: on its own with `error` its last words, or stopped with `None`.
     Ended { error: Option<String> },

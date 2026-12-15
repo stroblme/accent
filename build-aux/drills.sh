@@ -160,6 +160,16 @@ drill_kernel() {
 	expect kernel kernel
 }
 
+# A kernel left sending no output by an interrupt, which the cells say, and Restart Kernel there.
+# Its cell keeps ipykernel's output lock as such an interrupt can, so the drill needs no luck.
+drill_kernel_stuck() {
+	export HOME="$dir/home"
+	mkdir "$HOME"
+	python3 -c "import ipykernel" 2>/dev/null || { echo "SKIPPED the stuck kernel drill: no ipykernel"; return 0; }
+	launch 150 ACCENT_BENCH_KERNEL=stuck:stuck.ipynb >"$dir/kernel-stuck" || { cat "$dir/kernel-stuck"; return 1; }
+	expect kernel-stuck "kernel stuck"
+}
+
 # A notebook's cells debugged in its kernel, under a scratch HOME as the kernel's drill is. Its
 # budget is a run on a loaded host (38 s on AMCOMP beside 20 spinning loops in a 10-CPU scope) and
 # then a step's own 90 s wait, as the kernel drill's is.

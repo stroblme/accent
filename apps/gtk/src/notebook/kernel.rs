@@ -639,12 +639,36 @@ impl NotebookTab {
         }
     }
 
+    /// Cell `id` says the kernel stopped sending output, offering Restart Kernel there, which
+    /// selects the cell first, as its buttons do, so that the notebook is the one restarted.
+    fn say_muted(self: &Rc<Self>, id: CellId) {
+        let Some(view) = self.view_of(Some(id)) else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        view.say_muted(move || {
+            if let Some(tab) = weak.upgrade() {
+                tab.select(id);
+                if let Some((_, editor)) = tab.editor(id) {
+                    editor.view.grab_focus();
+                }
+                let _ = tab.scroller.activate_action("win.notebook-restart", None);
+            }
+        });
+    }
+
+    /// The kernel sends output again, or is over: no cell says it stopped.
+    fn unmute(&self) {
+        self.views.borrow().iter().for_each(|view| view.end_muted());
+    }
+
     /// The kernel is over: its runs end where they are, each cell counted as the model has it,
-    /// and one still showing the last run's outputs has none.
+    /// one still showing the last run's outputs has none, and none says it stopped sending output.
     fn kernel_over(self: &Rc<Self>) {
         let Some(kernel) = self.kernel.kernel.take() else {
             return;
         };
+        self.unmute();
         self.stale_execution();
         kernel.outbox.take();
         let stale = kernel.stale.take();
@@ -1072,8 +1096,10 @@ impl App {
             }
         };
         match news {
-            // The last run's outputs stay, dimmed, for the new ones to be held against.
+            // The last run's outputs stay, dimmed, for the new ones to be held against. Its IOPub
+            // said so, so a run that ended muted had not seen it stop for good.
             News::Started { run, count } => {
+                tab.unmute();
                 if let Some(id) = cell(run) {
                     kernel.stale.borrow_mut().insert(run, count);
                     if let Some(view) = tab.view_of(Some(id)) {
@@ -1125,7 +1151,12 @@ impl App {
                     self.ask(&tab, &kernel, id, &prompt, password);
                 }
             }
-            News::Done { run, status, count } => {
+            News::Done {
+                run,
+                status,
+                count,
+                muted,
+            } => {
                 kernel.clear_next.borrow_mut().remove(&run);
                 let stale = kernel.stale.borrow_mut().remove(&run);
                 let Some(RunJob { cell: id, source }) = kernel.runs.borrow_mut().remove(&run)
@@ -1153,6 +1184,9 @@ impl App {
                     tab.leave_execution(id);
                 }
                 tab.end_ask(id);
+                if muted {
+                    tab.say_muted(id);
+                }
                 tab.relabel(id);
                 if kernel.debugged.get() == Some(run) {
                     kernel.debugged.set(None);
@@ -1382,6 +1416,11 @@ impl NotebookTab {
     /// for an idle, which a busy loop runs after the drill's own timeouts.
     pub fn bench_busy(&self) -> bool {
         self.kernel().is_some_and(|k| !k.runs.borrow().is_empty()) || self.kernel.due.get()
+    }
+
+    /// What cell `n` says under its outputs once the kernel stopped sending output.
+    pub fn bench_muted(&self, n: usize) -> Option<gtk::Label> {
+        self.views.borrow().get(n)?.muted()
     }
 
     /// The prompt `input()` shows, whether its entry hides what is typed, and the entry.

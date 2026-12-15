@@ -28,9 +28,9 @@ const BATCH: Duration = Duration::from_millis(100);
 /// a flood, cut and moved on, is all new at each batch.
 const RATE: f64 = (1 << 20) as f64;
 /// How long a run whose reply has come waits for IOPub's `idle` once IOPub has said nothing more
-/// of it: IOPub is a PUB socket, which drops what a slow reader leaves in its queue, an `idle`
-/// too (an interrupted flood on a loaded machine, 2026-12-13), and nbclient waits as long
-/// (`iopub_timeout`).
+/// of it, as nbclient waits (`iopub_timeout`): IOPub is a PUB socket, which may drop what a slow
+/// reader leaves in its queue, and an interrupt can leave ipykernel 7.4's IOPub silent for good
+/// (ISSUES.md), the run then ending [`muted`](News::Done).
 const QUIET: Duration = Duration::from_secs(4);
 
 /// A running kernel and the runs it has been sent.
@@ -307,7 +307,7 @@ fn hold(held: &mut Vec<News>, news: News) {
 /// The runs a kernel has been sent, by their `execute_request`'s id, and what each still waits
 /// for: a run is done once both its shell reply and IOPub's `idle` after it have come, in either
 /// order, outputs arriving until the second, or [`QUIET`] after the reply and the last IOPub said
-/// of it without an `idle`.
+/// of it without an `idle`, muted when IOPub also never sent what comes before a reply.
 #[derive(Default)]
 pub(crate) struct Runs {
     pending: HashMap<String, Pending>,
@@ -321,6 +321,9 @@ struct Pending {
     idle: bool,
     /// When the kernel last said anything of it.
     heard: Instant,
+    /// Whether IOPub has said anything of it, its `busy` first, and whether that was its error.
+    published: bool,
+    erred: bool,
     outputs: Outputs,
 }
 
@@ -332,6 +335,8 @@ impl Runs {
             reply: None,
             idle: false,
             heard: Instant::now(),
+            published: false,
+            erred: false,
             outputs: Outputs::default(),
         };
         self.pending.insert(msg_id, pending);
@@ -361,7 +366,9 @@ impl Runs {
         news
     }
 
-    /// Run `id`, whose reply has come, is over: the stream text it holds back, and its end.
+    /// Run `id`, whose reply has come, is over: the stream text it holds back, and its end, muted
+    /// when it ends with no `idle` and IOPub never sent what a kernel publishes before its reply:
+    /// its `busy`, or for a failed run its error.
     fn end(&mut self, id: &str, now: Instant) -> Vec<News> {
         let Some(mut pending) = self.pending.remove(id) else {
             return Vec::new();
@@ -370,8 +377,15 @@ impl Runs {
             return Vec::new();
         };
         let run = pending.run;
+        let failed = status == Status::Error && !pending.erred;
+        let muted = !pending.idle && (!pending.published || failed);
         let mut news = pending.outputs.end(run, now);
-        news.push(News::Done { run, status, count });
+        news.push(News::Done {
+            run,
+            status,
+            count,
+            muted,
+        });
         if self.asking.as_ref().is_some_and(|(asked, _)| *asked == run) {
             self.asking = None;
         }
@@ -412,6 +426,10 @@ impl Runs {
             return Vec::new();
         };
         pending.heard = now;
+        if *channel == Channel::Iopub {
+            pending.published = true;
+            pending.erred |= msg.header.msg_type == "error";
+        }
         let (run, content) = (pending.run, &msg.content);
         if (*channel, msg.header.msg_type.as_str()) == (Channel::Iopub, "stream") {
             let name = content["name"].as_str().unwrap_or("stdout");
@@ -711,6 +729,7 @@ mod tests {
                 run: 7,
                 status: Status::Ok,
                 count: Some(1),
+                muted: false,
             };
             let started = News::Started {
                 run: 7,
@@ -756,6 +775,7 @@ mod tests {
             run: 3,
             status: Status::Aborted,
             count: None,
+            muted: false,
         };
         assert_eq!(news, [done]);
     }
@@ -904,7 +924,7 @@ mod tests {
         runs.register("ours".to_string(), 1);
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let reply = json!({"status": "error", "execution_count": 2});
+        let reply = json!({"status": "ok", "execution_count": 2});
         runs.take(&message(Channel::Shell, "execute_reply", reply), at(0));
         let stream = json!({"name": "stdout", "text": "late\n"});
         runs.take(&message(Channel::Iopub, "stream", stream), at(1_000));
@@ -914,12 +934,52 @@ mod tests {
         assert!(runs.flush(at(4_999)).is_empty());
         let done = News::Done {
             run: 1,
-            status: Status::Error,
+            status: Status::Ok,
             count: Some(2),
+            muted: false,
         };
         assert_eq!(runs.flush(at(5_000)), [done]);
         let idle = message(Channel::Iopub, "status", json!({"execution_state": "idle"}));
         assert!(runs.take(&idle, at(5_001)).is_empty());
+    }
+
+    /// The messages a stuck ipykernel 7.4 sends (ISSUES.md): an interrupted run's reply says
+    /// it failed, but IOPub sent no error and no `idle`; a later run's reply comes with nothing
+    /// at all on IOPub. Both end muted.
+    #[test]
+    fn a_run_ends_muted_once_iopub_falls_silent() {
+        let iopub = |msg_type, content| message(Channel::Iopub, msg_type, content);
+        let reply = |status| message(Channel::Shell, "execute_reply", json!({"status": status}));
+        let busy = iopub("status", json!({"execution_state": "busy"}));
+        let error = iopub(
+            "error",
+            json!({"ename": "KeyboardInterrupt", "evalue": "", "traceback": []}),
+        );
+        let start = Instant::now();
+        for (said, status, muted) in [
+            (vec![busy.clone(), reply("error")], Status::Error, true),
+            (vec![reply("ok")], Status::Ok, true),
+            (
+                vec![busy.clone(), error, reply("error")],
+                Status::Error,
+                false,
+            ),
+            (vec![busy, reply("ok")], Status::Ok, false),
+        ] {
+            let mut runs = Runs::default();
+            runs.register("ours".to_string(), 1);
+            for incoming in &said {
+                runs.take(incoming, start);
+            }
+            let done = runs.flush(start + QUIET).pop();
+            let ended = News::Done {
+                run: 1,
+                status,
+                count: None,
+                muted,
+            };
+            assert_eq!(done, Some(ended));
+        }
     }
 
     /// What waits for a link that is behind keeps what the window would end up showing: a clear

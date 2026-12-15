@@ -65,6 +65,8 @@ pub struct CellView {
     pub outputs: Outputs,
     /// What `input()` asks under the outputs, while it asks.
     asking: RefCell<Option<gtk::Box>>,
+    /// The line under the outputs saying the kernel stopped sending output, until it ends.
+    muted: RefCell<Option<gtk::Label>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,6 +262,7 @@ impl CellView {
             spell: RefCell::default(),
             outputs,
             asking: RefCell::default(),
+            muted: RefCell::default(),
         }
     }
 
@@ -358,6 +361,41 @@ impl CellView {
         if let Some(row) = self.asking.take() {
             self.body.remove(&row);
         }
+    }
+
+    /// Say under the outputs that the kernel stopped sending output, as the line over a long
+    /// output says what it hides, offering Restart Kernel, which `restart` does. It fades in.
+    pub fn say_muted(&self, restart: impl Fn() + 'static) {
+        if self.muted.borrow().is_some() {
+            return;
+        }
+        let label = gtk::Label::builder()
+            .label(MUTED)
+            .use_markup(true)
+            .wrap(true)
+            .xalign(0.0)
+            .build();
+        label.add_css_class("monospace");
+        label.connect_activate_link(move |_, _| {
+            restart();
+            glib::Propagation::Stop
+        });
+        self.body.append(&label);
+        crate::widgets::fade_in(&label);
+        self.muted.replace(Some(label));
+    }
+
+    /// The kernel that stopped sending output ended: the line saying so goes.
+    pub fn end_muted(&self) {
+        if let Some(label) = self.muted.take() {
+            self.body.remove(&label);
+        }
+    }
+
+    /// The line saying the kernel stopped sending output, while it shows.
+    #[cfg(feature = "bench")]
+    pub fn muted(&self) -> Option<gtk::Label> {
+        self.muted.borrow().clone()
     }
 
     #[cfg(feature = "bench")]
@@ -650,6 +688,9 @@ pub const RAIL_ROOM: i32 = RAIL + SPACING;
 const MARGIN: i32 = 8;
 /// The room above and below a cell's text inside its editor.
 const EDGE: i32 = 6;
+/// What a cell says once the kernel stopped sending output (`say_muted`).
+const MUTED: &str = "<span fgalpha=\"55%\">The kernel stopped sending output.</span>  \
+                     <a href=\"restart\">Restart Kernel</a>";
 /// How long a new editor is held at its placeholder's height at most, for a placeholder taller
 /// than its text: long enough for a busy machine to have laid out the rest, which `refit` lets
 /// go of at once.

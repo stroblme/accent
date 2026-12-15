@@ -1,0 +1,8 @@
+bench kernel stuck sending execution=Failed muted="none"
+bench kernel stuck silent cell 2 count=[2] outputs=stream:"before\n"
+bench kernel stuck silent execution=Failed muted="The kernel stopped sending output.  Restart Kernel"
+bench kernel stuck later cell 3 count=[ ] outputs=0
+bench kernel stuck later execution=Succeeded muted="The kernel stopped sending output.  Restart Kernel"
+bench kernel stuck restarted muted="none","none" starting=1
+bench kernel stuck restarted cell 3 count=[1] outputs=stream:"after\n"
+bench kernel stuck restarted execution=Succeeded muted="none"
