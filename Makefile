@@ -562,8 +562,11 @@ cargo-sources:
 		Cargo.lock -o build-aux/cargo-sources.json
 
 ## flatpak: build and install the Flatpak (needs org.flatpak.Builder and the GNOME 51 SDK)
+# Ubuntu's AppArmor profile for fusermount3 refuses the socket the Builder's sandboxed rofiles-fuse
+# hands it (ISSUES.md), so where that profile is installed the build copies its checkouts instead.
 flatpak:
 	flatpak run org.flatpak.Builder --user --install --force-clean \
+		$(if $(wildcard /etc/apparmor.d/fusermount3),--disable-rofiles-fuse) \
 		build-aux/build build-aux/$(APP_ID).yml
 
 ## clean: remove build artifacts
