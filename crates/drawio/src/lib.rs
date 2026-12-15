@@ -35,7 +35,7 @@ pub use geom::{PathCmd, Point, Rect};
 pub use label::{Marks, Run};
 pub use model::{Cell, CellId, File, Page};
 pub use placeholders::{Context, Now};
-pub use route::{Constraint, anchors};
+pub use route::{Constraint, anchors, anchors_placed};
 pub use scene::{
     Align, Cap, Font, ImageSource, Join, Paint, Prim, Scene, Stroke, VAlign, scene, scene_with,
 };

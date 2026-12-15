@@ -7,8 +7,9 @@
 
 mod orth;
 
+use crate::edit::Placed;
 use crate::geom::{self, Point, Rect};
-use crate::model::{Cell, Page};
+use crate::model::{Cell, Geometry, Page};
 use crate::perimeter::{Outline, PerimeterKind};
 use crate::shapes;
 use crate::style::{Resolved, parse_num};
@@ -48,6 +49,12 @@ impl Terminal {
         let bounds = (drawn.flatten())
             .or_else(|| page.absolute_rect(&cell.id))
             .or_else(|| port_rect(page, cell))?;
+        Some(Terminal::at(page, cell, bounds))
+    }
+
+    /// Vertex `cell` of `page` as an edge end met at `bounds`, its box as [`Terminal::of`] finds
+    /// it.
+    pub(crate) fn at(page: &Page, cell: &Cell, bounds: Rect) -> Terminal {
         let style = cell.style.resolve(false);
         let rotation = style.num("rotation", 0.0);
         let outline = Outline::of(&style);
@@ -57,7 +64,7 @@ impl Terminal {
             Some(stencil) => stencil.perimeter_bounds(bounds, outline.direction.vertical()),
             None => bounds,
         };
-        Some(Terminal {
+        Terminal {
             bounds,
             rotation,
             outline,
@@ -73,7 +80,7 @@ impl Terminal {
             },
             anchors_as_drawn: !style.flag("legacyAnchorPoints", true),
             anchors_unturned: !style.flag("anchorPointDirection", true),
-        })
+        }
     }
 
     /// Where the edge styles route from in `bounds`, the terminal's own or a rounded copy: the
@@ -102,13 +109,19 @@ fn port_rect(page: &Page, cell: &Cell) -> Option<Rect> {
         true => crate::edit::bounds(page, parent).map_or((0.0, 0.0), |b| (b.w, b.h)),
         false => (corner.w, corner.h),
     };
+    Some(port_at(g, corner, (w, h)))
+}
+
+/// Where a vertex of geometry `g` sits on a parent whose corner is `corner` and size `(w, h)`
+/// ([`port_rect`]).
+pub(crate) fn port_at(g: &Geometry, corner: Rect, (w, h): (f64, f64)) -> Rect {
     let o = g.offset.unwrap_or_default();
-    Some(Rect::new(
+    Rect::new(
         corner.x + g.x * w + o.x,
         corner.y + g.y * h + o.y,
         g.width,
         g.height,
-    ))
+    )
 }
 
 /// Everything routing one edge needs, in absolute page coordinates.
@@ -192,9 +205,22 @@ pub fn anchors(page: &Page, id: &str) -> Vec<(Point, Constraint)> {
     let Some(cell) = page.cell(id) else {
         return Vec::new();
     };
-    let Some(terminal) = Terminal::of(page, cell) else {
-        return Vec::new();
-    };
+    match Terminal::of(page, cell) {
+        Some(terminal) => anchors_of(page, cell, &terminal),
+        None => Vec::new(),
+    }
+}
+
+/// [`anchors`] of vertex `cell` where `placed` meets it, for every vertex of a page at once.
+pub fn anchors_placed(page: &Page, cell: &Cell, placed: &Placed) -> Vec<(Point, Constraint)> {
+    match placed.end(&cell.id) {
+        Some(end) => anchors_of(page, cell, &Terminal::at(page, cell, end)),
+        None => Vec::new(),
+    }
+}
+
+/// [`anchors`] of vertex `cell` as `terminal`.
+fn anchors_of(page: &Page, cell: &Cell, terminal: &Terminal) -> Vec<(Point, Constraint)> {
     let style = cell.style.resolve(false);
     let (w, h) = match terminal.outline.direction.vertical() {
         true => (terminal.bounds.h, terminal.bounds.w),
@@ -206,7 +232,7 @@ pub fn anchors(page: &Page, id: &str) -> Vec<(Point, Constraint)> {
     };
     constraints
         .into_iter()
-        .map(|c| (connection_point(&terminal, &c), c))
+        .map(|c| (connection_point(terminal, &c), c))
         .collect()
 }
 

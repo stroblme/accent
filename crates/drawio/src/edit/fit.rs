@@ -6,7 +6,7 @@
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use super::{remove_with_edges, translate};
-use crate::geom::Rect;
+use crate::geom::{Point, Rect};
 use crate::model::{Cell, CellId, Page};
 use crate::shapes::DEFAULT_STARTSIZE;
 use crate::style::Resolved;
@@ -88,6 +88,81 @@ pub fn is_transparent(cell: &Cell) -> bool {
 pub fn bounds(p: &Page, cell: &Cell) -> Option<Rect> {
     let r = p.absolute_rect(&cell.id)?;
     own_box(p, cell).map(|b| b.translate(r.x, r.y))
+}
+
+/// Where every vertex a root holds is, read down from the roots once with each group's box
+/// measured once, for a whole page's measure: [`bounds`] and [`crate::anchors`] each walk the page
+/// for one cell, which over every cell of a page of nested groups costs its cells squared. A cell
+/// in a `parent` loop, which no root holds and nothing draws, has no place.
+pub struct Placed {
+    /// [`bounds`] of each vertex that has them.
+    bounds: HashMap<CellId, Rect>,
+    /// Where each vertex is met as an edge end, as [`crate::route`] meets it.
+    ends: HashMap<CellId, Rect>,
+}
+
+impl Placed {
+    pub fn of(p: &Page) -> Placed {
+        let index = Index::of(p);
+        let page = index.on(p);
+        let (mut bounds, mut ends) = (HashMap::new(), HashMap::new());
+        // The groups with `transparentBounds=1` measured so far, in their own frames.
+        let mut boxes: HashMap<CellId, Rect> = HashMap::new();
+        // Each cell with the origin its parents give it (`Page::origin_of`), and its parent's
+        // corner and size as a port on it takes them.
+        type Next<'a> = (&'a Cell, Point, Option<(Rect, (f64, f64))>);
+        let roots = p.cells.iter().filter(|c| c.parent.is_none());
+        let mut next: Vec<Next> = roots.map(|c| (c, Point::default(), None)).collect();
+        let mut seen = HashSet::new();
+        while let Some((cell, origin, parent)) = next.pop() {
+            if !seen.insert(cell.id.as_str()) {
+                continue;
+            }
+            let g = cell.geometry.as_ref();
+            let corner = g
+                .filter(|g| cell.vertex && !g.relative)
+                .map(|g| Rect::new(origin.x + g.x, origin.y + g.y, g.width, g.height));
+            let transparent = is_transparent(cell);
+            if transparent && corner.is_some() && !boxes.contains_key(&cell.id) {
+                boxes.extend(transparent_all(&page, cell));
+            }
+            let held = boxes.get(&cell.id).filter(|_| transparent);
+            let placed = match transparent {
+                true => corner.zip(held).map(|(c, b)| b.translate(c.x, c.y)),
+                false => corner,
+            };
+            let port = || {
+                let g = g.filter(|g| cell.vertex && g.relative)?;
+                let (corner, size) = parent?;
+                Some(crate::route::port_at(g, corner, size))
+            };
+            // As `Terminal::of` meets it.
+            if let Some(end) = placed.or(corner).or_else(port) {
+                ends.insert(cell.id.clone(), end);
+            }
+            if let Some(r) = placed {
+                bounds.insert(cell.id.clone(), r);
+            }
+            let size = |c: Rect| match transparent {
+                true => held.map_or((0.0, 0.0), |b| (b.w, b.h)),
+                false => (c.w, c.h),
+            };
+            let inner = corner.map_or(origin, |c| Point::new(c.x, c.y));
+            let as_parent = corner.map(|c| (c, size(c)));
+            next.extend(page.children(&cell.id).map(|c| (c, inner, as_parent)));
+        }
+        Placed { bounds, ends }
+    }
+
+    /// [`bounds`] of vertex `id`.
+    pub fn bounds(&self, id: &str) -> Option<Rect> {
+        self.bounds.get(id).copied()
+    }
+
+    /// Where vertex `id` is met as an edge end.
+    pub(crate) fn end(&self, id: &str) -> Option<Rect> {
+        self.ends.get(id).copied()
+    }
 }
 
 /// [`bounds`] in the cell's own frame, from its corner.

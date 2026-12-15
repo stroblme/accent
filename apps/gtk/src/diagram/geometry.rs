@@ -613,6 +613,8 @@ impl Sheet {
             placed: placed(page),
             ..Sheet::default()
         };
+        // Every cell measured from one walk down the page, which leaves a `parent` loop out.
+        let measured = accent_drawio::edit::Placed::of(page);
         for cell in &page.cells {
             let Some(parent) = cell.parent.as_deref() else {
                 continue;
@@ -626,7 +628,7 @@ impl Sheet {
             if cell.edge {
                 sheet.edges.insert(cell.id.clone());
             }
-            if let Some(r) = accent_drawio::edit::bounds(page, cell) {
+            if let Some(r) = measured.bounds(&cell.id) {
                 sheet.rects.insert(cell.id.clone(), r);
             }
             if cell.vertex && cell.style.get("transparentBounds") == Some("1") {
@@ -662,7 +664,7 @@ impl Sheet {
                 .iter()
                 .any(|(k, v)| k == "connectable" && v == "0");
             if cell.vertex && connectable && !locked.contains(&cell.id) {
-                let anchors = accent_drawio::anchors(page, &cell.id);
+                let anchors = accent_drawio::anchors_placed(page, cell, &measured);
                 if !anchors.is_empty() {
                     sheet.anchors.insert(cell.id.clone(), anchors);
                 }
@@ -1948,5 +1950,35 @@ mod tests {
         );
         assert_eq!(sheet.open_group(&ids(&["a", "b"])), None);
         assert_eq!(sheet.all(), ["s", "t"]);
+    }
+
+    /// A page of 20,000 boxes each in the one before, and 2,000 in a `parent` loop, is measured in
+    /// one walk: each cell measured alone took the nested boxes 12 s in release and the loop 51 s
+    /// (2026-12-15). The loop draws nothing and is left out.
+    #[test]
+    fn a_deep_page_is_measured_at_once_and_a_parent_loop_left_out() {
+        let mut page = Page::blank("P", "p");
+        let r = Rect::new(1.0, 1.0, 10.0, 10.0);
+        let mut parent = "1".to_string();
+        for i in 0..20_000 {
+            let id = format!("n{i}");
+            page.cells
+                .push(accent_drawio::Cell::new_vertex(&id, &parent, r, "", ""));
+            parent = id;
+        }
+        for i in 0..2_000 {
+            let parent = format!("l{}", (i + 1) % 2_000);
+            let cell = accent_drawio::Cell::new_vertex(&format!("l{i}"), &parent, r, "", "");
+            page.cells.push(cell);
+        }
+        let started = std::time::Instant::now();
+        let sheet = Sheet::of(&page, &Context::default());
+        let took = started.elapsed();
+        assert_eq!(
+            sheet.rect("n19999"),
+            Some(Rect::new(20_000.0, 20_000.0, 10.0, 10.0))
+        );
+        assert!(sheet.anchors.contains_key("n19999") && sheet.rect("l0").is_none());
+        assert!(took < std::time::Duration::from_secs(20), "{took:?}");
     }
 }

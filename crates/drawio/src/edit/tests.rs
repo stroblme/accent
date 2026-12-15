@@ -1376,3 +1376,45 @@ fn a_shape_resized_scales_what_it_holds_as_draw_io_s_handles_do() {
         .unwrap();
     assert_eq!(geometry(&e, "c").rect(), Rect::new(10.0, 30.0, 20.0, 20.0));
 }
+
+/// A page measured at once places each vertex as `bounds` and `anchors` measure it alone: in
+/// groups, under a chain of groups with `transparentBounds=1`, as a port and on one, hidden, and
+/// on an edge. A cell in a `parent` loop or under no root has no place.
+#[test]
+fn a_page_placed_at_once_is_where_each_cell_is_measured_alone() {
+    let xml = r#"<mxfile><diagram name="P" id="p"><mxGraphModel><root>
+        <mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="g" parent="1" vertex="1" style="group"><mxGeometry x="10" y="20" width="200" height="100" as="geometry"/></mxCell>
+        <mxCell id="a" parent="g" vertex="1" style="ellipse"><mxGeometry x="5" y="5" width="40" height="30" as="geometry"/></mxCell>
+        <mxCell id="p" parent="a" vertex="1" style=""><mxGeometry x="1" y="0.5" width="10" height="10" relative="1" as="geometry"><mxPoint x="-5" y="-5" as="offset"/></mxGeometry></mxCell>
+        <mxCell id="q" parent="p" vertex="1" style=""><mxGeometry x="2" y="3" width="4" height="4" as="geometry"/></mxCell>
+        <mxCell id="t" parent="1" vertex="1" style="group;transparentBounds=1;groupPadding=4;"><mxGeometry as="geometry"/></mxCell>
+        <mxCell id="u" parent="t" vertex="1" style="swimlane;transparentBounds=1;startSize=20;"><mxGeometry as="geometry"/></mxCell>
+        <mxCell id="b" parent="u" vertex="1" style=""><mxGeometry x="300" y="40" width="20" height="20" as="geometry"/></mxCell>
+        <mxCell id="tp" parent="t" vertex="1" style=""><mxGeometry x="0.5" y="1" width="6" height="6" relative="1" as="geometry"/></mxCell>
+        <mxCell id="h" parent="g" vertex="1" visible="0" style=""><mxGeometry x="50" y="50" width="10" height="10" as="geometry"/></mxCell>
+        <mxCell id="empty" parent="1" vertex="1" style="group;transparentBounds=1;"><mxGeometry x="7" y="8" as="geometry"/></mxCell>
+        <mxCell id="e" parent="1" edge="1" source="a" target="b" style=""><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="l" parent="e" vertex="1" style="text"><mxGeometry x="-0.5" width="10" height="10" relative="1" as="geometry"/></mxCell>
+        <mxCell id="on" parent="e" vertex="1" style=""><mxGeometry x="3" y="4" width="10" height="10" as="geometry"/></mxCell>
+        <mxCell id="x" parent="y" vertex="1" style=""><mxGeometry x="1" y="1" width="10" height="10" as="geometry"/></mxCell>
+        <mxCell id="y" parent="x" vertex="1" style=""><mxGeometry x="1" y="1" width="10" height="10" as="geometry"/></mxCell>
+        <mxCell id="lost" parent="nowhere" vertex="1" style=""><mxGeometry x="1" y="1" width="10" height="10" as="geometry"/></mxCell>
+        </root></mxGraphModel></diagram></mxfile>"#;
+    let file = File::from_bytes(xml.as_bytes()).unwrap();
+    let page = &file.pages[0];
+    let placed = Placed::of(page);
+    for id in [
+        "g", "a", "p", "q", "t", "u", "b", "tp", "h", "empty", "l", "on",
+    ] {
+        let cell = page.cell(id).unwrap();
+        assert_eq!(placed.bounds(id), bounds(page, cell), "{id}");
+        let alone = crate::anchors(page, id);
+        assert_eq!(crate::anchors_placed(page, cell, &placed), alone, "{id}");
+    }
+    assert!(!crate::anchors(page, "p").is_empty() && placed.bounds("t").is_some());
+    for id in ["x", "y", "lost"] {
+        assert_eq!(placed.bounds(id), None, "{id}");
+        assert_eq!(placed.end(id), None, "{id}");
+    }
+}
