@@ -355,10 +355,11 @@ drill_pdf_turned() {
 # double click takes what a note's does on `isn't`, `a,b` and `beta_gamma`; Ctrl+F takes a word
 # double-clicked, leaves the query alone over two lines and over one typed in the bar, and takes a
 # line over an open bar; Ctrl+Shift+F takes a line to Search; the window draws a match and the
-# current one in the colours a note's editor paints them in, light and dark. Then over a presented
-# note a double click selects a word of the preview and of a table cell, and Ctrl+F takes the
-# preview's selection rather than its hidden editor's and the cell's, which Ctrl+Shift+F takes
-# too, and a diagram label's being edited (DESIGN.md, PDF and Find bar).
+# current one in the colours a note's editor paints them in, light and dark, and dims the current
+# one on a page left white under the dark theme. Then over a presented note a double click
+# selects a word of the preview and of a table cell, and Ctrl+F takes the preview's selection
+# rather than its hidden editor's and the cell's, which Ctrl+Shift+F takes too, and a diagram
+# label's being edited (DESIGN.md, PDF and Find bar).
 drill_pdf_words() {
 	test -e "$pdfium" || { echo "SKIPPED the PDF words drill: no libpdfium"; return 0; }
 	launch 120 ACCENT_BENCH_PDF=words >"$dir/words"
@@ -383,7 +384,8 @@ drill_pdf_words() {
 		'bench words cell search Some("omega")' \
 		'bench words diagram seeded query="eta"'
 	grep -q '^bench words colour light other=true current=true ' "$dir/words" &&
-		grep -q '^bench words colour dark other=true current=true ' "$dir/words" || { cat "$dir/words"; return 1; }
+		grep -q '^bench words colour dark other=true current=true ' "$dir/words" &&
+		grep -q '^bench words colour plain dimmed=true ' "$dir/words" || { cat "$dir/words"; return 1; }
 }
 
 # Its shells are real, so under a scratch HOME, running `true`, `false`, `pwd` and `sleep`.

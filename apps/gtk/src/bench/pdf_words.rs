@@ -129,7 +129,8 @@ async fn drill(app: &Rc<App>) -> Vec<String> {
     println!("bench words fourth selected={:?}", selected());
     let mut words = Vec::new();
     for (word, nth) in WORDS {
-        super::git::xtest(&format!("{}; down; up; down; up", at(word, nth))).await;
+        // A second apart, so no press is counted as the third of a click before it.
+        super::git::xtest(&format!("sleep 1; {}; down; up; down; up", at(word, nth))).await;
         words.push(selected());
     }
 
@@ -199,10 +200,14 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
         super::git::xtest(&format!("{blank}; down; up")).await;
     }
     pdf.set_zoom(pdfview::PdfZoom::Scale(2.0));
-    for (name, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
-        crate::theme::apply(theme);
-        app.restyle_all();
-        glib::timeout_future(Duration::from_millis(500)).await;
+    let hex = |p: Option<[u8; 3]>| {
+        p.map_or("-".to_string(), |[r, g, b]| {
+            format!("#{r:02x}{g:02x}{b:02x}")
+        })
+    };
+    // The page searched for `o` again, pictured as `name`: the middle of a match beside the
+    // current one, then of the current one.
+    let on_page = async |name: &str| {
         app.open_path(NAME);
         pdf.scroll_to(pdfview::Anchor {
             page: 0,
@@ -217,10 +222,8 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
             let (page, r) = *pdf.matches_found().get(at)?;
             let (x, y) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
             let r = reader.widget_rect(page, &Rect::from_corners((x, y), (x, y)))?;
-            reader.compute_point(
-                &app.window,
-                &graphene::Point::new(r.x() as f32, r.y() as f32),
-            )
+            let p = graphene::Point::new(r.x() as f32, r.y() as f32);
+            reader.compute_point(&app.window, &p)
         };
         let label = pdf.matches_label();
         let current = label
@@ -229,11 +232,17 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
             .and_then(|n| n.parse::<usize>().ok());
         let (current, total) = (current.unwrap_or(1) - 1, pdf.matches_found().len());
         let other = (current + 1) % total.max(1);
-        let page = pixels(
+        pixels(
             app,
             &format!("pdf-{name}"),
             [middle(other), middle(current)],
-        );
+        )
+    };
+    for (name, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
+        crate::theme::apply(theme);
+        app.restyle_all();
+        glib::timeout_future(Duration::from_millis(500)).await;
+        let page = on_page(name).await;
         app.open_path(NOTE);
         let _ = WidgetExt::activate_action(&app.window, "win.find", None);
         bar.query_box().set_text("alpha");
@@ -261,11 +270,6 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
             (page[i].zip(note[i]))
                 .is_some_and(|(a, b)| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 4))
         };
-        let hex = |p: Option<[u8; 3]>| {
-            p.map_or("-".to_string(), |[r, g, b]| {
-                format!("#{r:02x}{g:02x}{b:02x}")
-            })
-        };
         println!(
             "bench words colour {name} other={} current={} pdf={} note={} pdf_current={} note_current={}",
             same(0),
@@ -276,6 +280,18 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
             hex(note[1])
         );
     }
+    // A page left white under the dark theme, Invert putting it on the other half's paper: its
+    // current match is dimmed by the page's ink, darker than the match beside it.
+    pdf.toggle_invert();
+    let [other, current] = on_page("plain").await;
+    pdf.toggle_invert();
+    let sum = |p: Option<[u8; 3]>| p.map_or(0, |p| p.iter().map(|&c| u32::from(c)).sum::<u32>());
+    println!(
+        "bench words colour plain dimmed={} pdf={} pdf_current={}",
+        sum(current) + 30 < sum(other),
+        hex(other),
+        hex(current)
+    );
 }
 
 /// The colour the window draws at each of `points`, and under `ACCENT_BENCH_SHOTS=<dir>` the
@@ -335,7 +351,7 @@ async fn surfaces(app: &Rc<App>, pdf_words: &[String]) {
         for ((word, nth), pdf) in WORDS.into_iter().zip(pdf_words) {
             let view: &gtk::TextView = tab.view.upcast_ref();
             super::git::xtest(&format!(
-                "{}; down; up; down; up",
+                "sleep 1; {}; down; up; down; up",
                 aim(view, word, nth as i32)
             ))
             .await;

@@ -369,9 +369,11 @@ impl imp::PdfView {
             .chain(spot.map(|(_, spot)| spot))
             .collect();
         if !chosen.is_empty() {
+            // The page's own ink is the text dimmed, as the app's is a note's: a page left white
+            // under a dark theme would otherwise be dimmed by a light grey, which hardly shows.
+            let ink = theme::rgba(shown([0; 3], theme), obj.color().alpha());
             let scheme = crate::editor::editor_scheme();
-            let colour =
-                crate::multicaret::selection_colour(scheme.as_ref(), obj.has_focus(), obj.color());
+            let colour = crate::multicaret::selection_colour(scheme.as_ref(), obj.has_focus(), ink);
             for mark in chosen {
                 snapshot.append_color(&colour, &layout.rect_of(rect, &mark));
             }
