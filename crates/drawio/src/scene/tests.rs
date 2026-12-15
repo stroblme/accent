@@ -930,6 +930,38 @@ fn a_port_on_a_group_sized_by_what_it_holds_is_placed_by_that_size() {
     assert_eq!(route.first(), Some(&Point::new(85.0, 30.0)), "{route:?}");
 }
 
+/// Arrows between groups with `transparentBounds=1` meet each round what it holds, from one
+/// measure of the page: each end measured alone took a scene of 2,000 such groups 10 s in
+/// release, and of 4,000 42 s (2026-12-15).
+#[test]
+fn arrows_on_groups_sized_by_what_they_hold_are_met_from_one_measure() {
+    let mut cells = Vec::new();
+    for i in 0..2_000 {
+        let (group, held) = (format!("g{i}"), Rect::new(i as f64 * 50.0, 0.0, 30.0, 30.0));
+        let style = "group;transparentBounds=1;";
+        cells.push(Cell::new_vertex(&group, "1", Rect::default(), style, ""));
+        cells.push(Cell::new_vertex(&format!("b{i}"), &group, held, "", ""));
+        if i > 0 {
+            let (from, at) = (format!("g{}", i - 1), Point::default());
+            let ends = ((Some(from.as_str()), at), (Some(group.as_str()), at));
+            cells.push(Cell::new_edge(&format!("e{i}"), "1", ends.0, ends.1, ""));
+        }
+    }
+    // An end on a cell no root holds, which nothing draws, is loose at its point.
+    let lost = Cell::new_vertex("lost", "nowhere", Rect::new(0.0, 0.0, 10.0, 10.0), "", "");
+    let loose = (Some("lost"), Point::new(5.0, 500.0));
+    let end = (None, Point::new(105.0, 500.0));
+    cells.extend([lost, Cell::new_edge("loose", "1", loose, end, "")]);
+    let started = std::time::Instant::now();
+    let s = scene(&page(cells));
+    let took = started.elapsed();
+    let route = s.route("e1").unwrap();
+    let met = [Point::new(30.0, 15.0), Point::new(50.0, 15.0)];
+    assert!(route.len() == 2 && route.iter().zip(met).all(|(a, b)| a.distance(b) < 1e-9));
+    assert_eq!(s.route("loose").unwrap()[0], Point::new(5.0, 500.0));
+    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
+}
+
 /// Boxes nested deeper than a recursion over them has stack for are drawn, resized with what they
 /// hold, and as groups with `transparentBounds=1` measured by what they hold and drawn. A
 /// recursion ran out of a test thread's stack below 5,000 boxes drawn, 1,000 resized and 5,000

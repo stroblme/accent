@@ -6,6 +6,7 @@
 //! Toolkit-independent display lists in paint order and page coordinates.
 //! The toolkit paints each [`Prim`] and measures text.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::comic::{self, Jiggle};
@@ -503,6 +504,7 @@ impl<'a> Builder<'a> {
                 .collect(),
             children: HashMap::new(),
             boxes: HashMap::new(),
+            ends: OnceCell::new(),
         };
         for (i, cell) in page.cells.iter().enumerate() {
             if let Some(parent) = cell.parent.as_deref() {
@@ -558,6 +560,8 @@ struct Builder<'a> {
     children: HashMap<&'a str, Vec<usize>>,
     /// The boxes of the groups with `transparentBounds=1` measured so far, in their own frames.
     boxes: HashMap<CellId, Rect>,
+    /// Where each vertex is met as an edge end, measured once the first edge asks.
+    ends: OnceCell<edit::Placed>,
 }
 
 impl edit::Cells for Builder<'_> {
@@ -1102,9 +1106,14 @@ impl<'a> Builder<'a> {
         )
     }
 
-    /// The vertex an edge end is attached to, as routing needs it.
+    /// The vertex an edge end is attached to, as routing needs it, where the page placed at once
+    /// meets it: measuring each end alone reads the page for it, a page of arrows on groups with
+    /// `transparentBounds=1` taking their ends times its cells. An end on a cell no root holds,
+    /// which nothing draws, is loose.
     fn terminal(&self, id: Option<&str>) -> Option<Terminal> {
-        Terminal::of(self.page, self.cell(id?)?)
+        let cell = self.cell(id?)?;
+        let ends = self.ends.get_or_init(|| edit::Placed::of(self.page));
+        Some(Terminal::at(self.page, cell, ends.end(&cell.id)?))
     }
 
     /// A cell's label, placed as `mxCellRenderer.getLabelBounds` and `rotateLabelBounds` place
