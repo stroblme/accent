@@ -1144,7 +1144,10 @@ impl PdfTab {
         *self.searched.borrow_mut() = (text.to_string(), options);
         self.matches.borrow_mut().clear();
         self.current.set(None);
-        self.walking.set(!text.is_empty());
+        // Only where the render thread will answer: not while the bytes are on their way, nor
+        // over a file that did not open, whose thread drops what it is asked until a reload.
+        self.walking
+            .set(!text.is_empty() && self.started() && !self.failed.get());
         self.jump.set(jump);
         self.view.set_marks(std::collections::HashMap::new());
         self.view.set_current_mark(None);
@@ -1336,6 +1339,9 @@ impl PdfTab {
         if !self.failed.replace(true) && pdf::available() {
             self.watch_while_failed();
         }
+        // The search asked of it is dropped, so the readout says what was found.
+        self.walking.set(false);
+        self.on_matches.emit(self);
         self.show_status(message);
         self.on_open.emit(self);
     }
