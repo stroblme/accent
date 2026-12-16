@@ -255,45 +255,34 @@ fn project_override(root: &Path, file: &Path) -> Option<String> {
         .ancestors()
         .take_while(|dir| dir.starts_with(root))
     {
-        let config = dir.join("pyrightconfig.json");
-        if config.is_file() {
+        let pyrightconfig = dir.join("pyrightconfig.json");
+        let pyproject = dir.join("pyproject.toml");
+        let (config, venv) = if pyrightconfig.is_file() {
             let settings: Value =
-                serde_json::from_str(&std::fs::read_to_string(&config).ok()?).ok()?;
-            return if pyright_venv(&settings) {
-                Some(
-                    config
-                        .strip_prefix(root)
-                        .ok()?
-                        .to_string_lossy()
-                        .into_owned(),
-                )
-            } else {
-                None
-            };
-        }
-        let config = dir.join("pyproject.toml");
-        if config.is_file() {
-            let table: toml::Table = std::fs::read_to_string(&config).ok()?.parse().ok()?;
-            if let Some(settings) = table.get("tool").and_then(|tool| tool.get("pyright")) {
-                return if settings.get("venv").is_some() && settings.get("venvPath").is_some() {
-                    Some(
-                        config
-                            .strip_prefix(root)
-                            .ok()?
-                            .to_string_lossy()
-                            .into_owned(),
-                    )
-                } else {
-                    None
-                };
+                serde_json::from_str(&std::fs::read_to_string(&pyrightconfig).ok()?).ok()?;
+            (
+                pyrightconfig,
+                pyright_venv(|key| settings.get(key).is_some()),
+            )
+        } else if pyproject.is_file() {
+            let table: toml::Table = std::fs::read_to_string(&pyproject).ok()?.parse().ok()?;
+            // A pyproject.toml with no pyright table leaves the question to the folders above.
+            match table.get("tool").and_then(|tool| tool.get("pyright")) {
+                Some(settings) => (pyproject, pyright_venv(|key| settings.get(key).is_some())),
+                None => continue,
             }
-        }
+        } else {
+            continue;
+        };
+        let rel = config.strip_prefix(root).ok()?;
+        return venv.then(|| rel.to_string_lossy().into_owned());
     }
     None
 }
 
-fn pyright_venv(settings: &Value) -> bool {
-    settings.get("venv").is_some() && settings.get("venvPath").is_some()
+/// Whether pyright's settings name a virtual environment, `has` saying which keys they hold.
+fn pyright_venv(has: impl Fn(&str) -> bool) -> bool {
+    has("venv") && has("venvPath")
 }
 
 #[cfg(test)]
@@ -339,6 +328,17 @@ mod tests {
         .unwrap();
         assert_eq!(
             project_override(root.path(), &project.join("code.py")),
+            Some("project/pyproject.toml".into())
+        );
+        // One with no pyright table of its own leaves it to the folder above.
+        std::fs::create_dir(project.join("sub")).unwrap();
+        std::fs::write(
+            project.join("sub/pyproject.toml"),
+            "[project]\nname = 'sub'\n",
+        )
+        .unwrap();
+        assert_eq!(
+            project_override(root.path(), &project.join("sub/code.py")),
             Some("project/pyproject.toml".into())
         );
         std::fs::write(
