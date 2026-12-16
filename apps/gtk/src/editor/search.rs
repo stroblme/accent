@@ -1,6 +1,6 @@
 //! Buffer-local find, replace, occurrence highlighting and match navigation.
 //!
-//! Widgets live in `find.rs`, one bar per pane; each searched view keeps its own query and
+//! Widgets live in `find/mod.rs`, one bar per pane; each searched view keeps its own query and
 //! matches in a [`Finder`].
 
 use super::{Tab, caret, line_end};
@@ -588,7 +588,7 @@ pub(crate) fn when_measured(
 }
 
 impl Tab {
-    // The widgets live in `find.rs`, one bar per pane, and the query and matches in the tab's
+    // The widgets live in `find/mod.rs`, one bar per pane, and the query and matches in the tab's
     // [`Finder`]. What stays here is the caret and scroll moves that follow a jump.
 
     /// Highlight other case-insensitive occurrences of the selection ([`paint_occurrences`]),
@@ -743,7 +743,7 @@ impl Tab {
         // So `F3` and `Shift+F3` step through the matched text from here on. Painting it is turned
         // off with the same breath, and not merely left alone: a query handed over while the bar
         // was up would light up every match. The bar turns it back on the moment it is opened or
-        // typed in (`find.rs::search`), which is when a reader has asked to see every match
+        // typed in (`find/mod.rs::search`), which is when a reader has asked to see every match
         // rather than the one they were sent to.
         self.find.set_query(&self.buffer.text(&start, &end, false));
         self.find.set_highlight(false);

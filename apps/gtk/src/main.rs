@@ -562,49 +562,6 @@ impl App {
         self.doc_of(pane)?.pdf().cloned()
     }
 
-    /// Retarget Find to the pane's document; hide it over shells because VTE owns their scrollback.
-    fn retarget_find(&self, pane: &Pane) {
-        pane.find.retarget(self.tab_of(pane), self.finder_of(pane));
-        let graph = self.graph_of(pane);
-        if self.notebook_of(pane).is_some() || self.rendered_in(pane).is_some() || graph.is_some() {
-            pane.find.research();
-        }
-        // A query its pane's bar was put away on while another tab was in front leaves it whole,
-        // and a diagram's hits painted no more.
-        if let Some(graph) = graph.filter(|_| !pane.find.is_open()) {
-            graph.find_clear();
-        }
-        if let Some(diagram) = self.diagram_of(pane).filter(|_| !pane.find.is_open()) {
-            diagram.find_clear();
-        }
-        if self.shows_shell(pane) {
-            pane.find.close();
-        }
-    }
-
-    /// The text `pane`'s find bar searches: the column of its document the keyboard is in, a
-    /// comparison's read-only one included (user decision 2026-11-06), or the document's own.
-    fn finder_of(&self, pane: &Pane) -> Option<Rc<editor::Finder>> {
-        let focused = self.focused().and_downcast::<sourceview5::View>();
-        self.doc_of(pane)?.finder(focused.as_ref())
-    }
-
-    /// Whether what `pane` is showing is a shell, which is the one document neither find nor go
-    /// to line can address: vte keeps its own scrollback and counts no lines of ours.
-    fn shows_shell(&self, pane: &Pane) -> bool {
-        self.doc_of(pane)
-            .is_some_and(|doc| doc.terminal().is_some())
-    }
-
-    /// Open Find in the active pane, preserving other panes' queries; ignore shells.
-    fn open_find(&self, mode: find::Mode) {
-        let pane = self.pane();
-        if self.shows_shell(&pane) {
-            return;
-        }
-        pane.find.open(mode);
-    }
-
     fn doc_for_page(&self, page: &adw::TabPage) -> Option<Doc> {
         self.docs
             .borrow()

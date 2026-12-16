@@ -3,113 +3,14 @@
 
 use super::*;
 use crate::chrome::wire_chrome;
+use crate::find::window::{keyboard_of, wire_find_focus};
 use crate::save::SavesModel;
 use crate::statusbar::window::wire_statusbar;
 
 /// Everything one pane's tab view has to answer for. Called for the pane the window is built with
 /// and for every pane a split adds, so a new pane behaves exactly like the first one.
 pub fn wire_pane(app: &Rc<App>, pane: &Rc<Pane>) {
-    // While a note is presented, or its preview tab is in front, there is no editor on screen, so
-    // find and go to line address the rendered preview instead. Closures rather than a
-    // back-reference, so `find.rs` never sees `App`, and each of them answers for *this* pane:
-    // the other pane's PDF must not decide whether this bar counts in pages.
-    pane.find.wire(find::Wiring {
-        presenting: Box::new(glib::clone!(
-            #[weak]
-            app,
-            #[weak]
-            pane,
-            #[upgrade_or]
-            false,
-            // A PDF and a notebook answer find and go-to themselves, whether or not anything is
-            // being presented, a diagram go-to, and the graph find.
-            move || {
-                app.presents_rendered(&pane)
-                    || app.rendered_in(&pane).is_some()
-                    || app.pdf_of(&pane).is_some()
-                    || app.notebook_of(&pane).is_some()
-                    || app.diagram_of(&pane).is_some()
-                    || app.graph_of(&pane).is_some()
-            }
-        )),
-        notebook: Box::new(glib::clone!(
-            #[weak]
-            app,
-            #[weak]
-            pane,
-            #[upgrade_or]
-            None,
-            move || app.notebook_of(&pane).map(|nb| nb.rewritable())
-        )),
-        selected: Box::new(glib::clone!(
-            #[weak]
-            app,
-            #[weak]
-            pane,
-            #[upgrade_or]
-            None,
-            move || app.selected_query(&pane)
-        )),
-        preview: Box::new(glib::clone!(
-            #[weak]
-            app,
-            #[weak]
-            pane,
-            move |op| app.preview_find(&pane, op)
-        )),
-        pages: Box::new(glib::clone!(
-            #[weak]
-            app,
-            #[weak]
-            pane,
-            #[upgrade_or]
-            None,
-            move || {
-                app.pdf_of(&pane)
-                    .map(|pdf| pdf.page_count())
-                    .or_else(|| app.diagram_of(&pane).map(|d| d.page_count()))
-                    .or_else(|| app.notebook_of(&pane).map(|nb| nb.cell_count()))
-            }
-        )),
-        pdf: Box::new(glib::clone!(
-            #[weak]
-            app,
-            #[weak]
-            pane,
-            #[upgrade_or]
-            false,
-            move || app.pdf_of(&pane).is_some()
-        )),
-        ranked: Box::new(glib::clone!(
-            #[weak]
-            app,
-            #[weak]
-            pane,
-            #[upgrade_or]
-            false,
-            move || app.graph_of(&pane).is_some()
-        )),
-        mark: Box::new(glib::clone!(
-            #[weak]
-            app,
-            #[weak]
-            pane,
-            move || {
-                if let Some(here) = app.here(&pane) {
-                    app.record(here);
-                }
-            }
-        )),
-        keyboard: Box::new(glib::clone!(
-            #[weak]
-            app,
-            #[weak]
-            pane,
-            #[upgrade_or]
-            None,
-            move || keyboard_of(&app, &pane)
-        )),
-    });
+    app.wire_find(pane);
     // A tab may only go once its buffer is on disk. When the save fails the close stops here and
     // `AdwTabView` waits for `close_page_finish`, which the dialog calls with the user's answer.
     pane.tabs.connect_close_page(glib::clone!(
@@ -694,30 +595,7 @@ fn wire_empty_drop(app: &Rc<App>) {
 pub fn wire_window(app: &Rc<App>) {
     wire_statusbar(app);
     wire_empty_drop(app);
-
-    // Find searches the column the keyboard is in (user decision 2026-11-06): the keyboard moved
-    // into another column of a comparison, a merge or a staged change points its pane's bar there.
-    app.window.connect_focus_widget_notify(glib::clone!(
-        #[weak]
-        app,
-        move |_| {
-            let Some(pane) = app.keyboard_pane() else {
-                return;
-            };
-            let moved = app
-                .focused()
-                .is_some_and(|focus| focus.is::<sourceview5::View>())
-                && app.finder_of(&pane).is_some_and(|finder| {
-                    !pane
-                        .find
-                        .finder()
-                        .is_some_and(|mine| Rc::ptr_eq(&mine, &finder))
-                });
-            if moved {
-                app.retarget_find(&pane);
-            }
-        }
-    ));
+    wire_find_focus(app);
 
     // The `Ctrl+Tab` card: a row clicked ends the chord there, a click beside it where it began.
     let weak = Rc::downgrade(app);
@@ -1128,15 +1006,6 @@ pub fn escape_first(app: &Rc<App>) -> bool {
     }
     app.set_presenting(false);
     true
-}
-
-/// What takes the keyboard back in `pane` once what was over it lets go: the rendered note
-/// presented over it, else the document it shows.
-fn keyboard_of(app: &App, pane: &Pane) -> Option<gtk::Widget> {
-    match app.presents_rendered(pane) {
-        true => Some(app.preview.borrow().as_ref()?.focus_target().clone()),
-        false => app.key_target(pane),
-    }
 }
 
 /// Whether `event` is the chord Presentation Mode is bound to, as the table has it now.

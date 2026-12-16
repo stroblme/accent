@@ -16,6 +16,8 @@ use gtk::{gdk, glib};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
+pub(crate) mod window;
+
 /// Shared text labels for case, whole-word and regex toggles.
 /// Adwaita has no suitable glyphs; Aa, Word and .* follow familiar editor conventions.
 pub const TOGGLES: [(&str, &str); 3] = [
@@ -64,7 +66,7 @@ pub enum PreviewOp {
     },
 }
 
-/// Pane-local window operations supplied as closures so find.rs remains independent of App.
+/// Pane-local window operations supplied as closures so find/mod.rs remains independent of App.
 pub struct Wiring {
     /// Whether something other than this pane's editor — the rendered preview, a PDF or a
     /// notebook — is what the user is looking at, so find and go-to are addressed there instead.

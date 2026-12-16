@@ -1,6 +1,6 @@
 //! One editor tab: view, buffer, etag, banner and debounced editing work.
 //!
-//! Each pane's `find.rs` bar drives the tab's query and can also search presentation mode.
+//! Each pane's `find/mod.rs` bar drives the tab's query and can also search presentation mode.
 //! Callbacks carry tab events and closures supply vault access, letting tabs move and close
 //! without depending on app state.
 
