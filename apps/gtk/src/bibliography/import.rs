@@ -1,4 +1,6 @@
-use super::edit::{apply, field, form_dialog, form_view, form_window, review};
+use super::edit::{
+    apply, edited, field, field_choices, form_dialog, form_view, form_window, review,
+};
 use super::*;
 use crate::statusbar::Bytes;
 use accent_core::bib::Attachment;
@@ -167,9 +169,7 @@ impl App {
                 let mut text = imported.rename(0, &key.text()).map_err(|e| e.to_string())?;
                 for (name, old, entry) in &rows {
                     if entry.text().as_str() != old {
-                        text = Library::parse(&text)
-                            .and_then(|b| b.set_field(0, name, &entry.text()))
-                            .map_err(|e| e.to_string())?;
+                        text = edited(&text, |b| b.set_field(0, name, &entry.text()))?;
                     }
                 }
                 let incoming = Library::parse(&text).map_err(|e| e.to_string())?;
@@ -232,27 +232,14 @@ impl App {
                 Err(e) => return app.cannot("read metadata", e),
             };
             let form = dialogs::form();
-            let mut rows = Vec::new();
-            for f in &incoming.entries[0].fields {
-                if f.name == "file" {
-                    continue;
-                }
-                let old = bib.value(&bib.entries[index], &f.name);
-                let new = incoming.value(&incoming.entries[0], &f.name);
-                if old == new {
-                    continue;
-                }
-                let choice = gtk::CheckButton::with_label(&format!(
-                    "{}: {} → {}",
-                    f.name,
-                    if old.is_empty() { "(empty)" } else { &old },
-                    new
-                ));
-                choice.set_active(old.is_empty());
-                form.append(&choice);
-                // Resolve provider macros rather than introducing undefined strings locally.
-                rows.push((f.name.clone(), new, choice));
-            }
+            // Each row takes the field's value: resolve provider macros rather than introducing
+            // undefined strings locally.
+            let rows = field_choices(
+                &form,
+                &incoming.entries[0].fields,
+                |name| bib.value(&bib.entries[index], name),
+                |name| incoming.value(&incoming.entries[0], name),
+            );
             if rows.is_empty() {
                 return app.toast("Reference metadata is up to date");
             }
@@ -267,9 +254,7 @@ impl App {
                     let mut after = bib.source.clone();
                     for (name, value, choice) in &rows {
                         if choice.is_active() {
-                            after = Library::parse(&after)
-                                .and_then(|b| b.set_field(index, name, value))
-                                .map_err(|e| e.to_string())?;
+                            after = edited(&after, |b| b.set_field(index, name, value))?;
                         }
                     }
                     if target.text() != bib.source {

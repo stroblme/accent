@@ -75,6 +75,47 @@ pub(super) fn field(form: &gtk::Box, name: &str, value: &str) -> gtk::Entry {
     entry
 }
 
+/// A checkbox on `form` for each of `fields` but `file` that `old` and `new` give different
+/// values, reading "name: old → new" and ticked where `old` has none. Each comes with the field's
+/// name and its `new` value.
+pub(super) fn field_choices(
+    form: &gtk::Box,
+    fields: &[bib::Field],
+    old: impl Fn(&str) -> String,
+    new: impl Fn(&str) -> String,
+) -> Vec<(String, String, gtk::CheckButton)> {
+    let mut choices = Vec::new();
+    for f in fields {
+        if f.name == "file" {
+            continue;
+        }
+        let (old, new) = (old(&f.name), new(&f.name));
+        if old == new {
+            continue;
+        }
+        let choice = gtk::CheckButton::with_label(&format!(
+            "{}: {} → {}",
+            f.name,
+            if old.is_empty() { "(empty)" } else { &old },
+            new
+        ));
+        choice.set_active(old.is_empty());
+        form.append(&choice);
+        choices.push((f.name.clone(), new, choice));
+    }
+    choices
+}
+
+/// `text` read as a library and changed by `edit`, with an error as a form shows it.
+pub(super) fn edited(
+    text: &str,
+    edit: impl FnOnce(Library) -> accent_core::Result<String>,
+) -> Result<String, String> {
+    Library::parse(text)
+        .and_then(edit)
+        .map_err(|e| e.to_string())
+}
+
 /// One buffer edit, refused if either the source or its save state changed during review.
 pub(super) fn apply(tab: &Rc<Tab>, before: &str, after: &str) -> Result<(), String> {
     if !tab.view.is_editable() {
@@ -196,9 +237,7 @@ pub(super) fn edit(app: &Rc<App>, tab: &Rc<Tab>, index: usize) {
         let mut changed = before.clone();
         for (name, old, entry) in &rows {
             if entry.text().as_str() != old {
-                changed = Library::parse(&changed)
-                    .and_then(|b| b.set_field(index, name, &entry.text()))
-                    .map_err(|e| e.to_string())?;
+                changed = edited(&changed, |b| b.set_field(index, name, &entry.text()))?;
             }
         }
         apply(&tab, &before, &changed)
@@ -442,31 +481,29 @@ fn merge(app: &Rc<App>, tab: &Rc<Tab>, bib: Library) {
 
 fn merge_pair(app: &Rc<App>, tab: &Rc<Tab>, bib: Library, (keep, remove): (usize, usize)) {
     let form = dialogs::form();
-    form.append(&gtk::Label::builder().label(format!("Keep {} and merge {} into it. Choose fields to replace. Both entries’ attachments are kept.",bib.entries[keep].key,bib.entries[remove].key)).wrap(true).xalign(0.0).build());
-    let mut fields = Vec::new();
-    for f in &bib.entries[remove].fields {
-        if f.name == "file" {
-            continue;
-        }
-        let old = bib.value(&bib.entries[keep], &f.name);
-        let new = bib.value(&bib.entries[remove], &f.name);
-        if old == new {
-            continue;
-        }
-        let choice = gtk::CheckButton::with_label(&format!(
-            "{}: {} → {}",
-            f.name,
-            if old.is_empty() { "(empty)" } else { &old },
-            new
-        ));
-        choice.set_active(old.is_empty());
-        form.append(&choice);
-        fields.push((
-            f.name.clone(),
-            bib.raw(&bib.entries[remove], &f.name).unwrap().to_string(),
-            choice,
-        ));
-    }
+    let intro = format!(
+        "Keep {} and merge {} into it. Choose fields to replace. Both entries’ attachments are kept.",
+        bib.entries[keep].key, bib.entries[remove].key
+    );
+    form.append(
+        &gtk::Label::builder()
+            .label(intro)
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
+    let fields: Vec<_> = field_choices(
+        &form,
+        &bib.entries[remove].fields,
+        |name| bib.value(&bib.entries[keep], name),
+        |name| bib.value(&bib.entries[remove], name),
+    )
+    .into_iter()
+    .map(|(name, _, choice)| {
+        let raw = bib.raw(&bib.entries[remove], &name).unwrap().to_string();
+        (name, raw, choice)
+    })
+    .collect();
     let parent = app.clone();
     let target = tab.clone();
     form_dialog(
@@ -478,9 +515,7 @@ fn merge_pair(app: &Rc<App>, tab: &Rc<Tab>, bib: Library, (keep, remove): (usize
             let mut after = bib.source.clone();
             for (name, raw, choice) in &fields {
                 if choice.is_active() {
-                    after = Library::parse(&after)
-                        .and_then(|b| b.set_raw(keep, name, raw))
-                        .map_err(|e| e.to_string())?;
+                    after = edited(&after, |b| b.set_raw(keep, name, raw))?;
                 }
             }
             let mut files = Attachment::parse(&bib.value(&bib.entries[keep], "file"))
@@ -493,16 +528,14 @@ fn merge_pair(app: &Rc<App>, tab: &Rc<Tab>, bib: Library, (keep, remove): (usize
                 }
             }
             if !files.is_empty() {
-                after = Library::parse(&after)
-                    .and_then(|b| b.set_field(keep, "file", &Attachment::format(&files)))
-                    .map_err(|e| e.to_string())?;
+                after = edited(&after, |b| {
+                    b.set_field(keep, "file", &Attachment::format(&files))
+                })?;
             }
-            after = Library::parse(&after)
-                .and_then(|b| b.remove(&[remove]))
-                .map_err(|e| e.to_string())?;
-            after = Library::parse(&after)
-                .and_then(|b| b.redirect(&bib.entries[remove].key, &bib.entries[keep].key))
-                .map_err(|e| e.to_string())?;
+            after = edited(&after, |b| b.remove(&[remove]))?;
+            after = edited(&after, |b| {
+                b.redirect(&bib.entries[remove].key, &bib.entries[keep].key)
+            })?;
             parent.rename_reference(
                 &target,
                 bib.source.clone(),
