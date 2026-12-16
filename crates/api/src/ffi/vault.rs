@@ -302,6 +302,17 @@ fn linked_files(links: Vec<OutLink>) -> Vec<LinkedFile> {
 mod tests {
     use super::*;
 
+    /// The phone's vault on `root`, unwatched as it opens one, its index in the folder `index`.
+    fn opened(root: &Path, index: &Path) -> Vault {
+        let (inner, events) =
+            crate::Vault::open_unwatched_at(root, &index.join("index.db"), VaultConfig::default())
+                .unwrap();
+        Vault {
+            inner,
+            events: Mutex::new(events),
+        }
+    }
+
     #[test]
     fn opened_ignored_note_is_searchable_through_android_vault() {
         let root = tempfile::tempdir().unwrap();
@@ -309,16 +320,7 @@ mod tests {
         std::fs::write(root.path().join(".gitignore"), "build/\n").unwrap();
         std::fs::create_dir(root.path().join("build")).unwrap();
         std::fs::write(root.path().join("build/out.md"), "zorblat\n").unwrap();
-        let (inner, events) = crate::Vault::open_unwatched_at(
-            root.path(),
-            &index.path().join("index.db"),
-            VaultConfig::default(),
-        )
-        .unwrap();
-        let v = Vault {
-            inner,
-            events: Mutex::new(events),
-        };
+        let v = opened(root.path(), index.path());
         assert!(
             v.search("zorblat".to_string(), 10, false)
                 .unwrap()
@@ -341,16 +343,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let index = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("old.md"), "a").unwrap();
-        let (inner, events) = crate::Vault::open_unwatched_at(
-            root.path(),
-            &index.path().join("index.db"),
-            VaultConfig::default(),
-        )
-        .unwrap();
-        let v = Vault {
-            inner,
-            events: Mutex::new(events),
-        };
+        let v = opened(root.path(), index.path());
         let heard = |wanted: &dyn Fn(&Event) -> bool| {
             let end = std::time::Instant::now() + crate::tests::BUDGET;
             while std::time::Instant::now() < end {
@@ -382,16 +375,7 @@ mod tests {
             let file = std::fs::File::open(root.path().join(rel)).unwrap();
             file.set_modified(at).unwrap();
         }
-        let (inner, events) = crate::Vault::open_unwatched_at(
-            root.path(),
-            &index.path().join("index.db"),
-            VaultConfig::default(),
-        )
-        .unwrap();
-        let v = Vault {
-            inner,
-            events: Mutex::new(events),
-        };
+        let v = opened(root.path(), index.path());
         let listed = |sort, folders_among_files| {
             let order = Order {
                 sort,
@@ -428,16 +412,7 @@ mod tests {
             "---\naccent-target: Logs/{{title}}.md\n---\n# Log\n",
         )
         .unwrap();
-        let (inner, events) = crate::Vault::open_unwatched_at(
-            root.path(),
-            &index.path().join("index.db"),
-            VaultConfig::default(),
-        )
-        .unwrap();
-        let v = Vault {
-            inner,
-            events: Mutex::new(events),
-        };
+        let v = opened(root.path(), index.path());
         let made = || {
             v.note_from_template("Templates/Log.md".to_string())
                 .unwrap()

@@ -2,6 +2,7 @@
 //! keep tests away from the user's cache.
 
 use crate::*;
+use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -150,6 +151,11 @@ pub(crate) fn names(rows: &[FileRow]) -> Vec<String> {
 
 pub(crate) const CONFLICT: &str = "Note.sync-conflict-20260903-101500-ABCDEFG.md";
 
+/// An unwatched [`Local`] on `root`, its index in the folder `index`.
+pub(crate) fn unwatched(root: &Path, index: &Path) -> (Local, Receiver<Event>) {
+    Local::open_with(root, &index.join("index.db"), VaultConfig::default(), false).unwrap()
+}
+
 /// A PDF of one Helvetica line a page, written by hand as `accent_core::pdf_text`'s tests
 /// write theirs.
 pub(crate) fn text_pdf(pages: &[&str]) -> Vec<u8> {
@@ -172,11 +178,17 @@ pub(crate) fn text_pdf(pages: &[&str]) -> Vec<u8> {
             content.len()
         ));
     }
+    pdf_of(&objs)
+}
+
+/// A PDF of `objs`, numbered from 1 in their order with the catalog first, and the
+/// cross-reference table a reader finds them by.
+pub(crate) fn pdf_of(objs: &[impl AsRef<str>]) -> Vec<u8> {
     let mut out = String::from("%PDF-1.4\n");
     let mut offsets = Vec::new();
     for (i, o) in objs.iter().enumerate() {
         offsets.push(out.len());
-        out.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1));
+        out.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, o.as_ref()));
     }
     let xref = out.len();
     out.push_str(&format!(

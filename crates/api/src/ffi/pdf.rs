@@ -419,6 +419,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::text_pdf;
 
     fn scratch(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("accent-ffi-{name}-{}.pdf", std::process::id()))
@@ -508,35 +509,6 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// One 200 x 100 pt page reading "Hello accent" on one line.
-    fn text_pdf() -> Vec<u8> {
-        let content = "BT /F1 24 Tf 20 40 Td (Hello accent) Tj ET";
-        let objs = [
-            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
-            "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
-            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]\
-             /Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>"
-                .to_string(),
-            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_string(),
-            format!("<</Length {}>>stream\n{content}\nendstream", content.len()),
-        ];
-        let mut out = String::from("%PDF-1.4\n");
-        let mut offsets = Vec::new();
-        for (i, o) in objs.iter().enumerate() {
-            offsets.push(out.len());
-            out.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1));
-        }
-        let xref = out.len();
-        out.push_str("xref\n0 6\n0000000000 65535 f \n");
-        for off in offsets {
-            out.push_str(&format!("{off:010} 00000 n \n"));
-        }
-        out.push_str(&format!(
-            "trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n"
-        ));
-        out.into_bytes()
-    }
-
     /// Verify link quads preserve input indices, invalid selections locate
     /// nothing, and followed links locate current glyphs.
     #[test]
@@ -545,7 +517,7 @@ mod tests {
             eprintln!("skipping: no libpdfium");
             return;
         }
-        let s = opened("link", text_pdf());
+        let s = opened("link", text_pdf(&["Hello accent"]));
         let link = |selection: Vec<u32>| PdfLink {
             src_rel_path: "Note.md".to_string(),
             byte_start: 0,
@@ -582,7 +554,7 @@ mod tests {
             eprintln!("skipping: no libpdfium");
             return;
         }
-        let s = opened("print", text_pdf());
+        let s = opened("print", text_pdf(&["Hello accent"]));
         s.add_stroke(0, line(), pen(), 1.0).unwrap();
         let link = |selection: Vec<u32>| PdfLink {
             src_rel_path: "Note.md".to_string(),

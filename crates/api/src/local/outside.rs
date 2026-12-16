@@ -254,7 +254,6 @@ fn changed_dirs(root: &Path, news: &[VaultEvent]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::VaultConfig;
 
     /// Nothing is listed, watched or searched outside the vault but under a folder named first,
     /// and a `..` cannot climb out of one.
@@ -266,13 +265,7 @@ mod tests {
         std::fs::create_dir(outside.path().join("sub")).unwrap();
         std::fs::write(outside.path().join("sub/a.md"), "zorblat\n").unwrap();
         std::fs::write(outside.path().join("b.md"), "b\n").unwrap();
-        let (local, _events) = Local::open_with(
-            vault.path(),
-            &db.path().join("i.db"),
-            VaultConfig::default(),
-            false,
-        )
-        .unwrap();
+        let (local, _events) = crate::tests::unwatched(vault.path(), db.path());
         let dir = outside.path().canonicalize().unwrap();
         let dir = dir.to_str().unwrap();
         let order = Order::default();
@@ -321,13 +314,7 @@ mod tests {
         std::fs::write(outside.path().join(".gitignore"), "build/\n").unwrap();
         std::fs::create_dir(outside.path().join("build")).unwrap();
         std::fs::write(outside.path().join("build/b.md"), "b\n").unwrap();
-        let (local, _events) = Local::open_with(
-            vault.path(),
-            &db.path().join("i.db"),
-            VaultConfig::default(),
-            false,
-        )
-        .unwrap();
+        let (local, _events) = crate::tests::unwatched(vault.path(), db.path());
         let dir = outside.path().canonicalize().unwrap();
         let dir = dir.to_str().unwrap();
         let build = format!("{dir}/build");
@@ -345,13 +332,7 @@ mod tests {
         let db = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("a.md"), "zorblat\n").unwrap();
-        let (local, _events) = Local::open_with(
-            vault.path(),
-            &db.path().join("i.db"),
-            VaultConfig::default(),
-            false,
-        )
-        .unwrap();
+        let (local, _events) = crate::tests::unwatched(vault.path(), db.path());
         let dir = outside.path().canonicalize().unwrap();
         let dir = dir.to_str().unwrap();
         let ask = |method, args| crate::rpc::dispatch(&local, method, &args);
