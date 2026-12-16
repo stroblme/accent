@@ -417,12 +417,7 @@ pub(super) fn bench_close(app: &Rc<App>) {
         println!("bench vault_refs_open {}", vault.strong_count());
         let _hold = gtk_app.hold();
         gtk_app.activate_action("quit", None);
-        for _ in 0..30 {
-            if vault.strong_count() == 0 {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(100)).await;
-        }
+        until("close", "vault let go", 3000, || vault.strong_count() == 0).await;
         let held = vault.strong_count();
         println!("bench vault_refs_after_close {held}");
         std::process::exit(i32::from(held > 0 || kept > 0));
@@ -435,12 +430,10 @@ pub(super) fn bench_close(app: &Rc<App>) {
 async fn bench_dialogs(app: &Rc<App>) -> Vec<(glib::GString, glib::WeakRef<adw::AlertDialog>)> {
     let _ = WidgetExt::activate_action(&app.window, "win.new-file", None);
     // The dialog is built once a worker has the templates.
-    for _ in 0..40 {
-        if app.window.visible_dialog().is_some() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(50)).await;
-    }
+    until("close", "new file", 2000, || {
+        app.window.visible_dialog().is_some()
+    })
+    .await;
     let mut dialogs = vec![bench_cancel(app)];
     if let Some(tab) = app.open_tabs().into_iter().next() {
         app.ask_unsaved(
@@ -537,12 +530,7 @@ pub(super) fn bench_clip(app: &Rc<App>, rel: &str) {
         // A move goes through `plan_moves`, which reads the backlinks out of the index and is
         // refused while the first reconcile is still running — on the generated vault that is
         // half a minute of walking.
-        for _ in 0..300 {
-            if app.reconciled.get() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(200)).await;
-        }
+        until("clip", "reconciled", 60_000, || app.reconciled.get()).await;
         println!("bench clip_reconciled {}", u8::from(app.reconciled.get()));
         let dir = accent_core::path::parent_dir(&rel).to_string();
         // The name a paste beside its source has to land under, spelled out here rather than
@@ -717,14 +705,8 @@ pub(super) fn bench_clip_outside(app: &Rc<App>, dir: &str) {
         let landed = || vault.exists(&deepest) && vault.exists(&one);
         until("clip_outside", "landed", WAIT, landed).await;
         let landed_ms = ms_since(t);
-        let mut said = None;
-        for _ in 0..300 {
-            said = compare::bench_toast(&app).filter(|s| s.starts_with("Copied"));
-            if said.is_some() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(100)).await;
-        }
+        let copied = || compare::bench_toast(&app).filter(|s| s.starts_with("Copied"));
+        let said = until("clip_outside", "toast", 30_000, copied).await;
         let there: Vec<(&str, bool)> = ["a.md", "sub/b.md", "many/29.md", "empty", "out.md"]
             .into_iter()
             .map(|rel| (rel, vault.exists(&format!("{carried}/{rel}"))))

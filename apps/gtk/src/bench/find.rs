@@ -231,12 +231,8 @@ fn bench_find_compare(app: &Rc<App>) {
         let index = compared("bar");
         for (side, case) in [(diff::Side::Old, "old"), (diff::Side::New, "new")] {
             let compare = tab.compare("Mine", ("Index", &index), side, false, None, case);
-            for _ in 0..250 {
-                if compare.settled() {
-                    break;
-                }
-                wait(20).await;
-            }
+            let what = format!("{case} settled");
+            until_every("find", &what, 5000, 20, First::Look, || compare.settled()).await;
             wait(300).await;
             let index = compare.view(side.other()).clone();
             painted(&format!("{case}_opened"), &bar, &tab.view, &index);

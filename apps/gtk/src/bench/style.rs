@@ -610,15 +610,7 @@ async fn bench_wrap_long(app: &Rc<App>) {
     let opened = || {
         (app.open_tabs().into_iter()).find(|tab| tab.rel() == REL && tab.buffer.char_count() > 0)
     };
-    let mut tab = None;
-    for _ in 0..1000 {
-        tab = opened();
-        if tab.is_some() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(5)).await;
-    }
-    let Some(tab) = tab else {
+    let Some(tab) = until_every("wrap_long", "tab", 5000, 5, First::Look, opened).await else {
         return println!("bench wrap_long not_open");
     };
     pumped().await;
@@ -1080,12 +1072,10 @@ async fn bench_dangling(app: Rc<App>, tab: Rc<Tab>) {
 /// with, then close it. Both the resolve and the vault's templates arrive from a worker, so the
 /// dialog is waited for rather than assumed. What cancelling it leaves is [`bench_close`]'s drill.
 pub(super) async fn bench_new_file(app: &Rc<App>, case: &str) {
-    for _ in 0..40 {
-        if app.window.visible_dialog().is_some() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(50)).await;
-    }
+    until("follow", "new file", 2000, || {
+        app.window.visible_dialog().is_some()
+    })
+    .await;
     let dialog = app
         .window
         .visible_dialog()

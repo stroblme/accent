@@ -124,20 +124,19 @@ pub(super) async fn opened_apart(app: &Rc<App>, rel: &str) -> Option<Rc<App>> {
     let _ =
         WidgetExt::activate_action(tree.widget(), "fileops.open-apart", Some(&rel.to_variant()));
     let key = app.root().join(rel).to_string_lossy().into_owned();
-    for _ in 0..50 {
-        glib::timeout_future(Duration::from_millis(100)).await;
-        let apart = shell
-            .windows
-            .borrow()
+    let apart = || {
+        let windows = shell.windows.borrow();
+        let apart = windows
             .iter()
-            .find(|w| !Rc::ptr_eq(w, app) && w.doc_for(&key).is_some())
-            .cloned();
-        if apart.is_some() {
-            return apart;
-        }
+            .find(|w| !Rc::ptr_eq(w, app) && w.doc_for(&key).is_some());
+        apart.cloned()
+    };
+    let what = format!("apart {rel}");
+    let apart = until_every("loose", &what, 5000, 100, First::Sleep, apart).await;
+    if apart.is_none() {
+        println!("bench loose {rel} did not open apart");
     }
-    println!("bench loose {rel} did not open apart");
-    None
+    apart
 }
 
 /// A `w`×`h` PNG of one grey, which the drill tells apart from another by its size.

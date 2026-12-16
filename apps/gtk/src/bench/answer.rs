@@ -48,16 +48,7 @@ pub(super) fn bench_answer(app: &Rc<App>, rel: &str) {
         let Some(vault) = app.vault().cloned() else {
             return bench_quit(&app);
         };
-        app.open_path(&rel);
-        let mut tab = None;
-        for _ in 0..100 {
-            tab = app.open_tabs().into_iter().find(|t| t.rel() == rel);
-            if tab.is_some() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(100)).await;
-        }
-        let Some(tab) = tab else {
+        let Some(tab) = opened_tab(&app, "answer", &rel, 10_000).await else {
             println!("bench answer no_tab {rel}");
             return bench_quit(&app);
         };
@@ -101,13 +92,11 @@ pub(super) fn bench_answer(app: &Rc<App>, rel: &str) {
                 true => Alert::Restore,
                 false => Alert::Compare,
             };
-            for _ in 0..100 {
-                if tab.alert() == Some(wanted) {
-                    break;
-                }
-                glib::timeout_future(Duration::from_millis(50)).await;
-            }
-            if tab.alert() != Some(wanted) {
+            let alerted = || tab.alert() == Some(wanted);
+            if until("answer", &format!("{case} alert"), 5000, alerted)
+                .await
+                .is_none()
+            {
                 println!(
                     "bench answer {case} no_alert changed={changed:?} open={} alert={:?} \
                      modified={} disk_changed={} flight={}",
@@ -145,19 +134,14 @@ pub(super) fn bench_answer(app: &Rc<App>, rel: &str) {
                 }
                 "keep_mine" => {
                     app.answer_banner(&tab);
-                    let mut button = None;
-                    for _ in 0..100 {
-                        button = find_widget(app.window.upcast_ref(), &|w| {
+                    let button = until("answer", "keep mine", 5000, || {
+                        find_widget(app.window.upcast_ref(), &|w| {
                             w.downcast_ref::<gtk::Button>()
                                 .is_some_and(|b| b.label().as_deref() == Some("Keep Mine"))
                         })
-                        .and_downcast::<gtk::Button>();
-                        if button.is_some() {
-                            break;
-                        }
-                        glib::timeout_future(Duration::from_millis(50)).await;
-                    }
-                    let Some(button) = button else {
+                        .and_downcast::<gtk::Button>()
+                    });
+                    let Some(button) = button.await else {
                         println!("bench answer keep_mine no_button");
                         return bench_quit(&app);
                     };
@@ -224,16 +208,7 @@ pub(super) fn bench_answer_same(app: &Rc<App>, rel: &str) {
         for case in [
             "none", "touch", "copy", "inplace", "late", "save", "changed", "racing",
         ] {
-            app.open_path(&rel);
-            let mut tab = None;
-            for _ in 0..100 {
-                tab = app.open_tabs().into_iter().find(|t| t.rel() == rel);
-                if tab.is_some() {
-                    break;
-                }
-                glib::timeout_future(Duration::from_millis(20)).await;
-            }
-            let Some(tab) = tab else {
+            let Some(tab) = opened_tab(&app, "answer same", &rel, 2000).await else {
                 println!("bench answer same {case} no_tab");
                 return bench_quit(&app);
             };
@@ -393,15 +368,11 @@ async fn doc_drill<T: Probe>(app: &Rc<App>, rel: &str) {
         // A file written a moment ago is only in the vault once the watcher has seen it.
         glib::timeout_future(Duration::from_millis(1500)).await;
         app.open_path(rel);
-        let mut tab = None;
-        for _ in 0..100 {
-            tab = T::find(app, rel);
-            if tab.is_some() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
-        }
-        let Some(tab) = tab else {
+        let what = format!("tab {rel}");
+        let tab = until_every("answer doc", &what, 2000, 20, First::Look, || {
+            T::find(app, rel)
+        });
+        let Some(tab) = tab.await else {
             println!("bench answer doc {kind} {case} no_tab");
             return;
         };

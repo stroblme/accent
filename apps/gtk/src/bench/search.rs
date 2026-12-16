@@ -134,16 +134,11 @@ fn bench_first_hit(app: Rc<App>) {
         sidebar.show_pane("search");
         sidebar.set_search_text(QUERY);
         glib::spawn_future_local(async move {
-            let mut row = None;
-            for _ in 0..200 {
-                row = app.sidebar.get().and_then(|sidebar| {
-                    sidebar.search_state().1.iter().position(|name| name == REL)
-                });
-                if row.is_some() {
-                    break;
-                }
-                glib::timeout_future(Duration::from_millis(25)).await;
-            }
+            let row = || {
+                let sidebar = app.sidebar.get()?;
+                sidebar.search_state().1.iter().position(|name| name == REL)
+            };
+            let row = until_every("search", "row", 5000, 25, First::Look, row).await;
             let Some((view, row)) = app
                 .sidebar
                 .get()
@@ -156,16 +151,8 @@ fn bench_first_hit(app: Rc<App>) {
             };
             for attempt in 1..=2 {
                 view.emit_by_name::<()>("activate", &[&(row as u32)]);
-                for _ in 0..100 {
-                    if app
-                        .doc_for(REL)
-                        .and_then(|doc| doc.tab().cloned())
-                        .is_some()
-                    {
-                        break;
-                    }
-                    glib::timeout_future(Duration::from_millis(20)).await;
-                }
+                let opened = || app.doc_for(REL).is_some_and(|doc| doc.tab().is_some());
+                until_every("search", "tab", 2000, 20, First::Look, opened).await;
                 glib::timeout_future(Duration::from_millis(500)).await;
                 let Some(tab) = app.doc_for(REL).and_then(|doc| doc.tab().cloned()) else {
                     println!("bench search hit attempt={attempt} tab=none");
@@ -204,16 +191,11 @@ fn bench_stale_rows(app: Rc<App>) {
         sidebar.show_pane("search");
         sidebar.set_search_text("accentstaleneedle");
         glib::spawn_future_local(async move {
-            let mut row = None;
-            for _ in 0..200 {
-                row = app.sidebar.get().and_then(|sidebar| {
-                    sidebar.search_state().1.iter().position(|name| name == REL)
-                });
-                if row.is_some() {
-                    break;
-                }
-                glib::timeout_future(Duration::from_millis(25)).await;
-            }
+            let row = || {
+                let sidebar = app.sidebar.get()?;
+                sidebar.search_state().1.iter().position(|name| name == REL)
+            };
+            let row = until_every("search", "row", 5000, 25, First::Look, row).await;
             let Some((view, row)) = app
                 .sidebar
                 .get()

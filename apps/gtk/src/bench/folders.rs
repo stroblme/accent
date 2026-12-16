@@ -1127,16 +1127,7 @@ fn bench_unfold_tab(app: &Rc<App>, rel: &str) {
     glib::spawn_future_local(async move {
         // A remote vault opens nothing before its host has answered.
         until("unfold_tab", "reconciled", WAIT, || app.reconciled.get()).await;
-        app.open_path(&rel);
-        let mut tab = None;
-        for _ in 0..100 {
-            tab = app.open_tabs().into_iter().find(|t| t.rel() == rel);
-            if tab.is_some() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(100)).await;
-        }
-        let Some(tab) = tab else {
+        let Some(tab) = opened_tab(&app, "unfold_tab", &rel, 10_000).await else {
             println!("bench unfold_tab no_tab");
             return bench_quit(&app);
         };

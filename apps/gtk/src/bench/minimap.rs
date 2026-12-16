@@ -140,13 +140,8 @@ async fn compared(app: &Rc<App>, tab: &Rc<Tab>) -> Option<Rc<diff::Compare>> {
     app.write_tab(tab, None).ok()?;
     tab.set_text(&text(true));
     app.compare_with_disk(tab);
-    for _ in 0..200 {
-        if let Some(compare) = tab.comparison().filter(|c| c.settled()) {
-            return Some(compare);
-        }
-        glib::timeout_future(Duration::from_millis(50)).await;
-    }
-    None
+    let settled = || tab.comparison().filter(|c| c.settled());
+    until("minimap", "comparison", 10_000, settled).await
 }
 
 async fn look(app: &Rc<App>, tab: &Rc<Tab>, map: &Minimap) {

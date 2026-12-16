@@ -30,12 +30,7 @@ pub(super) fn bench_early(app: &Rc<App>, query: &str) {
         typed(&query);
         glib::timeout_future(Duration::from_millis(1500)).await;
         rows("open");
-        for _ in 0..600 {
-            if app.reconciled.get() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(200)).await;
-        }
+        until("early", "reconciled", 120_000, || app.reconciled.get()).await;
         glib::timeout_future(Duration::from_secs(2)).await;
         rows("indexed");
 
