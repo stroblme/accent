@@ -168,9 +168,6 @@ impl RemoteGit {
     pub fn read_text(&self, repo: &Repo, rel: &str) -> Result<fs::Read> {
         self.call("read_text", json!([repo, rel]), rpc::DEADLINE)
     }
-    pub fn stat(&self, repo: &Repo, rel: &str) -> Result<Option<Etag>> {
-        self.call("stat", json!([repo, rel]), rpc::DEADLINE)
-    }
 
     /// Permanently remove only paths Git still reports as untracked on the host.
     pub fn remove_untracked(&self, repo: &Repo, paths: &[String]) -> Result<()> {
@@ -381,25 +378,14 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
             "Remote untracked deletion is unavailable; remove files in the shell".into(),
         )
         .into()),
-        "read" | "read_text" | "stat" => {
+        "read" | "read_text" => {
             let repo: Repo = rpc::arg(p, 0)?;
             let rel: String = rpc::arg(p, 1)?;
             validate_repo(&repo)?;
-            let path = file(&repo, &rel)?;
+            let path = file(&repo, &rel)?.ok_or(accent_core::Error::NotFound(rel))?;
             match method {
-                "read" => rpc::answer(fs::read_note(
-                    path.as_deref()
-                        .ok_or_else(|| accent_core::Error::NotFound(rel.clone()))?,
-                )),
-                "read_text" => rpc::answer(fs::read_text(
-                    path.as_deref()
-                        .ok_or_else(|| accent_core::Error::NotFound(rel.clone()))?,
-                )),
-                _ => match path.as_deref().map(Etag::of) {
-                    None => rpc::ok(None::<Etag>),
-                    Some(Ok(etag)) => rpc::ok(Some(etag)),
-                    Some(Err(error)) => Err(error.into()),
-                },
+                "read" => rpc::answer(fs::read_note(&path)),
+                _ => rpc::answer(fs::read_text(&path)),
             }
         }
         _ => Err(Error::UnknownMethod(method.to_string())),
@@ -501,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn host_refuses_a_dangling_symlink_to_outside_before_read_or_stat() {
+    fn host_refuses_a_dangling_symlink_to_outside_before_read() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         assert!(
@@ -515,14 +501,8 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), root.path().join("link")).unwrap();
         let repo = git::toplevel(root.path()).unwrap().unwrap();
         assert!(dispatch("read_text", &json!([repo.clone(), "link/later.md"])).is_err());
-        assert!(dispatch("stat", &json!([repo.clone(), "link/later.md"])).is_err());
-        assert_eq!(
-            dispatch("stat", &json!([repo.clone(), "missing.md"])).unwrap(),
-            Value::Null
-        );
         std::fs::write(outside.path().join("later.md"), "outside").unwrap();
-        assert!(dispatch("read_text", &json!([repo.clone(), "link/later.md"])).is_err());
-        assert!(dispatch("stat", &json!([repo, "link/later.md"])).is_err());
+        assert!(dispatch("read_text", &json!([repo, "link/later.md"])).is_err());
     }
 
     #[test]
