@@ -163,6 +163,14 @@ pub fn run() -> io::Result<()> {
     Ok(())
 }
 
+/// Answer a request that says back only whether it worked: an empty ACK, or an ERROR saying why.
+fn reply(conn: &mut UnixStream, result: Result<(), &str>) {
+    let _ = match result {
+        Ok(()) => protocol::write_frame(conn, ACK, &[]),
+        Err(why) => protocol::write_frame(conn, ERROR, why.as_bytes()),
+    };
+}
+
 impl Daemon {
     /// Handle one connection according to its first frame.
     fn serve(self: Arc<Self>, mut conn: UnixStream) {
@@ -212,11 +220,7 @@ impl Daemon {
                                     .ok_or("terminal ID belongs to another owner")
                             })
                     });
-                let (tag, message) = match result {
-                    Ok(_) => (ACK, ""),
-                    Err(error) => (ERROR, error),
-                };
-                let _ = protocol::write_frame(&mut conn, tag, message.as_bytes());
+                reply(&mut conn, result.map(|_| ()));
             }
             READ => {
                 let result = serde_json::from_slice::<ReadRequest>(&payload)
@@ -231,9 +235,7 @@ impl Daemon {
                         let _ =
                             protocol::write_frame(&mut conn, OUTPUT, value.to_string().as_bytes());
                     }
-                    None => {
-                        let _ = protocol::write_frame(&mut conn, ERROR, b"terminal not found");
-                    }
+                    None => reply(&mut conn, Err("terminal not found")),
                 }
             }
             SEND => {
@@ -244,22 +246,22 @@ impl Daemon {
                             shell.send_owned(&request.scope.owner, request.input.as_bytes())
                         })
                     });
-                let (tag, message) = match result {
-                    Some(Ok(())) => (ACK, ""),
-                    Some(Err(_)) => (ERROR, "terminal input failed"),
-                    None => (ERROR, "terminal not found"),
+                let result = match result {
+                    Some(Ok(())) => Ok(()),
+                    Some(Err(_)) => Err("terminal input failed"),
+                    None => Err("terminal not found"),
                 };
-                let _ = protocol::write_frame(&mut conn, tag, message.as_bytes());
+                reply(&mut conn, result);
             }
             STOP => {
                 let shell = serde_json::from_slice::<Scoped>(&payload)
                     .ok()
                     .and_then(|request| Some((self.owned(&request)?, request.id)));
                 if let Some((shell, id)) = shell {
-                    let _ = protocol::write_frame(&mut conn, ACK, &[]);
+                    reply(&mut conn, Ok(()));
                     Self::kill_shell(&id, &shell);
                 } else {
-                    let _ = protocol::write_frame(&mut conn, ERROR, b"terminal not found");
+                    reply(&mut conn, Err("terminal not found"));
                 }
             }
             SHARE => {
@@ -277,16 +279,15 @@ impl Daemon {
                         .is_none_or(|shared| shared == owner)
                     {
                         term.shared_with = Some(owner);
-                        let _ = protocol::write_frame(&mut conn, ACK, &[]);
+                        reply(&mut conn, Ok(()));
                     } else {
-                        let _ = protocol::write_frame(
+                        reply(
                             &mut conn,
-                            ERROR,
-                            b"terminal is shared with another vault; revoke it first",
+                            Err("terminal is shared with another vault; revoke it first"),
                         );
                     }
                 } else {
-                    let _ = protocol::write_frame(&mut conn, ERROR, b"terminal not found");
+                    reply(&mut conn, Err("terminal not found"));
                 }
             }
             REVOKE => {
@@ -296,9 +297,9 @@ impl Daemon {
                 if let Some(shell) = shell {
                     let _input = lock(&shell.input);
                     lock(&shell.screen).shared_with = None;
-                    let _ = protocol::write_frame(&mut conn, ACK, &[]);
+                    reply(&mut conn, Ok(()));
                 } else {
-                    let _ = protocol::write_frame(&mut conn, ERROR, b"terminal not found");
+                    reply(&mut conn, Err("terminal not found"));
                 }
             }
             _ => {}
