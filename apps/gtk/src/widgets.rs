@@ -978,6 +978,18 @@ impl<T> Hook<dyn Fn(&Rc<T>)> {
     }
 }
 
+/// A cursor `size` pixels square from its RGBA `pixels`, row by row, its hotspot in the middle.
+pub(crate) fn cursor_from(size: i32, pixels: Vec<u8>) -> gdk::Cursor {
+    let texture = gdk::MemoryTexture::new(
+        size,
+        size,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_owned(pixels),
+        size as usize * 4,
+    );
+    gdk::Cursor::from_texture(&texture, size / 2, size / 2, None)
+}
+
 /// How far the press `controller` is handling may travel and still be a click: 3 px with a mouse
 /// or a touchpad, and GTK's drag threshold, 8 px unless set otherwise, with a finger or a pen,
 /// which wobble as they touch down (user decision 2026-11-19).

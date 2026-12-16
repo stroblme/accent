@@ -327,14 +327,7 @@ pub fn cursor() -> gdk::Cursor {
                     [byte(r), byte(g), byte(b), byte(COLOUR.alpha() * cover)]
                 })
                 .collect();
-            let texture = gdk::MemoryTexture::new(
-                SIZE,
-                SIZE,
-                gdk::MemoryFormat::R8g8b8a8,
-                &glib::Bytes::from_owned(pixels),
-                SIZE as usize * 4,
-            );
-            gdk::Cursor::from_texture(&texture, SIZE / 2, SIZE / 2, None)
+            crate::widgets::cursor_from(SIZE, pixels)
         };
     }
     DOT.with(Clone::clone)
