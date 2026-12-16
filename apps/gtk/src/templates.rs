@@ -145,7 +145,7 @@ impl App {
             ));
             self.window.add_action(&run);
         }
-        *self.templates.borrow_mut() = templates;
+        self.corpus.borrow_mut().templates = templates;
     }
 }
 

@@ -115,7 +115,7 @@ use events::start_events;
 use gtk::{gdk, gio, glib, graphene};
 use layout::{Collapsed, Presenting};
 use open::Opened;
-use palette::window::Corpus;
+use palette::window::{Corpus, Recents};
 use panes::{Held, Pane, Place, Side, Spot, Zone};
 use sourceview5::prelude::BufferExt;
 // The widget and the tab kept the names the rest of the window calls them by when
@@ -440,10 +440,7 @@ struct App {
     /// of edits must not push the write off indefinitely.
     session: widgets::Debounce,
     /// MRU files and commands for palette ranking; record opens because the index only knows mtimes.
-    recent_files: RefCell<Vec<String>>,
-    recent_commands: RefCell<Vec<String>>,
-    /// The templates that name a target, each a command of its own (`templates`).
-    templates: RefCell<Vec<String>>,
+    recents: Recents,
     /// Window-captured editor chords; rebuild the controller on rebinding (`actions::fill_captured`).
     captured: gtk::ShortcutController,
 }

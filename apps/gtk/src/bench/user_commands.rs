@@ -84,7 +84,7 @@ async fn run(app: &Rc<App>) {
     println!(
         "bench commands palette opened={:?} closed={closed} used={:?}",
         titles(&opened),
-        app.recent_commands.borrow().first()
+        app.recents.snapshot().1.first()
     );
 
     super::git::xtest("key ctrl+shift+y").await;
@@ -110,7 +110,7 @@ async fn run(app: &Rc<App>) {
     println!(
         "bench commands shortcut opened={:?} ended={fail} said={said:?} at_root={at_root} used={:?}",
         titles(&opened),
-        app.recent_commands.borrow().first()
+        app.recents.snapshot().1.first()
     );
 
     // From the shell that has the keyboard: a Ctrl+Shift chord is the window's there.

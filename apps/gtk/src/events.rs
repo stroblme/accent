@@ -45,15 +45,7 @@ impl App {
                 self.read(&key, &path, Opened::Kept);
             }
         }
-        {
-            // A file renamed over one already listed, a temporary file written into place, keeps
-            // that file's place.
-            let mut recent = self.recent_files.borrow_mut();
-            if recent.iter().any(|rel| rel == to) {
-                recent.retain(|rel| rel != from);
-            }
-            accent_core::config::rename_in(&mut recent, from, to);
-        }
+        self.recents.renamed(from, to);
         self.nav.borrow_mut().rename(from, to);
         self.debugger.renamed(from, to);
         self.relinks_renamed(from, to);

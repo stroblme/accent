@@ -752,11 +752,10 @@ impl App {
             "laser" => self.toggle_laser(),
             "fullscreen" => self.window.set_fullscreened(!self.window.is_fullscreen()),
             "preferences" => self.preferences(),
-            "shortcuts" => shortcuts::present(
-                &self.window,
-                &self.config.borrow(),
-                &self.templates.borrow(),
-            ),
+            "shortcuts" => {
+                let templates = self.corpus.borrow().templates.clone();
+                shortcuts::present(&self.window, &self.config.borrow(), &templates)
+            }
             "menu" => self.menu.popup(),
             "about" => self.about(),
             _ => tracing::warn!("no handler for action {name}"),

@@ -27,6 +27,88 @@ pub struct Corpus {
     /// is held and read again where the files are: as the palette opens, a walk ends or the link
     /// comes back.
     symbols_wanted: bool,
+    /// The templates that name a target, each a command of its own (`templates`).
+    pub(crate) templates: Vec<String>,
+}
+
+/// What this window used last, newest first: the files it opened, which the index cannot tell
+/// from its modification times, and the commands picked in the palette.
+#[derive(Default)]
+pub(crate) struct Recents {
+    files: RefCell<Vec<String>>,
+    commands: RefCell<Vec<String>>,
+}
+
+impl Recents {
+    /// Put `rel` first among the files; false where it was first already.
+    pub(crate) fn touch_file(&self, rel: &str) -> bool {
+        if self.files.borrow().first().is_some_and(|r| r == rel) {
+            return false;
+        }
+        accent_core::config::touch(&mut self.files.borrow_mut(), rel, RECENT_FILES);
+        true
+    }
+
+    /// Put `rels` first among the files, the last of them first.
+    pub(crate) fn touch_files(&self, rels: &[String]) {
+        let mut files = self.files.borrow_mut();
+        for rel in rels {
+            accent_core::config::touch(&mut files, rel, RECENT_FILES);
+        }
+    }
+
+    /// Forget `rel` and what was under it among the files; whether there was any.
+    pub(crate) fn forget_under(&self, rel: &str) -> bool {
+        let mut files = self.files.borrow_mut();
+        let before = files.len();
+        files.retain(|used| !accent_core::path::is_under(used, rel));
+        files.len() < before
+    }
+
+    /// Forget each of `gone` among the files.
+    pub(crate) fn drop_gone(&self, gone: &[String]) {
+        self.files.borrow_mut().retain(|rel| !gone.contains(rel));
+    }
+
+    /// Give `to` the place of `from`. A file renamed over one already listed, a temporary file
+    /// written into place, keeps that file's place.
+    pub(crate) fn renamed(&self, from: &str, to: &str) {
+        let mut files = self.files.borrow_mut();
+        if files.iter().any(|rel| rel == to) {
+            files.retain(|rel| rel != from);
+        }
+        accent_core::config::rename_in(&mut files, from, to);
+    }
+
+    /// The files in the vault: one from outside it has no path in it.
+    pub(crate) fn in_vault(&self) -> Vec<String> {
+        self.files
+            .borrow()
+            .iter()
+            .filter(|rel| !doc::is_loose_key(rel))
+            .cloned()
+            .collect()
+    }
+
+    /// Put `action` first among the commands.
+    pub(crate) fn touch_command(&self, action: &str) {
+        accent_core::config::touch(&mut self.commands.borrow_mut(), action, RECENT_COMMANDS);
+    }
+
+    /// Put a stored session's files and commands in front of what is here, each in its own order.
+    pub(crate) fn restore(&self, files: &[String], commands: &[String]) {
+        for rel in files.iter().rev() {
+            accent_core::config::touch(&mut self.files.borrow_mut(), rel, RECENT_FILES);
+        }
+        for action in commands.iter().rev() {
+            accent_core::config::touch(&mut self.commands.borrow_mut(), action, RECENT_COMMANDS);
+        }
+    }
+
+    /// The files and the commands as they are now.
+    pub(crate) fn snapshot(&self) -> (Vec<String>, Vec<String>) {
+        (self.files.borrow().clone(), self.commands.borrow().clone())
+    }
 }
 
 impl App {
@@ -42,13 +124,7 @@ impl App {
         self.share_used();
         self.refresh_templates();
         // A file from outside the vault has no path in it to ask about.
-        let opened: Vec<String> = self
-            .recent_files
-            .borrow()
-            .iter()
-            .filter(|rel| !doc::is_loose_key(rel))
-            .cloned()
-            .collect();
+        let opened = self.recents.in_vault();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let loaded = crate::work::off_thread("corpus", move || {
@@ -88,9 +164,7 @@ impl App {
             if let (Some(app), Some(((files, real, ignored, gone, aliases), tags, recent))) =
                 (weak.upgrade(), loaded)
             {
-                app.recent_files
-                    .borrow_mut()
-                    .retain(|rel| !gone.contains(rel));
+                app.recents.drop_gone(&gone);
                 if let Some(panel) = app.bibliography.get() {
                     panel.files(&files[..real]);
                 }
@@ -153,7 +227,7 @@ impl App {
         self.refresh_symbols();
         // Two answers to "recent": what this window opened, and what changed on disk. The first
         // is what the user means, so it leads and the index's mtime list fills the page below it.
-        let mru = self.recent_files.borrow().clone();
+        let (mru, used) = self.recents.snapshot();
         let mut recent = mru.clone();
         for rel in self.corpus.borrow().recent.iter() {
             if !recent.contains(rel) {
@@ -162,7 +236,6 @@ impl App {
         }
         // Pruned before the config is borrowed for the rest: dropping a gone folder writes it.
         let vaults = start::recent_vaults(&self.config);
-        let used = self.recent_commands.borrow();
         // Only what applies to the window as it stands is listed, read afresh: a pin, a comparison
         // or a conflict may have come or gone since the tab came to the front.
         self.sync_applicable();
@@ -181,7 +254,7 @@ impl App {
         };
         let config = self.config.borrow();
         let key = self.key.borrow();
-        let templates = crate::templates::items(&config, &self.templates.borrow(), &used);
+        let templates = crate::templates::items(&config, &self.corpus.borrow().templates, &used);
         let sources = palette::Sources {
             recent,
             mru,
@@ -248,7 +321,6 @@ impl App {
         };
         drop(key);
         drop(config);
-        drop(used);
         let refill = palette::present(
             &self.window,
             initial,
@@ -335,23 +407,16 @@ impl App {
     /// Remember that this file was just looked at. Called from `sync_active`, so it covers
     /// opening a file, switching to its tab and coming back to the window.
     pub fn file_used(self: &Rc<Self>, rel: &str) {
-        if self.recent_files.borrow().first().is_some_and(|r| r == rel) {
-            return;
+        if self.recents.touch_file(rel) {
+            self.save_session_soon();
+            self.share_used();
         }
-        accent_core::config::touch(&mut self.recent_files.borrow_mut(), rel, RECENT_FILES);
-        self.save_session_soon();
-        self.share_used();
     }
 
     /// Count files that appeared in the vault as used, the last of them first: a PDF a citation
     /// downloaded, a picture pasted, a note a sync or an agent wrote ([`Event::FilesUsed`]).
     pub fn files_used(self: &Rc<Self>, rels: &[String]) {
-        {
-            let mut recent = self.recent_files.borrow_mut();
-            for rel in rels {
-                accent_core::config::touch(&mut recent, rel, RECENT_FILES);
-            }
-        }
+        self.recents.touch_files(rels);
         self.save_session_soon();
         self.share_used();
     }
@@ -359,11 +424,7 @@ impl App {
     /// Forget `rel`, and what was under it, among the files used: a temporary file counted as
     /// added and deleted since would otherwise hold a place there.
     pub fn file_gone(self: &Rc<Self>, rel: &str) {
-        let before = self.recent_files.borrow().len();
-        self.recent_files
-            .borrow_mut()
-            .retain(|used| !accent_core::path::is_under(used, rel));
-        if self.recent_files.borrow().len() < before {
+        if self.recents.forget_under(rel) {
             self.save_session_soon();
             self.share_used();
         }
@@ -375,14 +436,7 @@ impl App {
         let Some(vault) = self.vault().cloned() else {
             return;
         };
-        // A file from outside the vault has no path in it.
-        let used: Vec<String> = self
-            .recent_files
-            .borrow()
-            .iter()
-            .filter(|rel| !doc::is_loose_key(rel))
-            .cloned()
-            .collect();
+        let used = self.recents.in_vault();
         gio::spawn_blocking(move || {
             if let Err(e) = vault.used_files(&used) {
                 tracing::debug!("sharing the files used: {e:#}");
@@ -393,11 +447,7 @@ impl App {
     /// Remember a command picked in the palette, by full action name: one run by its chord, a
     /// menu or a button is reachable without the palette's recents.
     pub fn command_used(self: &Rc<Self>, action: &str) {
-        accent_core::config::touch(
-            &mut self.recent_commands.borrow_mut(),
-            action,
-            RECENT_COMMANDS,
-        );
+        self.recents.touch_command(action);
         self.save_session_soon();
     }
 }

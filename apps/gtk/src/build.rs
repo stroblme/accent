@@ -350,9 +350,7 @@ pub fn build_window(
         preview_idle: widgets::Debounce::new(preview::idle_for()),
         pdf_links: widgets::Debounce::new(PDF_LINKS),
         session: widgets::Debounce::new(session::SESSION),
-        recent_files: RefCell::new(Vec::new()),
-        recent_commands: RefCell::new(Vec::new()),
-        templates: RefCell::new(Vec::new()),
+        recents: Recents::default(),
         captured: gtk::ShortcutController::new(),
     });
     if let Some(vault) = &vault {

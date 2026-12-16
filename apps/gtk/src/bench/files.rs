@@ -71,7 +71,7 @@ fn bench_template_commands(app: &Rc<App>) {
     let app = app.clone();
     glib::spawn_future_local(async move {
         until("template_commands", "listed", 30_000, || {
-            app.templates.borrow().len() == 2
+            app.corpus.borrow().templates.len() == 2
         })
         .await;
         let rows = template_rows(&app).await;
@@ -84,7 +84,7 @@ fn bench_template_commands(app: &Rc<App>) {
         println!(
             "bench template_commands run made={} used={:?}",
             made.is_some(),
-            app.recent_commands.borrow().first()
+            app.recents.snapshot().1.first()
         );
 
         let (inbox, note) = (

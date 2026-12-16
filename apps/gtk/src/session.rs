@@ -27,6 +27,7 @@ impl App {
     pub(crate) fn current_session(&self) -> Session {
         let stored = self.stored_session();
         let (sidebar, width) = self.sidebar_saved();
+        let (recent_files, recent_commands) = self.recents.snapshot();
         let session = Session {
             open: self
                 .docs
@@ -56,8 +57,8 @@ impl App {
                 .map(|sidebar| sidebar.code_saved())
                 .unwrap_or_default(),
             zoom: self.zoom.get(),
-            recent_files: self.recent_files.borrow().clone(),
-            recent_commands: self.recent_commands.borrow().clone(),
+            recent_files,
+            recent_commands,
             recent_repos: self
                 .git
                 .get()
@@ -472,16 +473,8 @@ impl App {
         // of them, and the order they happened to restore in says nothing about how they were
         // used. Touching the stored list back to front puts it in front of those, and a note the
         // restore opened that the stored list does not know about still keeps its place at the end.
-        for rel in session.recent_files.iter().rev() {
-            accent_core::config::touch(&mut self.recent_files.borrow_mut(), rel, RECENT_FILES);
-        }
-        for action in session.recent_commands.iter().rev() {
-            accent_core::config::touch(
-                &mut self.recent_commands.borrow_mut(),
-                action,
-                RECENT_COMMANDS,
-            );
-        }
+        self.recents
+            .restore(&session.recent_files, &session.recent_commands);
     }
 
     /// Show pending stored-tab count before a remote host answers, distinguishing loading from a lost session.
