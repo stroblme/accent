@@ -176,6 +176,13 @@ impl Doc {
         }
     }
 
+    pub fn image(&self) -> Option<&Rc<Viewer>> {
+        match self {
+            Doc::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+
     pub fn pdf(&self) -> Option<&Rc<PdfTab>> {
         match self {
             Doc::Pdf(pdf) => Some(pdf),

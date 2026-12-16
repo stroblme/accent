@@ -621,10 +621,7 @@ impl App {
         self.docs
             .borrow()
             .iter()
-            .filter_map(|d| match d {
-                Doc::Image(image) => Some(image.clone()),
-                _ => None,
-            })
+            .filter_map(|d| d.image().cloned())
             .collect()
     }
 
