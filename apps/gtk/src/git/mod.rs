@@ -33,6 +33,7 @@ mod log;
 mod refresh;
 mod rows;
 mod source;
+mod window;
 
 use branch::{branch_line, branch_model, branch_parts, head_name, local_name};
 use compare::Watch;
