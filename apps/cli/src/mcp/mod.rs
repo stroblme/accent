@@ -61,15 +61,12 @@ pub fn run(root: &Path, db: &Path, read_only: bool, allow_jobs: bool) -> Result<
         .name("accent-mcp-events".to_string())
         .spawn(move || drain.follow(events))?;
     let mut tool_router = Server::tool_router();
+    // Only the tools marked `read_only_hint` stay, so a new one is left out until it says so.
     if read_only {
-        for tool in tools::WRITE_TOOLS {
-            tool_router.remove_route(tool);
-        }
-        for tool in tools::MUTATING_JOB_TOOLS {
-            tool_router.remove_route(tool);
-        }
-        for tool in tools::MUTATING_TERMINAL_TOOLS {
-            tool_router.remove_route(tool);
+        for tool in tool_router.list_all() {
+            if tool.annotations.and_then(|a| a.read_only_hint) != Some(true) {
+                tool_router.remove_route(&tool.name);
+            }
         }
     }
     if !allow_jobs {

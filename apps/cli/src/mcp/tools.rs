@@ -186,10 +186,8 @@ struct SendTerminalArgs {
     input: String,
 }
 
-/// Tools omitted by `--read-only`.
-pub(super) const WRITE_TOOLS: [&str; 3] = ["patch_note", "write_note", "create_note_from_template"];
+/// Tools omitted without `--allow-jobs`.
 pub(super) const JOB_TOOLS: [&str; 4] = ["start_job", "list_jobs", "read_job", "stop_job"];
-pub(super) const MUTATING_JOB_TOOLS: [&str; 2] = ["start_job", "stop_job"];
 pub(super) const TERMINAL_TOOLS: [&str; 5] = [
     "start_terminal",
     "list_terminals",
@@ -197,8 +195,6 @@ pub(super) const TERMINAL_TOOLS: [&str; 5] = [
     "send_terminal",
     "stop_terminal",
 ];
-pub(super) const MUTATING_TERMINAL_TOOLS: [&str; 3] =
-    ["start_terminal", "send_terminal", "stop_terminal"];
 
 #[tool_router(vis = "pub(super)")]
 impl Server {

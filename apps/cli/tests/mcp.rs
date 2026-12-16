@@ -508,6 +508,17 @@ fn jobs_require_opt_in_and_refuse_outside_cwd() {
 
     let mut allowed = Client::start(&scratch, &["--allow-jobs"]);
     allowed.initialize();
+    // `--read-only` keeps exactly the tools that say they only read.
+    let all = allowed.ask("tools/list", json!({}));
+    let mut reading: Vec<String> = all["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["annotations"]["readOnlyHint"] == true)
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    reading.sort();
+    assert_eq!(reading, tools);
     let (_, error) = allowed.call("start_job", json!({"cwd": "link", "argv": ["/bin/true"]}));
     assert!(error);
     let (_, error) = allowed.call("start_job", json!({"cwd": "", "argv": []}));
