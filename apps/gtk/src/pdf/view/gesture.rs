@@ -249,34 +249,7 @@ impl PdfView {
             return;
         }
         if let Some(mode) = mode.filter(|m| m.draws()) {
-            let mut strokes = self.imp().strokes.borrow_mut();
-            // A click in a shape mode is no shape, and leaves nothing behind waiting
-            // for a tile that will never carry it.
-            let click = matches!(strokes.last(), Some(s) if !s.done && mode.shapes()
-                && shape_of(mode, s.points[0], s.points[s.points.len() - 1]).is_none());
-            if click {
-                strokes.pop();
-            }
-            // The stroke stays painted until a tile carries it, so the page never
-            // blinks between the hand letting go and pdfium answering.
-            let finished = match strokes.last_mut() {
-                Some(stroke) if !stroke.done => {
-                    stroke.done = true;
-                    Some((stroke.page, stroke.points.clone()))
-                }
-                _ => None,
-            };
-            drop(strokes);
-            #[cfg(feature = "bench")]
-            if let Some((_, points)) = &finished {
-                self.imp().drawn.set(self.imp().drawn.get() + points.len());
-            }
-            if let Some((page, points)) = finished
-                && let Some(f) = self.imp().on_ink.borrow().as_ref()
-            {
-                f(page, points);
-            }
-            return;
+            return self.finish_stroke(mode);
         }
         // Within the same few pixels the update handler calls a shaky hand rather than a
         // selection, what is left is a click, and a click can be on a highlight. A long
@@ -304,6 +277,38 @@ impl PdfView {
             {
                 f(self, x, y, drag.current_event_state());
             }
+        }
+    }
+
+    /// The hand let go of a stroke drawn in `mode`: it goes to the page, unless it was a click
+    /// in a shape mode, which is no shape.
+    fn finish_stroke(&self, mode: Mode) {
+        let mut strokes = self.imp().strokes.borrow_mut();
+        // A click in a shape mode is no shape, and leaves nothing behind waiting
+        // for a tile that will never carry it.
+        let click = matches!(strokes.last(), Some(s) if !s.done && mode.shapes()
+            && shape_of(mode, s.points[0], s.points[s.points.len() - 1]).is_none());
+        if click {
+            strokes.pop();
+        }
+        // The stroke stays painted until a tile carries it, so the page never
+        // blinks between the hand letting go and pdfium answering.
+        let finished = match strokes.last_mut() {
+            Some(stroke) if !stroke.done => {
+                stroke.done = true;
+                Some((stroke.page, stroke.points.clone()))
+            }
+            _ => None,
+        };
+        drop(strokes);
+        #[cfg(feature = "bench")]
+        if let Some((_, points)) = &finished {
+            self.imp().drawn.set(self.imp().drawn.get() + points.len());
+        }
+        if let Some((page, points)) = finished
+            && let Some(f) = self.imp().on_ink.borrow().as_ref()
+        {
+            f(page, points);
         }
     }
 
