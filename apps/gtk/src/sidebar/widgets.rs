@@ -1,6 +1,6 @@
 //! The rows more than one pane draws the same way.
 
-use crate::widgets::row_text;
+use crate::widgets::{row_text, scroller};
 use gtk::pango;
 use gtk::prelude::*;
 use std::rc::Rc;
@@ -67,6 +67,25 @@ impl Section {
     pub(super) fn is_open(&self) -> bool {
         self.root.is_visible() && self.root.is_expanded()
     }
+}
+
+/// A section's body: its list, or the dim line said instead while it has none.
+pub(super) fn body(list: &impl IsA<gtk::Widget>, empty: &str) -> (gtk::Stack, gtk::Label) {
+    let stack = gtk::Stack::builder().vexpand(true).build();
+    let line = gtk::Label::builder()
+        .label(empty)
+        .xalign(0.0)
+        .valign(gtk::Align::Start)
+        .wrap(true)
+        .margin_start(12)
+        .margin_end(12)
+        .margin_top(6)
+        .margin_bottom(6)
+        .build();
+    line.add_css_class("dimmed");
+    stack.add_named(&line, Some("empty"));
+    stack.add_named(&scroller(list), Some("list"));
+    (stack, line)
 }
 
 /// A `GtkListView` of plain strings — references and the files carrying a tag are the same row,

@@ -2,7 +2,7 @@
 //! Watch and Breakpoints as sections, filled as the window asks the paused program.
 
 use super::breakpoints::{Edited, Row, Rows};
-use super::widgets::Section;
+use super::widgets::{Section, body};
 use crate::widgets::{icon_button, scroller};
 use accent_api::debug::{Evaluated, ExceptionFilter, Frame, Scope, Supports, Thread, Variable};
 use gtk::prelude::*;
@@ -356,25 +356,6 @@ fn draw(item: &Item, line: &gtk::Box, name: &gtk::Label, detail: &gtk::Label) {
     detail.set_text(said.as_deref().unwrap_or_default());
     crate::widgets::set_class(line, "dimmed", outside);
     line.set_tooltip_text(tooltip.as_deref());
-}
-
-/// A section's body: its list, or the dim line said instead while it has none.
-fn body(list: &impl IsA<gtk::Widget>, empty: &str) -> (gtk::Stack, gtk::Label) {
-    let stack = gtk::Stack::builder().vexpand(true).build();
-    let line = gtk::Label::builder()
-        .label(empty)
-        .xalign(0.0)
-        .valign(gtk::Align::Start)
-        .wrap(true)
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(6)
-        .margin_bottom(6)
-        .build();
-    line.add_css_class("dimmed");
-    stack.add_named(&line, Some("empty"));
-    stack.add_named(&scroller(list), Some("list"));
-    (stack, line)
 }
 
 fn tree_view(tree: &Tree, unwatch: Unwatch) -> gtk::ListView {

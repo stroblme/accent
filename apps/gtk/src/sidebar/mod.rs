@@ -41,9 +41,9 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
-use widgets::path_list;
+use widgets::{body, path_list};
 
-use crate::widgets::{Debounce, scroller};
+use crate::widgets::Debounce;
 
 /// Debounce visible Tags and Search refreshes after vault changes. Collapses per-file events
 /// into one query and gives index writes time to settle, including own saves that emit no event.
@@ -1224,19 +1224,6 @@ fn references_body(
     dragging: &Rc<dyn Fn(bool)>,
     missing: &Rc<RefCell<HashSet<String>>>,
 ) -> (gtk::Stack, gtk::Label) {
-    let stack = gtk::Stack::builder().vexpand(true).build();
-    // The window sets the words to suit what the tab holds (`references::references_empty`).
-    let empty = gtk::Label::builder()
-        .xalign(0.0)
-        .valign(gtk::Align::Start)
-        .wrap(true)
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(6)
-        .margin_bottom(6)
-        .build();
-    empty.add_css_class("dimmed");
-    stack.add_named(&empty, Some("empty"));
     // A row names the file a link or a use is in, or the file a link leads to.
     let drag = crate::refer::RowDrag {
         of: Rc::new(|item| {
@@ -1254,8 +1241,8 @@ fn references_body(
         Some(drag),
         Some(Rc::new(move |row: &str| missing.borrow().contains(row))),
     );
-    stack.add_named(&scroller(&list), Some("list"));
-    (stack, empty)
+    // The window sets the words to suit what the tab holds (`references::references_empty`).
+    body(&list, "")
 }
 
 /// The References section's direction button for a note's links, hidden until they are listed,
