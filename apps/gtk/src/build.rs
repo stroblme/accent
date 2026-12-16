@@ -484,94 +484,96 @@ fn build_sidebar(app: &Rc<App>, rows: &gio::ListStore, vault: &Arc<Vault>) {
         rows,
         app.config.borrow().show_hidden,
         order,
-        // The row's kind used to decide what opened. `open_path` reads the name itself, so the
-        // tree no longer has to agree with it about what a file is. A row opens as a preview:
-        // one click is looking, not keeping. A double click keeps the tab its first click opened,
-        // as a double click on the tab does, or will keep it once it lands. A link to nothing has
-        // nothing to open, and its first click says so.
-        glib::clone!(
-            #[weak]
-            app,
-            move |kind, row: &str, double| {
-                // A host's file outside the vault opens as the host's, and only text does.
-                let host = row.starts_with('/') && app.vault().is_some_and(|v| v.is_remote());
-                let Some(rel) = crate::outside::tab_key(row, host) else {
-                    return app.cannot(&format!("open {row}"), "only text opens from the host");
-                };
-                let rel = rel.as_str();
-                match (double, app.doc_for(rel)) {
-                    (false, _) if kind == tree::DANGLING => {
-                        app.cannot(&format!("open {rel}"), "the file it links to is missing")
+        tree::Hooks {
+            // The row's kind used to decide what opened. `open_path` reads the name itself, so the
+            // tree no longer has to agree with it about what a file is. A row opens as a preview:
+            // one click is looking, not keeping. A double click keeps the tab its first click
+            // opened, as a double click on the tab does, or will keep it once it lands. A link to
+            // nothing has nothing to open, and its first click says so.
+            on_activate: Rc::new(glib::clone!(
+                #[weak]
+                app,
+                move |kind, row: &str, double| {
+                    // A host's file outside the vault opens as the host's, and only text does.
+                    let host = row.starts_with('/') && app.vault().is_some_and(|v| v.is_remote());
+                    let Some(rel) = crate::outside::tab_key(row, host) else {
+                        return app.cannot(&format!("open {row}"), "only text opens from the host");
+                    };
+                    let rel = rel.as_str();
+                    match (double, app.doc_for(rel)) {
+                        (false, _) if kind == tree::DANGLING => {
+                            app.cannot(&format!("open {rel}"), "the file it links to is missing")
+                        }
+                        _ if kind == tree::DANGLING => {}
+                        (true, Some(doc)) => app.promote(doc.page()),
+                        (true, None) if let Some(page) = app.editing(rel) => app.promote(&page),
+                        (true, None) => app.pending.keep(rel),
+                        (false, _) => app.open_preview(rel),
                     }
-                    _ if kind == tree::DANGLING => {}
-                    (true, Some(doc)) => app.promote(doc.page()),
-                    (true, None) if let Some(page) = app.editing(rel) => app.promote(&page),
-                    (true, None) => app.pending.keep(rel),
-                    (false, _) => app.open_preview(rel),
                 }
-            }
-        ),
-        // A drag out of the tree is the only notice the panes get that their drop zones should
-        // go up, every window's; a tab drag announces itself through
-        // `AdwTabView:is-transferring-page`.
-        glib::clone!(
-            #[weak]
-            app,
-            move |on| {
-                if let Some(shell) = app.shell.upgrade() {
-                    shell.tree_drag(&app, on);
+            )),
+            // A drag out of the tree is the only notice the panes get that their drop zones should
+            // go up, every window's; a tab drag announces itself through
+            // `AdwTabView:is-transferring-page`.
+            on_drag: Rc::new(glib::clone!(
+                #[weak]
+                app,
+                move |on| {
+                    if let Some(shell) = app.shell.upgrade() {
+                        shell.tree_drag(&app, on);
+                    }
                 }
-            }
-        ),
-        // A row dropped back into the tree moves the file, and a marked row the whole set. Where
-        // they may land at all is decided before the drop; what is left is the same
-        // plan-and-rewrite Rename goes through.
-        glib::clone!(
-            #[weak]
-            app,
-            move |moves: Vec<(String, String)>| {
-                if let Some(ops) = app.ops() {
-                    fileops::move_all(ops, moves);
+            )),
+            // A row dropped back into the tree moves the file, and a marked row the whole set.
+            // Where they may land at all is decided before the drop; what is left is the same
+            // plan-and-rewrite Rename goes through.
+            on_move: Rc::new(glib::clone!(
+                #[weak]
+                app,
+                move |moves: Vec<(String, String)>| {
+                    if let Some(ops) = app.ops() {
+                        fileops::move_all(ops, moves);
+                    }
                 }
-            }
-        ),
-        // Files dragged in from another application go through the same path a paste of GNOME
-        // Files' clipboard takes, so the name clashes, the remote vaults and the toast are
-        // already answered for.
-        glib::clone!(
-            #[weak]
-            app,
-            move |files: Vec<PathBuf>, dir: String, cut: bool| {
-                if let Some(ops) = app.ops() {
-                    fileops::import(ops, &dir, files, cut);
+            )),
+            // Files dragged in from another application go through the same path a paste of GNOME
+            // Files' clipboard takes, so the name clashes, the remote vaults and the toast are
+            // already answered for.
+            on_import: Rc::new(glib::clone!(
+                #[weak]
+                app,
+                move |files: Vec<PathBuf>, dir: String, cut: bool| {
+                    if let Some(ops) = app.ops() {
+                        fileops::import(ops, &dir, files, cut);
+                    }
                 }
-            }
-        ),
-        // A PDF dropped onto another PDF's row puts its pages after the other's, in its tab.
-        glib::clone!(
-            #[weak]
-            app,
-            move |from: String, onto: String| app.append_pdf(&from, &onto)
-        ),
-        glib::clone!(
-            #[weak]
-            app,
-            #[upgrade_or]
-            false,
-            move || app.dragged_from().is_some()
-        ),
-        // Rows from another window's tree are copied from that window's vault into this one.
-        glib::clone!(
-            #[weak]
-            app,
-            move |rels: Vec<String>, dir: String, moving: bool| {
-                if let (Some(from), Some(ops)) = (app.dragged_from(), app.ops())
-                    && let Some(source) = from.ops()
-                {
-                    fileops::carry_in(ops, source, rels, &dir, moving);
+            )),
+            // A PDF dropped onto another PDF's row puts its pages after the other's, in its tab.
+            on_append: Rc::new(glib::clone!(
+                #[weak]
+                app,
+                move |from: String, onto: String| app.append_pdf(&from, &onto)
+            )),
+            foreign: Rc::new(glib::clone!(
+                #[weak]
+                app,
+                #[upgrade_or]
+                false,
+                move || app.dragged_from().is_some()
+            )),
+            // Rows from another window's tree are copied from that window's vault into this one.
+            on_carry: Rc::new(glib::clone!(
+                #[weak]
+                app,
+                move |rels: Vec<String>, dir: String, moving: bool| {
+                    if let (Some(from), Some(ops)) = (app.dragged_from(), app.ops())
+                        && let Some(source) = from.ops()
+                    {
+                        fileops::carry_in(ops, source, rels, &dir, moving);
+                    }
                 }
-            }
-        ),
+            )),
+        },
     );
     // The tree owns its scroller now, wrapped in a box the context menu can parent itself to.
     let (files, files_view) = (tree.widget().clone(), tree.view().clone().upcast());

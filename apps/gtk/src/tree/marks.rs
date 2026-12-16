@@ -239,7 +239,7 @@ pub(super) fn marking(
     cache: &Rc<RefCell<HashMap<String, gio::ListStore>>>,
     marking: &Rc<Marking>,
     active: &Rc<RefCell<Option<String>>>,
-    on_activate: &Rc<impl Fn(char, &str, bool) + 'static>,
+    on_activate: &Activate,
 ) -> gtk::GestureClick {
     let click = gtk::GestureClick::builder()
         .button(gdk::BUTTON_PRIMARY)

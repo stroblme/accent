@@ -869,27 +869,37 @@ fn sort_label(sort: Sort) -> &'static str {
     }
 }
 
-/// Build the tree with `show_hidden`, listed in `order`, and activation, drag, move, import and
-/// PDF-append hooks.
-///
-/// `on_activate` receives the file key and double-click flag. `on_drag` tracks outgoing drags;
-/// `on_move` receives paths and destination; `on_import` receives local files, folder and
-/// move flag; `on_append` receives the dropped PDF and target PDF key. `foreign` says whether the
-/// drag in flight came out of another window's tree, whose drop `on_carry` receives: its paths,
-/// the folder and the move flag.
-#[allow(clippy::too_many_arguments)]
+/// What the tree reports to the window, each holding the window weakly, or the tree would keep a
+/// closed window alive. Shared, because `setup` runs once per recycled row widget and both ends of
+/// every drag report through the same closure.
+pub struct Hooks {
+    /// A row opened.
+    pub on_activate: Activate,
+    /// A drag out of the tree began (`true`) or ended.
+    pub on_drag: Rc<dyn Fn(bool)>,
+    /// Rows dropped back into the tree.
+    pub on_move: Move,
+    /// Another application's files dropped onto the tree.
+    pub on_import: Import,
+    /// A PDF dropped onto a PDF's row.
+    pub on_append: Append,
+    /// Whether the drag in flight came out of another window's tree, whose drop `on_carry`
+    /// receives.
+    pub foreign: Rc<dyn Fn() -> bool>,
+    /// Rows from another window's tree dropped: their paths, the folder and the move flag.
+    pub on_carry: Rc<dyn Fn(Vec<String>, String, bool)>,
+}
+
+/// A row opened: its kind, its file key and the double-click flag.
+type Activate = Rc<dyn Fn(char, &str, bool)>;
+
+/// Build the tree with `show_hidden`, listed in `order`, handing what is done in it to `hooks`.
 pub fn build(
     vault: Arc<Vault>,
     root: &gio::ListStore,
     show_hidden: bool,
     order: Order,
-    on_activate: impl Fn(char, &str, bool) + 'static,
-    on_drag: impl Fn(bool) + 'static,
-    on_move: impl Fn(Vec<(String, String)>) + 'static,
-    on_import: impl Fn(Vec<PathBuf>, String, bool) + 'static,
-    on_append: impl Fn(String, String) + 'static,
-    foreign: impl Fn() -> bool + 'static,
-    on_carry: impl Fn(Vec<String>, String, bool) + 'static,
+    hooks: Hooks,
 ) -> Tree {
     let cache: Rc<RefCell<HashMap<String, gio::ListStore>>> = Rc::new(RefCell::new(HashMap::new()));
     let asked = Asked::default();
@@ -911,15 +921,18 @@ pub fn build(
     // Abbreviated once rather than per row: neither the vault root nor `$HOME` moves while the
     // window is open, and the label is only ever a prefix of a tooltip.
     let root_label = crate::fileops::display_path(&vault.root(), "");
-    // Shared, because `setup` runs once per recycled row widget and both ends of every drag
-    // report through the same closure.
-    let dragging: Rc<dyn Fn(bool)> = Rc::new(on_drag);
-    let moves: Move = Rc::new(on_move);
-    let imports: Import = Rc::new(on_import);
-    let appends: Append = Rc::new(on_append);
+    let Hooks {
+        on_activate,
+        on_drag: dragging,
+        on_move: moves,
+        on_import: imports,
+        on_append: appends,
+        foreign,
+        on_carry,
+    } = hooks;
     let carries = Carry {
-        foreign: Rc::new(foreign),
-        drop: Rc::new(on_carry),
+        foreign,
+        drop: on_carry,
     };
     let sort = sort_button();
     let vault_row = root_row(&root_label, &sort);
@@ -1021,7 +1034,6 @@ pub fn build(
     view.add_css_class("navigation-sidebar");
     view.add_css_class("file-tree");
     let active = Rc::new(RefCell::new(None::<String>));
-    let on_activate = Rc::new(on_activate);
     view.add_controller(marks::marking(
         &model,
         &cache,
@@ -1466,11 +1478,7 @@ fn bind_row(
 }
 
 /// A row activated from the keyboard opens as a clicked one does ([`open_row`]).
-fn click_opens(
-    view: &gtk::ListView,
-    marking: &Rc<Marking>,
-    on_activate: Rc<impl Fn(char, &str, bool) + 'static>,
-) {
+fn click_opens(view: &gtk::ListView, marking: &Rc<Marking>, on_activate: Activate) {
     let marking = marking.clone();
     view.connect_activate(move |view, pos| {
         let row = view.model().and_then(|m| m.item(pos));
@@ -1485,7 +1493,7 @@ fn click_opens(
 fn open_row(
     view: &gtk::ListView,
     marked: &RefCell<Marks>,
-    on_activate: &impl Fn(char, &str, bool),
+    on_activate: &dyn Fn(char, &str, bool),
     row: &gtk::TreeListRow,
 ) {
     {
