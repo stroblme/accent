@@ -53,84 +53,7 @@ impl PdfView {
         drag.connect_drag_begin(glib::clone!(
             #[weak]
             obj,
-            move |gesture, x, y| {
-                obj.imp().drag_from.set(Some((x, y)));
-                obj.imp().drag_scroll.set(obj.scroll_offset());
-                obj.imp().held.set(false);
-                obj.imp().moved.set(false);
-                obj.imp().reach.set(None);
-                let hand = hand_of(gesture);
-                obj.imp().drag_hand.set(hand);
-                obj.note_hand(hand);
-                // A pen or an eraser claims the sequence at once, unlike a selection, which
-                // waits to see whether the pointer moves: a stroke that let the scrolled
-                // window have the first few pixels would scroll the page under the hand.
-                let mode = obj.effective_mode(gesture);
-                // A few pixels of travel is a click with a shaky hand, not a selection, and a
-                // tool's click may travel a little more with a pen, which wobbles as it lands.
-                obj.imp().slop.set(match mode {
-                    None | Some(Mode::Read) => 3.0,
-                    Some(_) => crate::widgets::click_slop(gesture),
-                });
-                // A press on a handle moves that end, whatever pressed, unless it draws: claimed
-                // at once, so the scrolled window does not pan that touch nor a long press start
-                // a selection of its own. A mouse press anywhere else puts the handles away.
-                if matches!(mode, None | Some(Mode::Read)) && obj.take_grip(x, y, hand) {
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
-                    return obj.imp().drag_mode.set(None);
-                }
-                if hand == Hand::Mouse {
-                    obj.show_handles(false);
-                }
-                obj.imp().drag_mode.set(mode);
-                let Some(mode) = mode else {
-                    return;
-                };
-                match mode {
-                    Mode::Read => {}
-                    // Typing into a box the tab opens, or into a text of ours under the press.
-                    Mode::Text => {
-                        let Some((page, _, _)) = obj.page_point(x, y) else {
-                            return;
-                        };
-                        gesture.set_state(gtk::EventSequenceState::Claimed);
-                        let at = obj.point_on(page, x, y);
-                        let texts = obj.imp().texts.borrow();
-                        let hit = (texts.get(&page).into_iter().flatten())
-                            .find(|(_, t)| t.bounds.contains(at))
-                            .cloned();
-                        drop(texts);
-                        if let Some(f) = obj.imp().on_type.borrow().as_ref() {
-                            f(page, at, hit);
-                        }
-                    }
-                    mode if mode.draws() => {
-                        let Some((page, _, _)) = obj.page_point(x, y) else {
-                            return;
-                        };
-                        gesture.set_state(gtk::EventSequenceState::Claimed);
-                        let at = obj.point_on(page, x, y);
-                        obj.imp().strokes.borrow_mut().push(Stroke {
-                            page,
-                            points: vec![at],
-                            tool: mode,
-                            done: false,
-                        });
-                    }
-                    // Claimed at once, as a pen's stroke is: a lasso is drawn from the press.
-                    Mode::Select => {
-                        gesture.set_state(gtk::EventSequenceState::Claimed);
-                        let state = gesture.current_event_state();
-                        obj.select_press(x, y, state.contains(crate::platform::PRIMARY_MODIFIER));
-                    }
-                    _ => {
-                        gesture.set_state(gtk::EventSequenceState::Claimed);
-                        obj.imp().erasing.set(None);
-                        obj.imp().erased.set(false);
-                        obj.erase_at(x, y);
-                    }
-                }
-            }
+            move |gesture, x, y| obj.drag_began(gesture, x, y)
         ));
         drag.connect_drag_update(glib::clone!(
             #[weak]
@@ -148,93 +71,7 @@ impl PdfView {
         drag.connect_drag_end(glib::clone!(
             #[weak]
             obj,
-            move |drag, dx, dy| {
-                obj.loupe(None);
-                let from = obj.imp().drag_from.replace(None);
-                let held = obj.imp().held.replace(false);
-                obj.imp().reach.set(None);
-                // Within the few pixels a click is allowed, more for a pen's tool, unless it went
-                // further and came back.
-                let slop = obj.imp().slop.get();
-                let moved = obj.imp().moved.replace(false) || dx.abs() >= slop || dy.abs() >= slop;
-                // A handle let go is no click, however little it moved.
-                if obj.drop_grip() {
-                    return;
-                }
-                let mode = obj.imp().drag_mode.get();
-                // The pages an eraser drag changed are read again now it is over.
-                if obj.imp().erasing.take().is_some()
-                    && let Some(f) = obj.imp().on_erased.borrow().as_ref()
-                {
-                    f();
-                }
-                if mode == Some(Mode::Select) {
-                    // Ctrl for a copy.
-                    let state = drag.current_event_state();
-                    return obj
-                        .select_release(moved, state.contains(crate::platform::PRIMARY_MODIFIER));
-                }
-                if mode == Some(Mode::Text) {
-                    return;
-                }
-                if let Some(mode) = mode.filter(|m| m.draws()) {
-                    let mut strokes = obj.imp().strokes.borrow_mut();
-                    // A click in a shape mode is no shape, and leaves nothing behind waiting
-                    // for a tile that will never carry it.
-                    let click = matches!(strokes.last(), Some(s) if !s.done && mode.shapes()
-                        && shape_of(mode, s.points[0], s.points[s.points.len() - 1]).is_none());
-                    if click {
-                        strokes.pop();
-                    }
-                    // The stroke stays painted until a tile carries it, so the page never
-                    // blinks between the hand letting go and pdfium answering.
-                    let finished = match strokes.last_mut() {
-                        Some(stroke) if !stroke.done => {
-                            stroke.done = true;
-                            Some((stroke.page, stroke.points.clone()))
-                        }
-                        _ => None,
-                    };
-                    drop(strokes);
-                    #[cfg(feature = "bench")]
-                    if let Some((_, points)) = &finished {
-                        obj.imp().drawn.set(obj.imp().drawn.get() + points.len());
-                    }
-                    if let Some((page, points)) = finished
-                        && let Some(f) = obj.imp().on_ink.borrow().as_ref()
-                    {
-                        f(page, points);
-                    }
-                    return;
-                }
-                // Within the same few pixels the update handler calls a shaky hand rather than a
-                // selection, what is left is a click, and a click can be on a highlight. A long
-                // press is none, nor a touch a pinch took: a denial leaves its state, and a
-                // cancel forgot where the drag began.
-                let taken = drag.current_sequence().is_some_and(|sequence| {
-                    drag.sequence_state(&sequence) == gtk::EventSequenceState::Denied
-                });
-                if let Some((x, y)) = from
-                    && !moved
-                    && !held
-                    && !taken
-                    && !obj.imp().thumbnails.get()
-                {
-                    // A finger's press waited to be known as a tap: a touch that pans has not
-                    // pressed the link under it.
-                    if mode.is_none()
-                        && let Some(f) = obj.imp().on_pressed.borrow().as_ref()
-                    {
-                        f(&obj, x, y);
-                    }
-                    // Not where a link pressed has led.
-                    if !obj.imp().linked.get()
-                        && let Some(f) = obj.imp().on_clicked.borrow().as_ref()
-                    {
-                        f(&obj, x, y, drag.current_event_state());
-                    }
-                }
-            }
+            move |drag, dx, dy| obj.drag_ended(drag, dx, dy)
         ));
         drag.connect_cancel(glib::clone!(
             #[weak]
@@ -264,48 +101,7 @@ impl PdfView {
         click.connect_pressed(glib::clone!(
             #[weak]
             obj,
-            move |gesture, presses, x, y| {
-                obj.grab_focus();
-                // A press that followed a link ends its click: the rest of a double or triple
-                // click does nothing where the link led ([`PdfView::end_click`]).
-                if presses == 1 {
-                    obj.imp().linked.set(false);
-                } else if obj.imp().linked.get() {
-                    if presses >= 3 {
-                        gesture.reset();
-                    }
-                    return;
-                }
-                // A double click selects the word under it and a triple click the line, and a
-                // drag on from either grows by words or lines; a fourth press starts over, as
-                // in GTK's text view.
-                let unit = match presses {
-                    1 => Unit::Char,
-                    2 => Unit::Word,
-                    _ => Unit::Line,
-                };
-                obj.imp().unit.set(unit);
-                // While a pen is out, a press is the start of a mark, not a link to follow; a
-                // finger's may be the start of a pan, and waits to be a tap (`drag-end`).
-                if obj.effective_mode(gesture) != Some(Mode::Read) {
-                    return;
-                }
-                match gesture.current_button() {
-                    // A press on a handle keeps the selection it moves.
-                    1 if obj.imp().thumbnails.get() || obj.grip_at(x, y).is_some() => {}
-                    1 if unit != Unit::Char => obj.select_between(x, y, x, y),
-                    1 => {
-                        let handler = obj.imp().on_pressed.borrow();
-                        if let Some(f) = handler.as_ref() {
-                            f(&obj, x, y);
-                        }
-                    }
-                    _ => {}
-                }
-                if presses >= 3 {
-                    gesture.reset();
-                }
-            }
+            move |gesture, presses, x, y| obj.clicked(gesture, presses, x, y)
         ));
         obj.add_controller(click);
 
@@ -339,6 +135,221 @@ impl PdfView {
             }
         ));
         obj.add_controller(focus);
+    }
+
+    /// A drag began at `(x, y)`: by the tool in hand and what pressed, a handle taken, a stroke,
+    /// a lasso or a text begun, or a selection waiting to see whether the pointer moves.
+    fn drag_began(&self, gesture: &gtk::GestureDrag, x: f64, y: f64) {
+        self.imp().drag_from.set(Some((x, y)));
+        self.imp().drag_scroll.set(self.scroll_offset());
+        self.imp().held.set(false);
+        self.imp().moved.set(false);
+        self.imp().reach.set(None);
+        let hand = hand_of(gesture);
+        self.imp().drag_hand.set(hand);
+        self.note_hand(hand);
+        // A pen or an eraser claims the sequence at once, unlike a selection, which
+        // waits to see whether the pointer moves: a stroke that let the scrolled
+        // window have the first few pixels would scroll the page under the hand.
+        let mode = self.effective_mode(gesture);
+        // A few pixels of travel is a click with a shaky hand, not a selection, and a
+        // tool's click may travel a little more with a pen, which wobbles as it lands.
+        self.imp().slop.set(match mode {
+            None | Some(Mode::Read) => 3.0,
+            Some(_) => crate::widgets::click_slop(gesture),
+        });
+        // A press on a handle moves that end, whatever pressed, unless it draws: claimed
+        // at once, so the scrolled window does not pan that touch nor a long press start
+        // a selection of its own. A mouse press anywhere else puts the handles away.
+        if matches!(mode, None | Some(Mode::Read)) && self.take_grip(x, y, hand) {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            return self.imp().drag_mode.set(None);
+        }
+        if hand == Hand::Mouse {
+            self.show_handles(false);
+        }
+        self.imp().drag_mode.set(mode);
+        let Some(mode) = mode else {
+            return;
+        };
+        match mode {
+            Mode::Read => {}
+            // Typing into a box the tab opens, or into a text of ours under the press.
+            Mode::Text => {
+                let Some((page, _, _)) = self.page_point(x, y) else {
+                    return;
+                };
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                let at = self.point_on(page, x, y);
+                let texts = self.imp().texts.borrow();
+                let hit = (texts.get(&page).into_iter().flatten())
+                    .find(|(_, t)| t.bounds.contains(at))
+                    .cloned();
+                drop(texts);
+                if let Some(f) = self.imp().on_type.borrow().as_ref() {
+                    f(page, at, hit);
+                }
+            }
+            mode if mode.draws() => {
+                let Some((page, _, _)) = self.page_point(x, y) else {
+                    return;
+                };
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                let at = self.point_on(page, x, y);
+                self.imp().strokes.borrow_mut().push(Stroke {
+                    page,
+                    points: vec![at],
+                    tool: mode,
+                    done: false,
+                });
+            }
+            // Claimed at once, as a pen's stroke is: a lasso is drawn from the press.
+            Mode::Select => {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                let state = gesture.current_event_state();
+                self.select_press(x, y, state.contains(crate::platform::PRIMARY_MODIFIER));
+            }
+            _ => {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                self.imp().erasing.set(None);
+                self.imp().erased.set(false);
+                self.erase_at(x, y);
+            }
+        }
+    }
+
+    /// The drag ended `(dx, dy)` from its press: a handle let go, a stroke or a lasso finished,
+    /// or what moved no further than a click followed as one.
+    fn drag_ended(&self, drag: &gtk::GestureDrag, dx: f64, dy: f64) {
+        self.loupe(None);
+        let from = self.imp().drag_from.replace(None);
+        let held = self.imp().held.replace(false);
+        self.imp().reach.set(None);
+        // Within the few pixels a click is allowed, more for a pen's tool, unless it went
+        // further and came back.
+        let slop = self.imp().slop.get();
+        let moved = self.imp().moved.replace(false) || dx.abs() >= slop || dy.abs() >= slop;
+        // A handle let go is no click, however little it moved.
+        if self.drop_grip() {
+            return;
+        }
+        let mode = self.imp().drag_mode.get();
+        // The pages an eraser drag changed are read again now it is over.
+        if self.imp().erasing.take().is_some()
+            && let Some(f) = self.imp().on_erased.borrow().as_ref()
+        {
+            f();
+        }
+        if mode == Some(Mode::Select) {
+            // Ctrl for a copy.
+            let state = drag.current_event_state();
+            return self.select_release(moved, state.contains(crate::platform::PRIMARY_MODIFIER));
+        }
+        if mode == Some(Mode::Text) {
+            return;
+        }
+        if let Some(mode) = mode.filter(|m| m.draws()) {
+            let mut strokes = self.imp().strokes.borrow_mut();
+            // A click in a shape mode is no shape, and leaves nothing behind waiting
+            // for a tile that will never carry it.
+            let click = matches!(strokes.last(), Some(s) if !s.done && mode.shapes()
+                && shape_of(mode, s.points[0], s.points[s.points.len() - 1]).is_none());
+            if click {
+                strokes.pop();
+            }
+            // The stroke stays painted until a tile carries it, so the page never
+            // blinks between the hand letting go and pdfium answering.
+            let finished = match strokes.last_mut() {
+                Some(stroke) if !stroke.done => {
+                    stroke.done = true;
+                    Some((stroke.page, stroke.points.clone()))
+                }
+                _ => None,
+            };
+            drop(strokes);
+            #[cfg(feature = "bench")]
+            if let Some((_, points)) = &finished {
+                self.imp().drawn.set(self.imp().drawn.get() + points.len());
+            }
+            if let Some((page, points)) = finished
+                && let Some(f) = self.imp().on_ink.borrow().as_ref()
+            {
+                f(page, points);
+            }
+            return;
+        }
+        // Within the same few pixels the update handler calls a shaky hand rather than a
+        // selection, what is left is a click, and a click can be on a highlight. A long
+        // press is none, nor a touch a pinch took: a denial leaves its state, and a
+        // cancel forgot where the drag began.
+        let taken = drag.current_sequence().is_some_and(|sequence| {
+            drag.sequence_state(&sequence) == gtk::EventSequenceState::Denied
+        });
+        if let Some((x, y)) = from
+            && !moved
+            && !held
+            && !taken
+            && !self.imp().thumbnails.get()
+        {
+            // A finger's press waited to be known as a tap: a touch that pans has not
+            // pressed the link under it.
+            if mode.is_none()
+                && let Some(f) = self.imp().on_pressed.borrow().as_ref()
+            {
+                f(self, x, y);
+            }
+            // Not where a link pressed has led.
+            if !self.imp().linked.get()
+                && let Some(f) = self.imp().on_clicked.borrow().as_ref()
+            {
+                f(self, x, y, drag.current_event_state());
+            }
+        }
+    }
+
+    /// The `presses`th press of a click at `(x, y)`, which selects by words or lines from the
+    /// second on and, while reading, presses a link.
+    fn clicked(&self, gesture: &gtk::GestureClick, presses: i32, x: f64, y: f64) {
+        self.grab_focus();
+        // A press that followed a link ends its click: the rest of a double or triple
+        // click does nothing where the link led ([`PdfView::end_click`]).
+        if presses == 1 {
+            self.imp().linked.set(false);
+        } else if self.imp().linked.get() {
+            if presses >= 3 {
+                gesture.reset();
+            }
+            return;
+        }
+        // A double click selects the word under it and a triple click the line, and a
+        // drag on from either grows by words or lines; a fourth press starts over, as
+        // in GTK's text view.
+        let unit = match presses {
+            1 => Unit::Char,
+            2 => Unit::Word,
+            _ => Unit::Line,
+        };
+        self.imp().unit.set(unit);
+        // While a pen is out, a press is the start of a mark, not a link to follow; a
+        // finger's may be the start of a pan, and waits to be a tap (`drag-end`).
+        if self.effective_mode(gesture) != Some(Mode::Read) {
+            return;
+        }
+        match gesture.current_button() {
+            // A press on a handle keeps the selection it moves.
+            1 if self.imp().thumbnails.get() || self.grip_at(x, y).is_some() => {}
+            1 if unit != Unit::Char => self.select_between(x, y, x, y),
+            1 => {
+                let handler = self.imp().on_pressed.borrow();
+                if let Some(f) = handler.as_ref() {
+                    f(self, x, y);
+                }
+            }
+            _ => {}
+        }
+        if presses >= 3 {
+            gesture.reset();
+        }
     }
 
     /// What a press means, by what pressed and the tool in hand (`tools::drag_of`): `None` for
