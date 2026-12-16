@@ -107,6 +107,14 @@ pub(crate) fn to_wire(e: &Error) -> Value {
     json!({"code": code, "message": e.to_string(), "data": e})
 }
 
+/// The line answering request `id`: what it returned, or its error as [`to_wire`] puts it.
+pub(crate) fn reply(id: impl serde::Serialize, answer: Result<Value>) -> Value {
+    match answer {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": to_wire(&e)}),
+    }
+}
+
 /// Recover the remote error from `data`, falling back to the message
 /// for peers that do not provide it.
 fn from_wire(e: &Value) -> Error {
@@ -661,8 +669,7 @@ fn refuse(e: &crate::Error, input: impl Read, mut output: impl Write) {
             .ok()
             .and_then(|msg| msg.get("id").cloned());
         if let Some(id) = id {
-            let refused = Error::Refused(e.to_string());
-            let answer = json!({"jsonrpc": "2.0", "id": id, "error": to_wire(&refused)});
+            let answer = reply(id, Err(Error::Refused(e.to_string())));
             let _ = writeln!(output, "{answer}").and_then(|()| output.flush());
             return;
         }
@@ -863,9 +870,7 @@ pub(crate) fn serve_local(
                 "the host is busy: {WORKERS} requests are running and more are waiting"
             ));
             // Never waited for: a link too slow to take it leaves its caller to time out.
-            let _ = out.try_send(encode(
-                &json!({"jsonrpc": "2.0", "id": id, "error": to_wire(&busy)}),
-            ));
+            let _ = out.try_send(encode(&reply(id, Err(busy))));
         }
     }
 
@@ -966,11 +971,7 @@ fn work(vault: &Local, mut request: Request, out: &Out, live: &InFlight, backlog
         SERVING.with_borrow_mut(|serving| *serving = request.id.map(|id| (id, live.clone())));
         let answer = dispatch(vault, &request.method, &request.params);
         if let Some(id) = request.id {
-            let line = match answer {
-                Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-                Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": to_wire(&e)}),
-            };
-            let _ = out.send(encode(&line));
+            let _ = out.send(encode(&reply(id, answer)));
         }
         let mut held = locked(backlog);
         match held.waiting.pop_front() {

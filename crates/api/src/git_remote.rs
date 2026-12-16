@@ -427,10 +427,7 @@ pub fn serve_once(mut input: impl std::io::BufRead, mut output: impl std::io::Wr
         .and_then(Value::as_str)
         .unwrap_or_default();
     let params = request.get("params").cloned().unwrap_or(Value::Null);
-    let reply = match dispatch(method, &params) {
-        Ok(value) => json!({"jsonrpc": "2.0", "id": id, "result": value}),
-        Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": rpc::to_wire(&error)}),
-    };
+    let reply = rpc::reply(id, dispatch(method, &params));
     serde_json::to_writer(&mut output, &reply).map_err(|e| Error::Protocol(e.to_string()))?;
     writeln!(output).map_err(|e| Error::Remote(e.to_string()))?;
     Ok(())
