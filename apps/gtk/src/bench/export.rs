@@ -148,18 +148,12 @@ fn bench_export_html(app: &Rc<App>, rel: &str, name: &'static str) {
     app.open_path(rel);
     let (app, rel) = (app.clone(), rel.to_string());
     glib::spawn_future_local(async move {
-        let mut paper = None;
-        for _ in 0..100 {
-            paper = app
-                .doc_for(&rel)
+        let paper = || {
+            app.doc_for(&rel)
                 .as_ref()
-                .and_then(crate::export::Paper::of);
-            if paper.is_some() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(100)).await;
-        }
-        let Some(paper) = paper else {
+                .and_then(crate::export::Paper::of)
+        };
+        let Some(paper) = until(name, "tab", 10_000, paper).await else {
             println!("bench {name} no_tab");
             return bench_quit(&app);
         };

@@ -65,15 +65,7 @@ pub(super) fn bench_pdf_form(app: &Rc<App>) {
         let Some(reader) = view.downcast_ref::<pdfview::PdfView>().cloned() else {
             return quit(&app, &path);
         };
-        let mut fields = None;
-        for _ in 0..100 {
-            fields = pdf.fields_heard(0);
-            if fields.is_some() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(100)).await;
-        }
-        let Some(fields) = fields else {
+        let Some(fields) = until("form", "fields", 10_000, || pdf.fields_heard(0)).await else {
             println!("bench form no_fields");
             return quit(&app, &path);
         };

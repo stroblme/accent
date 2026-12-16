@@ -673,12 +673,10 @@ pub(super) fn bench_drawing(app: &Rc<App>, file: bool) {
             false => "win.new-drawing",
         };
         let _ = WidgetExt::activate_action(&app.window, action, None);
-        for _ in 0..40 {
-            if app.window.visible_dialog().is_some() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(50)).await;
-        }
+        until("drawing", "dialog", 2000, || {
+            app.window.visible_dialog().is_some()
+        })
+        .await;
         let Some(dialog) = app
             .window
             .visible_dialog()

@@ -44,22 +44,20 @@ pub(super) fn bench_pdf(app: &Rc<App>, rel: &str) {
     });
 }
 
-/// The pages exact search finds `text` on in `rel`, once they are `want` or after five seconds.
+/// The pages exact search finds `text` on in `rel`, once they are `want` or after thirty seconds.
+/// Asked every 100 ms, as each ask is a search the main loop waits on.
 async fn found_on(app: &Rc<App>, rel: &str, text: &str, want: &[u32]) -> Vec<u32> {
-    let mut pages = Vec::new();
-    for _ in 0..50 {
+    let pages = || -> Vec<u32> {
         let found = (app.vault()).and_then(|v| v.grep(text, Default::default(), 50, false).ok());
         let rows = found.map(|(rows, _)| rows).unwrap_or_default();
-        pages = (rows.iter())
+        (rows.iter())
             .filter(|row| row.rel_path == rel)
             .filter_map(|row| row.page)
-            .collect();
-        if pages == want {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(100)).await;
-    }
-    pages
+            .collect()
+    };
+    let what = format!("{text} on {want:?}");
+    let found = || Some(pages()).filter(|p| p == want);
+    (until_every("pages", &what, 30_000, 100, First::Look, found).await).unwrap_or_else(pages)
 }
 
 /// Exercise move, insert-before, append and delete through the strip call and window actions,

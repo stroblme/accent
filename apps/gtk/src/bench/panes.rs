@@ -1718,15 +1718,8 @@ pub(super) fn bench_edited(app: &Rc<App>, rels: &str) {
     glib::spawn_future_local(async move {
         let wait = |ms| glib::timeout_future(Duration::from_millis(ms));
         app.open_preview(&pdf);
-        let mut shown = None;
-        for _ in 0..100 {
-            wait(100).await;
-            shown = app.active_pdf().filter(|tab| tab.page_count() > 0);
-            if shown.is_some() {
-                break;
-            }
-        }
-        let Some(tab) = shown else {
+        let shown = || app.active_pdf().filter(|tab| tab.page_count() > 0);
+        let Some(tab) = until_every("edited", "pdf", 10_000, 100, First::Sleep, shown).await else {
             println!("bench edited no_pdf");
             return bench_quit(&app);
         };
@@ -1747,14 +1740,8 @@ pub(super) fn bench_edited(app: &Rc<App>, rels: &str) {
         let undo = tab.history().0;
         println!("bench edited stroke undo={undo} {}", bench_tree_line(&app));
         app.open_preview(&diagram);
-        let mut shown = None;
-        for _ in 0..50 {
-            wait(100).await;
-            shown = app.active_diagram();
-            if shown.is_some() {
-                break;
-            }
-        }
+        let shown = || app.active_diagram();
+        let shown = until_every("edited", "diagram", 5000, 100, First::Sleep, shown).await;
         println!("bench edited diagram {}", bench_tree_line(&app));
         let _ = WidgetExt::activate_action(&app.window, "win.diagram-add-page", None);
         let undo = shown.is_some_and(|d| d.history().0);

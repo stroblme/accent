@@ -533,12 +533,7 @@ async fn timed(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, path: &std::path::Path) 
     let beat = super::native::Beat::start();
     pdf.copy();
     let ours = || (clipboard.formats()).contain_mime_type("application/x-accent-pdf-ink");
-    for _ in 0..1000 {
-        if ours() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(5)).await;
-    }
+    until_every("picture", "copied", 5000, 5, First::Look, ours).await;
     let (copy_hold, _) = beat.stop();
     let copied = ours();
     // What another application reading its PNG waits for: its own pixels, drawn then.

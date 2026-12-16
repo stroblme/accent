@@ -248,12 +248,8 @@ pub(super) fn bench_pdf_select(app: &Rc<App>, arg: &str) {
             super::git::xtest(&steps).await;
             // Held at the edge until the pointer is over the next page; with Ctrl a little longer,
             // then a little up from the edge, which stops the scroll.
-            for _ in 0..200 {
-                if reader.picked_onto().is_some_and(|onto| onto > 0) {
-                    break;
-                }
-                glib::timeout_future(Duration::from_millis(20)).await;
-            }
+            let onto = || reader.picked_onto().is_some_and(|onto| onto > 0);
+            until_every("select", "next page", 4000, 20, First::Look, onto).await;
             let pointer = match ctrl {
                 true => {
                     glib::timeout_future(Duration::from_millis(300)).await;
