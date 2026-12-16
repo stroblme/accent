@@ -97,6 +97,41 @@ fn spring_open(timer: &Spring, row: Option<gtk::TreeListRow>) {
     timer.call(move || row.set_expanded(true));
 }
 
+/// Answer a drag as it enters `target` and as it moves over it with the action `answer` gives,
+/// or none, the folder under it springing open while it takes the drag ([`spring_open`]). Both,
+/// because `enter` is what decides whether the row highlights at all and `motion` is what
+/// corrects it once a preloaded value has arrived. Hands back the spring, for a drop to disarm.
+fn answer_drags(
+    target: &gtk::DropTarget,
+    answer: impl Fn(&gtk::DropTarget, f64, f64) -> Option<gdk::DragAction> + 'static,
+) -> Spring {
+    let spring = Spring::new(crate::widgets::Debounce::new(SPRING_OPEN));
+    let answer = Rc::new({
+        let spring = spring.clone();
+        move |target: &gtk::DropTarget, x, y| match answer(target, x, y) {
+            Some(action) => {
+                spring_open(&spring, target_row(target));
+                action
+            }
+            // A folder that cannot take what is over it has no reason to open either.
+            None => {
+                spring_open(&spring, None);
+                gdk::DragAction::empty()
+            }
+        }
+    });
+    target.connect_enter({
+        let answer = answer.clone();
+        move |target, x, y| answer(target, x, y)
+    });
+    target.connect_motion(move |target, x, y| answer(target, x, y));
+    target.connect_leave({
+        let spring = spring.clone();
+        move |_| spring_open(&spring, None)
+    });
+    spring
+}
+
 /// Tree row under an expander drop target, or `None` for the vault label
 /// and blank list area.
 fn target_row(target: &gtk::DropTarget) -> Option<gtk::TreeListRow> {
@@ -144,13 +179,8 @@ pub(super) fn move_target(
             (!moves.is_empty()).then_some(())
         }
     };
-    let planned = Rc::new(planned);
-    let spring = Spring::new(crate::widgets::Debounce::new(SPRING_OPEN));
-    // Both, because `enter` is what decides whether the row highlights at all and `motion` is
-    // what corrects it once the preloaded value has arrived.
-    let answer = {
-        let (planned, spring, dir, carry) =
-            (planned.clone(), spring.clone(), dir.clone(), carry.clone());
+    let spring = answer_drags(&target, {
+        let (dir, carry) = (dir.clone(), carry.clone());
         move |target: &gtk::DropTarget, x, y| {
             // Another vault's rows can be neither the folder they land in nor inside it, so any
             // folder takes them. Only they may be copied: a row of this tree only ever moves.
@@ -163,27 +193,8 @@ pub(super) fn move_target(
                 true => gdk::DragAction::COPY | gdk::DragAction::MOVE,
                 false => gdk::DragAction::MOVE,
             });
-            match action {
-                Some(action) => {
-                    spring_open(&spring, target_row(target));
-                    action
-                }
-                // A folder that cannot take what is over it has no reason to open either.
-                None => {
-                    spring_open(&spring, None);
-                    gdk::DragAction::empty()
-                }
-            }
+            action
         }
-    };
-    target.connect_enter({
-        let answer = answer.clone();
-        move |target, x, y| answer(target, x, y)
-    });
-    target.connect_motion(answer);
-    target.connect_leave({
-        let spring = spring.clone();
-        move |_| spring_open(&spring, None)
     });
     let (on_move, on_append, carry) = (on_move.clone(), on_append.clone(), carry.clone());
     target.connect_drop(move |target, value, x, y| {
@@ -244,28 +255,9 @@ pub(super) fn import_target(
                 .is_some_and(|ours| ours.match_(&drop.formats()))
     });
     let dir = Rc::new(dir);
-    let spring = Spring::new(crate::widgets::Debounce::new(SPRING_OPEN));
-    let answer = {
-        let (dir, spring) = (dir.clone(), spring.clone());
-        move |target: &gtk::DropTarget, x, y| match dir(target, x, y) {
-            Some(_) => {
-                spring_open(&spring, target_row(target));
-                wanted(target)
-            }
-            None => {
-                spring_open(&spring, None);
-                gdk::DragAction::empty()
-            }
-        }
-    };
-    target.connect_enter({
-        let answer = answer.clone();
-        move |target, x, y| answer(target, x, y)
-    });
-    target.connect_motion(answer);
-    target.connect_leave({
-        let spring = spring.clone();
-        move |_| spring_open(&spring, None)
+    let spring = answer_drags(&target, {
+        let dir = dir.clone();
+        move |target: &gtk::DropTarget, x, y| dir(target, x, y).map(|_| wanted(target))
     });
     let (on_import, on_append) = (on_import.clone(), on_append.clone());
     target.connect_drop(move |target, value, x, y| {
