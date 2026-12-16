@@ -15,6 +15,7 @@ mod search;
 mod sections;
 mod tags;
 mod widgets;
+mod window;
 
 pub use breakpoints::Row as BreakpointRow;
 pub use code::KernelState;
