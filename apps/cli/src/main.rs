@@ -112,12 +112,8 @@ enum Cmd {
     /// closes, or after 90 s without messages from a client that has pinged, so dropped links do
     /// not leave servers behind.
     Serve {
-        /// Vault root directory.
-        #[arg(long)]
-        vault: PathBuf,
-        /// Index database. Defaults to `$XDG_CACHE_HOME/accent/<hash-of-vault-path>.db`
-        #[arg(long)]
-        db: Option<PathBuf>,
+        #[command(flatten)]
+        common: Common,
     },
     /// Serve one index-free Git request for a held SSH shell over stdio.
     GitRpc,
@@ -325,10 +321,15 @@ fn main() -> Result<()> {
             let (vault, _) = common.open(|_| {})?;
             println!("{}", serde_json::to_string_pretty(&vault.stats()?)?);
         }
-        Cmd::Serve { vault, db } => {
+        Cmd::Serve { common } => {
             // Logging must not go anywhere near stdout: that is the protocol. Stdin unlocked,
             // because the server reads it on a thread of its own.
-            accent_api::rpc::serve(&vault, db.as_deref(), std::io::stdin(), std::io::stdout())?;
+            accent_api::rpc::serve(
+                &common.vault,
+                common.db.as_deref(),
+                std::io::stdin(),
+                std::io::stdout(),
+            )?;
         }
         Cmd::GitRpc => {
             accent_api::git_remote::serve_once(std::io::stdin().lock(), std::io::stdout().lock())?
