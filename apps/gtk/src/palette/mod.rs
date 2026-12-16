@@ -716,6 +716,248 @@ fn capture_shortcut(
     dialog.present(Some(parent));
 }
 
+/// What a typed Go to File query ranks ([`with_history`], then the aliases), where its files and
+/// its paths end, and where each file sits in the window's most-recent list.
+type Typed = (Rc<Vec<String>>, usize, usize, Vec<Option<usize>>);
+
+/// What an open dialog ranks, as the window handed it over and as the dialog has changed it since:
+/// a rebind, a vault forgotten, the files handed over again. It holds no widget, so the closures
+/// that share it make no cycle with the dialog.
+struct Lists {
+    recent: Vec<String>,
+    mru: Vec<String>,
+    files: RefCell<Files>,
+    /// Built on the first keystroke and kept until the files are handed over again: each is a
+    /// pass over every path in the vault.
+    typed: RefCell<Option<Typed>>,
+    /// Behind a cell because a rebind rewrites one row's accelerators without closing the dialog.
+    commands: RefCell<Vec<Rc<Item>>>,
+    /// Where in `commands` the listed ones are, which alone are ranked, with their text and their
+    /// place among the recently run.
+    shown: Vec<usize>,
+    command_text: Vec<String>,
+    command_recent: Vec<Option<usize>>,
+    tags: Rc<Vec<String>>,
+    /// Behind a cell because the trash button on a row rewrites the list without closing the
+    /// dialog. Ranked against itself, so a typed query still breaks ties by how recently a vault
+    /// was open.
+    vaults: RefCell<Vec<String>>,
+    vault_places: RefCell<Vec<Option<usize>>>,
+    /// The tab bar's chords ([`Sources::taken`]).
+    taken: Vec<(String, String)>,
+    /// The chords bound twice, which the rows' accelerator buttons mark.
+    clashes: Rc<RefCell<HashSet<String>>>,
+}
+
+impl Lists {
+    fn new(
+        recent: Vec<String>,
+        mru: Vec<String>,
+        files: Files,
+        commands: Vec<Rc<Item>>,
+        tags: Rc<Vec<String>>,
+        vaults: Vec<String>,
+        taken: Vec<(String, String)>,
+    ) -> Self {
+        let shown: Vec<usize> = commands
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| matches!(&***c, Item::Command { listed: true, .. }))
+            .map(|(i, _)| i)
+            .collect();
+        let command_text = shown
+            .iter()
+            .map(|&i| commands[i].text().to_string())
+            .collect();
+        let command_recent = shown
+            .iter()
+            .map(|&i| match &*commands[i] {
+                Item::Command { recent, .. } => *recent,
+                _ => None,
+            })
+            .collect();
+        Lists {
+            recent,
+            mru,
+            files: RefCell::new(files),
+            typed: RefCell::default(),
+            clashes: Rc::new(RefCell::new(conflicts(&commands, &taken))),
+            commands: RefCell::new(commands),
+            shown,
+            command_text,
+            command_recent,
+            tags,
+            vault_places: RefCell::new(places(&vaults, &vaults)),
+            vaults: RefCell::new(vaults),
+            taken,
+        }
+    }
+
+    /// The rows `query` finds in `mode`, best first, or `None` while Go to Symbol's list has not
+    /// come yet.
+    fn hits(&self, mode: Mode, query: &str) -> Option<Vec<Rc<Item>>> {
+        let empty_query = query.trim().is_empty();
+        Some(match mode {
+            // No corpus and no matching until the user actually types: the dialog is up in the
+            // time one indexed query takes, not the 11 s a full vault walk took.
+            Mode::Files if empty_query => {
+                let ignored = &self.files.borrow().ignored;
+                self.recent
+                    .iter()
+                    .take(MAX_RESULTS)
+                    .map(|rel| file_item(ignored, rel))
+                    .collect()
+            }
+            Mode::Files => {
+                let files = self.files.borrow();
+                let mut typed = self.typed.borrow_mut();
+                let (paths, real, named, used) = &*typed.get_or_insert_with(|| {
+                    let history = with_history(&files.paths, files.real, &self.mru, &files.aliases);
+                    let (mut paths, real) = history;
+                    // Behind the paths, so a file leads an alias at the same score.
+                    let named = paths.len();
+                    if !files.aliases.is_empty() {
+                        let mut all = (*paths).clone();
+                        all.extend(files.aliases.iter().map(|(name, _)| name.clone()));
+                        paths = Rc::new(all);
+                    }
+                    let used = places(&paths, &self.mru);
+                    (paths, real, named, used)
+                });
+                let (real, named) = (*real, *named);
+                rank(paths, used, query, Corpus::Paths)
+                    .into_iter()
+                    .map(|i| match i {
+                        i if i < real => file_item(&files.ignored, &paths[i]),
+                        i if i < named => Rc::new(Item::Missing(paths[i].clone())),
+                        i => Rc::new(Item::Alias {
+                            name: paths[i].clone(),
+                            rel: files.aliases[i - named].1.clone(),
+                        }),
+                    })
+                    .collect()
+            }
+            // Labels and tags are not paths, so they score better under the plain config.
+            Mode::Commands => rank(
+                &self.command_text,
+                &self.command_recent,
+                query,
+                Corpus::Words,
+            )
+            .into_iter()
+            .map(|i| self.commands.borrow()[self.shown[i]].clone())
+            .collect(),
+            Mode::Tags => rank(&self.tags, &[], query, Corpus::Words)
+                .into_iter()
+                .map(|i| Rc::new(Item::Tag(self.tags[i].clone())))
+                .collect(),
+            Mode::Symbols => {
+                let held = self.files.borrow().symbols.clone();
+                match held {
+                    Some(symbols) if !empty_query => rank_symbols(&symbols, query),
+                    Some(_) => Vec::new(),
+                    None => return None,
+                }
+            }
+            // The two ways of opening a vault that is *not* in the list end the rows, and are
+            // never filtered out: one surface reaches every way of changing vault, and the
+            // picker is never the empty status page even in a window on the only vault known.
+            // One the query names leads instead, so Enter on "remote" opens it.
+            Mode::Vaults => {
+                let vaults = self.vaults.borrow();
+                // Read on every refresh rather than captured, so a rebind made from one of
+                // these rows redraws with the accelerator it was just given.
+                let (mut hits, rest): (Vec<Rc<Item>>, Vec<Rc<Item>>) =
+                    OPENERS
+                        .iter()
+                        .filter_map(|action| {
+                            self.commands.borrow().iter().find(|c| {
+                                matches!(&***c, Item::Command { action: a, .. } if a == action)
+                            }).cloned()
+                        })
+                        .partition(|c| names_opener(query, c.text()));
+                hits.extend(if empty_query {
+                    vaults
+                        .iter()
+                        .take(MAX_RESULTS)
+                        .map(|key| Rc::new(Item::Vault(key.clone())))
+                        .collect::<Vec<_>>()
+                } else {
+                    rank(&vaults, &self.vault_places.borrow(), query, Corpus::Paths)
+                        .into_iter()
+                        .map(|i| Rc::new(Item::Vault(vaults[i].clone())))
+                        .collect::<Vec<_>>()
+                });
+                hits.extend(rest);
+                hits
+            }
+        })
+    }
+
+    /// Every chord in use with what holds it, but for `action`'s and those of the commands that
+    /// may share one with it: the commands' first, then the tab bar's.
+    fn taken_except(&self, action: &str) -> Vec<(String, String)> {
+        let mut taken: Vec<(String, String)> = self
+            .commands
+            .borrow()
+            .iter()
+            .filter_map(|c| match &**c {
+                Item::Command { action: a, .. } if a == action || actions::may_share(a, action) => {
+                    None
+                }
+                Item::Command { label, accels, .. } => {
+                    Some(accels.iter().map(|a| (a.clone(), label.clone())))
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        taken.extend(self.taken.iter().cloned());
+        taken
+    }
+
+    /// Put `accels` on the command at `index`, and find the chords bound twice again.
+    fn rebound(&self, index: usize, accels: Vec<String>) {
+        let rebound = match &*self.commands.borrow()[index] {
+            Item::Command {
+                action,
+                label,
+                recent,
+                why,
+                listed,
+                ..
+            } => Item::Command {
+                action: action.clone(),
+                label: label.clone(),
+                accels,
+                recent: *recent,
+                why: why.clone(),
+                listed: *listed,
+            },
+            _ => return,
+        };
+        self.commands.borrow_mut()[index] = Rc::new(rebound);
+        *self.clashes.borrow_mut() = conflicts(&self.commands.borrow(), &self.taken);
+    }
+
+    /// Take `key` out of the recent vaults.
+    fn forget_vault(&self, key: &str) {
+        let mut vaults = self.vaults.borrow_mut();
+        vaults.retain(|vault| vault != key);
+        *self.vault_places.borrow_mut() = places(&vaults, &vaults);
+    }
+
+    /// Take the window's files as they are now; false where they are the ones held already.
+    fn refill(&self, files: Files) -> bool {
+        if *self.files.borrow() == files {
+            return false;
+        }
+        *self.files.borrow_mut() = files;
+        self.typed.borrow_mut().take();
+        true
+    }
+}
+
 /// Open `mode` with an empty entry; title and placeholder communicate the mode.
 ///
 /// The returned handle refreshes files while the dialog remains open, reranking the query
@@ -740,49 +982,15 @@ pub fn present(
         on_symbols,
         on_forget,
     } = sources;
-    let recent = Rc::new(recent);
-    let mru = Rc::new(mru);
-    // Behind a cell because the trash button on a row rewrites the list without closing the
-    // dialog. Ranked against itself, so a typed query still breaks ties by how recently a vault
-    // was open.
-    let vault_places = Rc::new(RefCell::new(places(&vaults, &vaults)));
-    let vaults = Rc::new(RefCell::new(vaults));
-    // Behind a cell because a rebind rewrites one row's accelerators without closing the dialog.
-    let commands: Rc<RefCell<Vec<Rc<Item>>>> =
-        Rc::new(RefCell::new(commands.into_iter().map(Rc::new).collect()));
-    // Where in `commands` the listed ones are, which alone are ranked.
-    let shown: Rc<Vec<usize>> = Rc::new(
-        commands
-            .borrow()
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| matches!(&***c, Item::Command { listed: true, .. }))
-            .map(|(i, _)| i)
-            .collect(),
-    );
-    let command_text: Rc<Vec<String>> = Rc::new(
-        shown
-            .iter()
-            .map(|&i| commands.borrow()[i].text().to_string())
-            .collect(),
-    );
-    let command_recent: Rc<Vec<Option<usize>>> = Rc::new(
-        shown
-            .iter()
-            .map(|&i| match &*commands.borrow()[i] {
-                Item::Command { recent, .. } => *recent,
-                _ => None,
-            })
-            .collect(),
-    );
-    let widget_taken = Rc::new(taken);
-    let clashes = Rc::new(RefCell::new(conflicts(&commands.borrow(), &widget_taken)));
-    let files = Rc::new(RefCell::new(files));
-    // What a typed query ranks ([`with_history`], then the aliases), where its files and its paths
-    // end, and where each file sits in the window's most-recent list. Built on the first keystroke
-    // and kept until the files are handed over again: each is a pass over every path in the vault.
-    type Typed = (Rc<Vec<String>>, usize, usize, Vec<Option<usize>>);
-    let typed: Rc<RefCell<Option<Typed>>> = Rc::default();
+    let lists = Rc::new(Lists::new(
+        recent,
+        mru,
+        files,
+        commands.into_iter().map(Rc::new).collect(),
+        tags,
+        vaults,
+        taken,
+    ));
 
     let model = gio::ListStore::new::<glib::BoxedAnyObject>();
     // A `GtkListView` makes a widget for each of up to 200 rows whatever it shows, so the list
@@ -900,16 +1108,7 @@ pub fn present(
     };
 
     let refresh = Rc::new({
-        let empty = empty.clone();
-        let (recent, files, tags) = (recent.clone(), files.clone(), tags.clone());
-        let (mru, typed) = (mru.clone(), typed.clone());
-        let (vaults, vault_places) = (vaults.clone(), vault_places.clone());
-        let (commands, shown, command_text, command_recent) = (
-            commands.clone(),
-            shown.clone(),
-            command_text.clone(),
-            command_recent.clone(),
-        );
+        let (empty, lists) = (empty.clone(), lists.clone());
         move |raw: &str| {
             let t0 = Instant::now();
             let (mode, query) = parse_query(raw, mode);
@@ -923,102 +1122,17 @@ pub fn present(
             };
             empty.set_title(title);
             empty.set_description(Some(body));
-            let hits: Vec<Rc<Item>> = match mode {
-                // No corpus and no matching until the user actually types: the dialog is up in the
-                // time one indexed query takes, not the 11 s a full vault walk took.
-                Mode::Files if empty_query => {
-                    let ignored = &files.borrow().ignored;
-                    recent
-                        .iter()
-                        .take(MAX_RESULTS)
-                        .map(|rel| file_item(ignored, rel))
-                        .collect()
-                }
-                Mode::Files => {
-                    let files = files.borrow();
-                    let mut typed = typed.borrow_mut();
-                    let (paths, real, named, used) = &*typed.get_or_insert_with(|| {
-                        let history = with_history(&files.paths, files.real, &mru, &files.aliases);
-                        let (mut paths, real) = history;
-                        // Behind the paths, so a file leads an alias at the same score.
-                        let named = paths.len();
-                        if !files.aliases.is_empty() {
-                            let mut all = (*paths).clone();
-                            all.extend(files.aliases.iter().map(|(name, _)| name.clone()));
-                            paths = Rc::new(all);
-                        }
-                        let used = places(&paths, &mru);
-                        (paths, real, named, used)
-                    });
-                    let (real, named) = (*real, *named);
-                    rank(paths, used, query, Corpus::Paths)
-                        .into_iter()
-                        .map(|i| match i {
-                            i if i < real => file_item(&files.ignored, &paths[i]),
-                            i if i < named => Rc::new(Item::Missing(paths[i].clone())),
-                            i => Rc::new(Item::Alias {
-                                name: paths[i].clone(),
-                                rel: files.aliases[i - named].1.clone(),
-                            }),
-                        })
-                        .collect()
-                }
-                // Labels and tags are not paths, so they score better under the plain config.
-                Mode::Commands => rank(&command_text, &command_recent, query, Corpus::Words)
-                    .into_iter()
-                    .map(|i| commands.borrow()[shown[i]].clone())
-                    .collect(),
-                Mode::Tags => rank(&tags, &[], query, Corpus::Words)
-                    .into_iter()
-                    .map(|i| Rc::new(Item::Tag(tags[i].clone())))
-                    .collect(),
+            let hits = match lists.hits(mode, query) {
+                Some(hits) => hits,
                 // Read the first time `@` is typed in the window, off the main loop and on the
                 // host for a remote vault: the refill that hands it over ranks the query typed
                 // by then.
-                Mode::Symbols => {
-                    let held = files.borrow().symbols.clone();
-                    match held {
-                        Some(symbols) if !empty_query => rank_symbols(&symbols, query),
-                        Some(_) => Vec::new(),
-                        None => {
-                            on_symbols();
-                            if !empty_query {
-                                return;
-                            }
-                            Vec::new()
-                        }
+                None => {
+                    on_symbols();
+                    if !empty_query {
+                        return;
                     }
-                }
-                // The two ways of opening a vault that is *not* in the list end the rows, and are
-                // never filtered out: one surface reaches every way of changing vault, and the
-                // picker is never the empty status page even in a window on the only vault known.
-                // One the query names leads instead, so Enter on "remote" opens it.
-                Mode::Vaults => {
-                    let vaults = vaults.borrow();
-                    // Read on every refresh rather than captured, so a rebind made from one of
-                    // these rows redraws with the accelerator it was just given.
-                    let (mut hits, rest): (Vec<Rc<Item>>, Vec<Rc<Item>>) = OPENERS
-                        .iter()
-                        .filter_map(|action| {
-                            commands.borrow().iter().find(|c| {
-                                    matches!(&***c, Item::Command { action: a, .. } if a == action)
-                                }).cloned()
-                        })
-                        .partition(|c| names_opener(query, c.text()));
-                    hits.extend(if empty_query {
-                        vaults
-                            .iter()
-                            .take(MAX_RESULTS)
-                            .map(|key| Rc::new(Item::Vault(key.clone())))
-                            .collect::<Vec<_>>()
-                    } else {
-                        rank(&vaults, &vault_places.borrow(), query, Corpus::Paths)
-                            .into_iter()
-                            .map(|i| Rc::new(Item::Vault(vaults[i].clone())))
-                            .collect::<Vec<_>>()
-                    });
-                    hits.extend(rest);
-                    hits
+                    Vec::new()
                 }
             };
 
@@ -1037,67 +1151,29 @@ pub fn present(
     // Clicking an accelerator asks for the new chord, applies it and redraws the list in place.
     // The selection is put back afterwards, so rebinding several commands in a row keeps its place.
     let rebind: Rc<dyn Fn(&str)> = Rc::new({
-        let (commands, clashes, refresh) = (commands.clone(), clashes.clone(), refresh.clone());
+        let (lists, refresh) = (lists.clone(), refresh.clone());
         let (entry, selection) = (entry.clone(), selection.clone());
         let dialog = dialog.downgrade();
         let on_rebind = Rc::new(on_rebind);
-        let widget_taken = widget_taken.clone();
         move |action: &str| {
             let Some(dialog) = dialog.upgrade() else {
                 return;
             };
-            let Some(index) = commands.borrow().iter().position(|c| match &**c {
+            let Some(index) = lists.commands.borrow().iter().position(|c| match &**c {
                 Item::Command { action: a, .. } => a == action,
                 _ => false,
             }) else {
                 return;
             };
-            let label = commands.borrow()[index].text().to_string();
-            let mut taken: Vec<(String, String)> = commands
-                .borrow()
-                .iter()
-                .filter_map(|c| match &**c {
-                    Item::Command { action: a, .. }
-                        if a == action || actions::may_share(a, action) =>
-                    {
-                        None
-                    }
-                    Item::Command { label, accels, .. } => {
-                        Some(accels.iter().map(|a| (a.clone(), label.clone())))
-                    }
-                    _ => None,
-                })
-                .flatten()
-                .collect();
-            taken.extend(widget_taken.iter().cloned());
+            let label = lists.commands.borrow()[index].text().to_string();
+            let taken = lists.taken_except(action);
             capture_shortcut(dialog.upcast_ref::<gtk::Widget>(), &label, taken, {
-                let (commands, clashes, refresh) =
-                    (commands.clone(), clashes.clone(), refresh.clone());
+                let (lists, refresh) = (lists.clone(), refresh.clone());
                 let (entry, selection, on_rebind) =
                     (entry.clone(), selection.clone(), on_rebind.clone());
-                let widget_taken = widget_taken.clone();
                 let action = action.to_string();
                 move |chosen| {
-                    let accels = on_rebind(&action, chosen);
-                    let (label, recent, why, listed) = match &*commands.borrow()[index] {
-                        Item::Command {
-                            label,
-                            recent,
-                            why,
-                            listed,
-                            ..
-                        } => (label.clone(), *recent, why.clone(), *listed),
-                        _ => return,
-                    };
-                    commands.borrow_mut()[index] = Rc::new(Item::Command {
-                        action: action.clone(),
-                        label,
-                        accels,
-                        recent,
-                        why,
-                        listed,
-                    });
-                    *clashes.borrow_mut() = conflicts(&commands.borrow(), &widget_taken);
+                    lists.rebound(index, on_rebind(&action, chosen));
                     let selected = selection.selected();
                     refresh(&entry.text());
                     if selected < selection.n_items() {
@@ -1110,21 +1186,15 @@ pub fn present(
     // Forgetting a vault redraws the list in place: the entry goes, the rows below it move up and
     // the highlight stays where it was, the same way a rebind redraws its row. With the last vault
     // gone the two openers are what is left, which is the list's empty state — see `Mode::Vaults`
-    // above, where they are appended on every refresh and never filtered out.
+    // in [`Lists::hits`], where they are appended on every refresh and never filtered out.
     let forget: Rc<dyn Fn(&str)> = Rc::new({
-        let (vaults, vault_places, refresh) =
-            (vaults.clone(), vault_places.clone(), refresh.clone());
+        let (lists, refresh) = (lists.clone(), refresh.clone());
         let (entry, selection) = (entry.clone(), selection.clone());
         move |key: &str| {
-            let (vaults, vault_places, refresh) =
-                (vaults.clone(), vault_places.clone(), refresh.clone());
+            let (lists, refresh) = (lists.clone(), refresh.clone());
             let (entry, selection, gone) = (entry.clone(), selection.clone(), key.to_string());
             let removed = move || {
-                {
-                    let mut vaults = vaults.borrow_mut();
-                    vaults.retain(|vault| *vault != gone);
-                    *vault_places.borrow_mut() = places(&vaults, &vaults);
-                }
+                lists.forget_vault(&gone);
                 let selected = selection.selected();
                 refresh(&entry.text());
                 if selected < selection.n_items() {
@@ -1163,7 +1233,12 @@ pub fn present(
             glib::Propagation::Stop
         }
     });
-    list.set_factory(Some(&row_factory(rebind, forget, clashes.clone(), drawn)));
+    list.set_factory(Some(&row_factory(
+        rebind,
+        forget,
+        lists.clashes.clone(),
+        drawn,
+    )));
 
     refresh("");
     glib::timeout_add_local_once(GROW_AFTER, {
@@ -1215,15 +1290,13 @@ pub fn present(
         move |_| debounce.cancel()
     });
     let refill: Refill = Box::new({
-        let (files, typed, refresh) = (files.clone(), typed.clone(), Rc::downgrade(&refresh));
+        let (lists, refresh) = (lists.clone(), Rc::downgrade(&refresh));
         let (entry, selection) = (entry.downgrade(), selection.downgrade());
         let (model, slice) = (model.clone(), slice.clone());
         move |new: Files| {
-            if *files.borrow() == new {
+            if !lists.refill(new) {
                 return;
             }
-            *files.borrow_mut() = new;
-            typed.borrow_mut().take();
             let (Some(refresh), Some(entry), Some(selection)) =
                 (refresh.upgrade(), entry.upgrade(), selection.upgrade())
             else {
@@ -1559,5 +1632,48 @@ mod tests {
         // A chord the tab bar keeps is a clash for the one command holding it.
         let tabs = [("<Control>f".to_string(), "Tab bar".to_string())];
         assert!(conflicts(&items, &tabs).contains("<Control>f"));
+    }
+
+    #[test]
+    fn hits_rank_each_list_and_wait_for_symbols() {
+        let strings = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let lists = Lists::new(
+            strings(&["b.md", "a.md"]),
+            Vec::new(),
+            Files {
+                paths: Rc::new(strings(&["a.md", "b.md", "later.md"])),
+                real: 2,
+                ..Files::default()
+            },
+            vec![
+                command("win.find", &[]),
+                command("app.open-local", &[]),
+                command("app.open-remote", &[]),
+            ],
+            Rc::new(strings(&["topic"])),
+            strings(&["/v/one", "/v/two"]),
+            Vec::new(),
+        );
+        let texts = |mode, query| {
+            let hits = lists.hits(mode, query)?;
+            Some(
+                hits.iter()
+                    .map(|h| h.text().to_string())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        // Go to File browses the recent list as it is, and a query ranks the files and the notes
+        // a link names after them.
+        assert_eq!(texts(Mode::Files, "").unwrap(), ["b.md", "a.md"]);
+        assert_eq!(texts(Mode::Files, "later").unwrap(), ["later.md"]);
+        assert_eq!(texts(Mode::Commands, "find").unwrap(), ["win.find"]);
+        assert_eq!(texts(Mode::Tags, "top").unwrap(), ["topic"]);
+        // The openers end Open Recent's rows.
+        assert_eq!(
+            texts(Mode::Vaults, "").unwrap(),
+            ["/v/one", "/v/two", "app.open-local", "app.open-remote"]
+        );
+        // Go to Symbol has nothing to rank until its list comes.
+        assert_eq!(texts(Mode::Symbols, "main"), None);
     }
 }
