@@ -7,7 +7,7 @@
 //! end of its line), a `[…]` inside code is markup again, and `$…$` is math. Comments, raw text
 //! and strings are passed over, so a `= ` inside one of them, in code or in math is no heading.
 
-use super::{Decl, SymbolKind, block_end};
+use super::{Decl, SymbolKind, block_end, line_end};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -419,13 +419,6 @@ fn char_len(b: &[u8], i: usize) -> usize {
         Some(&c) if c >= 0xC0 => 2,
         _ => 1,
     }
-}
-
-fn line_end(b: &[u8], i: usize) -> usize {
-    b[i..]
-        .iter()
-        .position(|&c| c == b'\n')
-        .map_or(b.len(), |p| i + p)
 }
 
 /// The end of the raw text at `i`: as many backticks close it as opened it, `` ` `` inline and
