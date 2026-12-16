@@ -45,18 +45,8 @@ async fn bench_fixes(app: &Rc<App>, rel: &str) {
         }
     }
     app.open_path(rel);
-    let mut tab = None;
-    for _ in 0..300 {
-        tab = app
-            .open_tabs()
-            .into_iter()
-            .find(|tab| tab.rel() == rel && !tab.diagnostics().is_empty());
-        if tab.is_some() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(100)).await;
-    }
-    let Some(tab) = tab else {
+    let flagged = || app.tab_for(rel).filter(|tab| !tab.diagnostics().is_empty());
+    let Some(tab) = until("quickfix", &format!("diagnostics {rel}"), 30_000, flagged).await else {
         return println!("bench quickfix no_diagnostics {rel}");
     };
     tab.view.grab_focus();
@@ -106,13 +96,11 @@ async fn bench_fixes(app: &Rc<App>, rel: &str) {
             .view
             .activate_action("fix.apply", Some(&pick.to_variant()));
         menu.popdown();
-        for _ in 0..50 {
+        let applied = || {
             let refused = n == 5 && super::compare::bench_toast(app).is_some();
-            if tab.text() != before || read_other() != other_before || refused {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(100)).await;
-        }
+            tab.text() != before || read_other() != other_before || refused
+        };
+        until("quickfix", &format!("applied={pick}"), 5000, applied).await;
         if n == 5 {
             let said = super::compare::bench_toast(app);
             println!("bench quickfix again={pick} said={said:?}");
@@ -141,12 +129,10 @@ async fn bench_fixes(app: &Rc<App>, rel: &str) {
         .view
         .activate_action("fix.apply", Some(&0u32.to_variant()));
     menu.popdown();
-    for _ in 0..50 {
-        if tab.text().contains("2 + 1") {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(100)).await;
-    }
+    until("quickfix", "source applied", 5000, || {
+        tab.text().contains("2 + 1")
+    })
+    .await;
     println!("bench quickfix source_applied text={:?}", tab.text());
     // The edit and the command's are a step each.
     for _ in 0..2 {
@@ -190,19 +176,11 @@ async fn bench_cell_fixes(app: &Rc<App>, rel: &str) {
         return println!("bench quickfix write_failed {rel} {e:?}");
     }
     app.open_path(rel);
-    let mut found = None;
-    for _ in 0..300 {
+    let flagged = || {
         let tab = app.doc_for(rel).and_then(|d| d.notebook().cloned());
-        if let Some(tab) = tab.filter(|t| {
-            t.bench_diagnostics()
-                .get(1)
-                .is_some_and(|c| !c.0.is_empty())
-        }) {
-            found = Some(tab);
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(100)).await;
-    }
+        tab.filter(|t| (t.bench_diagnostics().get(1)).is_some_and(|c| !c.0.is_empty()))
+    };
+    let found = until("quickfix", &format!("diagnostics {rel}"), 30_000, flagged).await;
     let Some(tab) = found else {
         return println!("bench quickfix cell_no_diagnostics {rel}");
     };
@@ -218,7 +196,7 @@ async fn bench_cell_fixes(app: &Rc<App>, rel: &str) {
         caret.set_line_offset(5);
         view.buffer().place_cursor(&caret);
         app.quick_fix();
-        let Some(menu) = menu_on(&view).await else {
+        let Some(menu) = menu_on("quickfix", &view).await else {
             return println!("bench quickfix cell_no_menu {pick}");
         };
         if pick == 0 {
@@ -267,18 +245,8 @@ async fn bench_note_fix(app: &Rc<App>) {
         return println!("bench quickfix write_failed {rel} {e:?}");
     }
     app.open_path(rel);
-    let mut tab = None;
-    for _ in 0..300 {
-        tab = app
-            .open_tabs()
-            .into_iter()
-            .find(|tab| tab.rel() == rel && !tab.diagnostics().is_empty());
-        if tab.is_some() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(100)).await;
-    }
-    let Some(tab) = tab else {
+    let hinted = || app.tab_for(rel).filter(|tab| !tab.diagnostics().is_empty());
+    let Some(tab) = until("quickfix", &format!("hint {rel}"), 30_000, hinted).await else {
         return println!("bench quickfix note_no_hint {rel}");
     };
     let on = accent_api::Pos {
@@ -320,12 +288,12 @@ async fn erred(tab: &Rc<Tab>) {
 
 /// The Quick Fix menu once it is up on `tab`'s view.
 async fn shown_menu(tab: &Rc<Tab>) -> Option<gtk::PopoverMenu> {
-    menu_on(&tab.view).await
+    menu_on("quickfix", &tab.view).await
 }
 
 /// The Quick Fix menu once it is up on `view`.
-pub(super) async fn menu_on(view: &sourceview5::View) -> Option<gtk::PopoverMenu> {
-    for _ in 0..50 {
+pub(super) async fn menu_on(drill: &str, view: &sourceview5::View) -> Option<gtk::PopoverMenu> {
+    let shown = || {
         let mut child = view.first_child();
         while let Some(widget) = child {
             if let Some(menu) = widget.downcast_ref::<gtk::PopoverMenu>()
@@ -335,7 +303,7 @@ pub(super) async fn menu_on(view: &sourceview5::View) -> Option<gtk::PopoverMenu
             }
             child = widget.next_sibling();
         }
-        glib::timeout_future(Duration::from_millis(100)).await;
-    }
-    None
+        None
+    };
+    until(drill, "menu", 5000, shown).await
 }

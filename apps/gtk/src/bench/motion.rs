@@ -137,15 +137,9 @@ fn turned(widget: &impl IsA<gtk::Widget>) -> f64 {
 
 async fn notebook(app: &Rc<App>, rel: &str, said: &str) {
     app.open_path(rel);
-    let mut tab = None;
-    for _ in 0..200 {
-        tab = app.doc_for(rel).and_then(|d| d.notebook().cloned());
-        if tab.is_some() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(5)).await;
-    }
-    let Some(tab) = tab else {
+    let what = format!("tab {rel}");
+    let tab = || app.doc_for(rel).and_then(|d| d.notebook().cloned());
+    let Some(tab) = until_every("motion", &what, 1000, 5, First::Look, tab).await else {
         return println!("bench motion no_tab {rel}");
     };
     glib::timeout_future(Duration::from_millis(800)).await;
@@ -199,15 +193,8 @@ async fn tree(app: &Rc<App>, folder: &str, said: &str) {
     let Some(tree) = app.tree.get() else {
         return println!("bench motion no_tree");
     };
-    let mut row = None;
-    for _ in 0..100 {
-        row = tree::find_row(tree.model(), folder);
-        if row.is_some() {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(50)).await;
-    }
-    let Some(row) = row else {
+    let row = || tree::find_row(tree.model(), folder);
+    let Some(row) = until("motion", &format!("row {folder}"), 5000, row).await else {
         return println!("bench motion no_row {folder}");
     };
     row.set_expanded(false);

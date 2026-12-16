@@ -814,26 +814,18 @@ async fn text_drill(app: &Rc<App>, ipynb: &str, marimo: &str) {
     let _ = std::fs::write(app.root().join(broken), "{\"cells\": [");
     glib::timeout_future(Duration::from_millis(1500)).await;
     app.open_path(broken);
-    let mut unread = false;
-    for _ in 0..100 {
-        glib::timeout_future(Duration::from_millis(20)).await;
-        if let Some(tab) = app.doc_for(broken).and_then(|d| d.tab().cloned()) {
-            unread = tab.alert() == Some(crate::editor::Alert::Unread);
-            break;
-        }
-    }
+    let tab = || app.doc_for(broken).and_then(|d| d.tab().cloned());
+    let unread = until_every("notebook", "broken", 2000, 20, First::Sleep, tab)
+        .await
+        .is_some_and(|tab| tab.alert() == Some(crate::editor::Alert::Unread));
     if let Some(doc) = app.doc_for(ipynb) {
         app.reveal_page(doc.page());
     }
     let _ = WidgetExt::activate_action(&app.window, "win.open-as-text", None);
-    let mut as_text = false;
-    for _ in 0..100 {
-        glib::timeout_future(Duration::from_millis(20)).await;
-        if app.doc_for(ipynb).is_some_and(|d| d.tab().is_some()) {
-            as_text = true;
-            break;
-        }
-    }
+    let text = || app.doc_for(ipynb).is_some_and(|d| d.tab().is_some());
+    let as_text = until_every("notebook", "as text", 2000, 20, First::Sleep, text)
+        .await
+        .is_some();
     let at = app.vault().and_then(|vault| {
         vault
             .search("binomial", 20, false)
@@ -1334,14 +1326,10 @@ async fn parity_drill(app: &Rc<App>, marimo: &str) {
         }
     }
     app.go_to_definition();
-    let mut followed = false;
-    for _ in 0..40 {
-        glib::timeout_future(Duration::from_millis(50)).await;
-        if app.doc_for(marimo).is_some() {
-            followed = true;
-            break;
-        }
-    }
+    let link = || app.doc_for(marimo).is_some();
+    let followed = until_every("notebook", "link", 2000, 50, First::Sleep, link)
+        .await
+        .is_some();
     println!(
         "bench notebook parity scroll={} spell={} paste_plain={} link={}",
         u8::from(scrolled),

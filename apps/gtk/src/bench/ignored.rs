@@ -41,21 +41,17 @@ pub(super) fn bench_ignored(app: &Rc<App>, rel: &str) {
         dialog.close();
 
         app.open_path(&rel);
-        let mut hints = Vec::new();
-        for _ in 0..50 {
-            glib::timeout_future(Duration::from_millis(100)).await;
-            if let Some(tab) = app.open_tabs().into_iter().find(|t| t.rel() == rel) {
-                hints = tab
-                    .diagnostics()
-                    .iter()
-                    .map(|d| d.message.clone())
-                    .collect();
-            }
-            if !hints.is_empty() {
-                break;
-            }
-        }
-        println!("bench ignored_hints {hints:?}");
+        let hints = || match app.tab_for(&rel) {
+            Some(tab) => tab
+                .diagnostics()
+                .iter()
+                .map(|d| d.message.clone())
+                .collect(),
+            None => Vec::new(),
+        };
+        let hinted = || !hints().is_empty();
+        until_every("ignored", "hints", 5000, 100, First::Sleep, hinted).await;
+        println!("bench ignored_hints {:?}", hints());
 
         let Some(vault) = app.vault().cloned() else {
             return bench_quit(&app);

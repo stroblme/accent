@@ -553,12 +553,7 @@ async fn bench_code_blocks(buffer: &gtk::TextBuffer) {
     for (theme, dark) in [(Theme::Light, false), (Theme::Dark, true)] {
         crate::theme::apply(theme);
         // libadwaita tells the theme's half after a turn of the main loop.
-        for _ in 0..40 {
-            if style.is_dark() == dark {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(50)).await;
-        }
+        until("keys", "theme", 2000, || style.is_dark() == dark).await;
         editor::sync_scheme(&code);
         code.ensure_highlight(&code.start_iter(), &code.end_iter());
         crate::codeblocks::restyle(source);

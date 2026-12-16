@@ -60,15 +60,9 @@ fn bench_outline_index(app: &Rc<App>, rel: &str) {
                 println!("bench outline index {when} row {line}");
             }
         };
-        let mut tab = None;
-        for _ in 0..75 {
-            glib::timeout_future(Duration::from_millis(200)).await;
-            tab = app.active().filter(|t| !t.lang.outline().is_empty());
-            if tab.is_some() {
-                break;
-            }
-        }
-        let Some(tab) = tab else {
+        let listed = || app.active().filter(|t| !t.lang.outline().is_empty());
+        let tab = until_every("outline index", "rows", 15_000, 200, First::Sleep, listed);
+        let Some(tab) = tab.await else {
             println!("bench outline index no_rows");
             return bench_quit(&app);
         };
@@ -116,17 +110,13 @@ fn bench_outline_index(app: &Rc<App>, rel: &str) {
         };
         tab.buffer.insert(&mut tab.buffer.end_iter(), added);
         let _ = WidgetExt::activate_action(&app.window, "win.save", None);
-        for _ in 0..50 {
-            glib::timeout_future(Duration::from_millis(200)).await;
-            if tab
-                .lang
+        let added = || {
+            tab.lang
                 .outline()
                 .iter()
                 .any(|row| row.1 == "added_by_drill")
-            {
-                break;
-            }
-        }
+        };
+        until_every("outline index", "added", 10_000, 200, First::Sleep, added).await;
         rows(&app, &tab, "saved");
         bench_quit(&app);
     });

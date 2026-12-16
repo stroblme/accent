@@ -184,14 +184,8 @@ async fn ipynb_drill(app: &Rc<App>, rel: &str, saves: Option<&str>) {
     let buffer = cell.view().buffer();
     buffer.place_cursor(&buffer.end_iter());
     typed(&buffer, "(");
-    let mut shown = None;
-    for _ in 0..60 {
-        glib::timeout_future(Duration::from_millis(50)).await;
-        shown = cell.signature().shown();
-        if shown.is_some() {
-            break;
-        }
-    }
+    let shown = || cell.signature().shown();
+    let shown = until_every("notebook_lsp", "signature", 3000, 50, First::Sleep, shown).await;
     cell.signature().dismiss();
     println!(
         "bench notebook_lsp signature {:?}",
@@ -313,12 +307,10 @@ async fn markdown_hints(app: &Rc<App>, tab: &Rc<NotebookTab>) {
     if let Err(e) = vault.save(LINKED, "# Target note\n\nWhat the link shows.\n", None) {
         return println!("bench notebook_lsp write_failed {LINKED} {e:?}");
     }
-    for _ in 0..100 {
-        if cell.diagnostics().len() == 1 {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(50)).await;
-    }
+    until("notebook_lsp", "walked", 5000, || {
+        cell.diagnostics().len() == 1
+    })
+    .await;
     println!("bench notebook_lsp hints_after_walk {}", hints(&cell));
     let at = |character| {
         let pos = Pos { line: 1, character };
@@ -331,7 +323,7 @@ async fn markdown_hints(app: &Rc<App>, tab: &Rc<NotebookTab>) {
     cell.view().grab_focus();
     cell.view().buffer().place_cursor(&at(3).1);
     app.quick_fix();
-    let menu = super::quickfix::menu_on(cell.view()).await;
+    let menu = super::quickfix::menu_on("notebook_lsp", cell.view()).await;
     let rows = menu
         .as_ref()
         .and_then(|m| m.menu_model())
@@ -423,15 +415,9 @@ fn typed(buffer: &gtk::TextBuffer, text: &str) {
 
 /// Where the selection and its caret went from `from`, once they moved: `cell=N at=L:C`.
 async fn moved_to(tab: &Rc<NotebookTab>, from: (usize, i32, i32)) -> String {
-    let mut at = Some(from);
-    for _ in 0..60 {
-        glib::timeout_future(Duration::from_millis(50)).await;
-        at = tab.bench_caret();
-        if at != Some(from) {
-            break;
-        }
-    }
-    match at {
+    let moved = || Some(tab.bench_caret()).filter(|at| *at != Some(from));
+    let at = until_every("notebook_lsp", "caret moved", 3000, 50, First::Sleep, moved).await;
+    match at.unwrap_or(Some(from)) {
         Some((cell, line, column)) => format!("cell={cell} at={line}:{column}"),
         None => "none".to_string(),
     }

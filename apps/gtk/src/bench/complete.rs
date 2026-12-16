@@ -297,17 +297,14 @@ pub(super) async fn bench_complete_open(
     rel: &str,
 ) -> Option<(Rc<Tab>, Rc<Session>)> {
     app.open_path(rel);
-    for _ in 0..300 {
-        let tab = app.open_tabs().into_iter().find(|tab| tab.rel() == rel);
-        if let Some(tab) = tab.filter(|tab| tab.lang.support().is_some()) {
-            tab.view.grab_focus();
-            let session = completion::session(&tab)?;
-            return Some((tab, session));
-        }
-        glib::timeout_future(Duration::from_millis(100)).await;
-    }
-    println!("bench complete no_tab {rel}");
-    None
+    let supported = || app.tab_for(rel).filter(|tab| tab.lang.support().is_some());
+    let Some(tab) = until("complete", &format!("tab {rel}"), 30_000, supported).await else {
+        println!("bench complete no_tab {rel}");
+        return None;
+    };
+    tab.view.grab_focus();
+    let session = completion::session(&tab)?;
+    Some((tab, session))
 }
 
 /// Type `text` one character per idle through the key chain, then print the rows once they
