@@ -319,6 +319,9 @@ impl Worker {
         }
     }
 
+    /// Take in a batch in its phases, whose order is what each relies on: git's news out first,
+    /// then the controls the rest is read by, then a walk where the batch asks for one, then its
+    /// news, then what follows from all of it.
     fn process_batch(&mut self, batch: Vec<Msg>) {
         // Before anything in the batch is taken in: an echo of an earlier change of the file, come
         // late, may be read ahead of the save, with the save already on disk.
@@ -327,10 +330,22 @@ impl Worker {
                 self.own.insert(rel.clone(), *etag);
             }
         }
-        // Git first, and before anything else looks at these paths. A `.git` directory is full of
-        // children, so `walk_scope` would read a commit as a whole tree moved in and walk the
-        // vault; and `rel` cannot place a submodule's git directory, which lives outside the
-        // vault entirely. Taking them out here leaves the rest of the worker exactly as it was.
+        let (batch, rewatch) = self.take_git(batch);
+        let batch = self.take_controls(batch, rewatch);
+        let walk_after = match self.plan_walk(&batch) {
+            Some(dir) if dir.is_empty() => return self.walk_whole(&batch),
+            walk => walk,
+        };
+        let batched = self.apply_batch(batch);
+        self.finish(batched, walk_after);
+    }
+
+    /// Take git's news out of `batch` before anything else looks at these paths, and say which
+    /// repositories it wrote. A `.git` directory is full of children, so `walk_scope` would read a
+    /// commit as a whole tree moved in and walk the vault; and `rel` cannot place a submodule's git
+    /// directory, which lives outside the vault entirely. Taking them out here leaves the rest of
+    /// the worker exactly as it was. Returns the rest, and whether git made a ref folder to watch.
+    fn take_git(&mut self, batch: Vec<Msg>) -> (Vec<Msg>, bool) {
         let (git, batch): (Vec<Msg>, Vec<Msg>) = batch
             .into_iter()
             .partition(|m| matches!(m, Msg::Fs(VaultEvent::Git(_))));
@@ -343,7 +358,14 @@ impl Worker {
         for dir in written {
             self.emit(Event::GitChanged(dir));
         }
-        let mut rewatch = self.ref_dirs_moved(&git);
+        (batch, self.ref_dirs_moved(&git))
+    }
+
+    /// Answer the messages that set up how the rest of `batch` is read, in this order: the git
+    /// directories and unindexed folders to watch, the files to keep, the watches removed
+    /// directories took with them, the news from inside unindexed folders (taken out), what search
+    /// leaves out, and a resume. Returns the rest; `rewatch` says the watch set is short already.
+    fn take_controls(&mut self, batch: Vec<Msg>, mut rewatch: bool) -> Vec<Msg> {
         for msg in &batch {
             if let Msg::WatchGit(dirs) = msg
                 && *dirs != self.git_dirs
@@ -388,8 +410,8 @@ impl Worker {
             }
         }
         // News from inside an unindexed folder is that folder's listing and nothing else: kept
-        // from the index, and from the rescan test below — a directory moved into a build output
-        // is no reason to walk the vault.
+        // from the index, and from the rescan test in `plan_walk` — a directory moved into a build
+        // output is no reason to walk the vault.
         let mut listed = BTreeSet::new();
         let batch: Vec<Msg> = batch
             .into_iter()
@@ -401,61 +423,71 @@ impl Worker {
         if !listed.is_empty() {
             self.emit(Event::UnindexedChanged(listed.into_iter().collect()));
         }
-        // Before the rescan test below, which returns early: a caller is waiting for this answer
-        // and would otherwise be told the worker had gone. A walk in the same batch costs the
-        // order nothing: the rows it adds take their parent directory's flag (`upsert`).
+        // Before `plan_walk`, which may walk instead of applying the batch: a caller is waiting
+        // for this answer and would otherwise be told the worker had gone. A walk in the same
+        // batch costs the order nothing: the rows it adds take their parent directory's flag
+        // (`upsert`).
         for msg in &batch {
             if let Msg::SetExcluded(entries, reply) = msg {
                 let _ = reply.send(self.index.set_excluded(entries));
             }
         }
-        // Before the test below, which refuses every other reason to walk while paused.
+        // Before `plan_walk`, which refuses every other reason to walk while paused.
         if batch.iter().any(|m| matches!(m, Msg::Resume)) {
             self.paused = false;
         }
-        // What only the watcher's news asks for waits out the floor, the batch meanwhile applied a
-        // file at a time like any other — the `.gitignore` itself among them.
-        let walk = batch
+        batch
+    }
+
+    /// The folder `batch` is to walk, `""` being the whole vault, which replaces applying it. What
+    /// only the watcher's news asks for waits out the floor ([`Worker::due`]), the batch meanwhile
+    /// applied a file at a time like any other — the `.gitignore` itself among them.
+    fn plan_walk(&mut self, batch: &[Msg]) -> Option<String> {
+        let dir = batch
             .iter()
             .filter_map(|m| self.walk_scope(m))
-            .reduce(|a, b| common_dir(&a, &b).to_string());
-        let mut walk_after = None;
-        if let Some(dir) = walk {
-            if Instant::now() < self.next_walk
-                && batch.iter().all(|m| {
-                    self.walk_scope(m).is_none() || self.gitignore_dir(m).is_some() || lost_news(m)
-                })
+            .reduce(|a, b| common_dir(&a, &b).to_string())?;
+        if Instant::now() < self.next_walk
+            && batch.iter().all(|m| {
+                self.walk_scope(m).is_none() || self.gitignore_dir(m).is_some() || lost_news(m)
+            })
+        {
+            self.due = Some(match self.due.take() {
+                Some(due) => common_dir(&due, &dir).to_string(),
+                None => dir,
+            });
+            return None;
+        }
+        // The whole vault's walk takes the batch's place ([`walk_whole`](Self::walk_whole)), while
+        // a folder's leaves the rest of the vault to the batch, applied first.
+        Some(dir)
+    }
+
+    /// Walk the whole vault in place of applying `batch`. The walk replaces the index wholesale,
+    /// but the moves in the batch are still news: a tab open on a path that was renamed under it
+    /// has to follow, and what they brought is no new file.
+    fn walk_whole(&mut self, batch: &[Msg]) {
+        let mut moved = BTreeSet::new();
+        for msg in batch {
+            if let Msg::Fs(VaultEvent::Renamed { from, to }) = msg
+                && let (Some(from), Some(to)) = (self.rel(from), self.rel(to))
             {
-                self.due = Some(match self.due.take() {
-                    Some(due) => common_dir(&due, &dir).to_string(),
-                    None => dir,
-                });
-            } else if dir.is_empty() {
-                // The walk replaces the index wholesale, but the moves in this batch are still
-                // news: a tab open on a path that was renamed under it has to follow, and what
-                // they brought is no new file.
-                let mut moved = BTreeSet::new();
-                for msg in &batch {
-                    if let Msg::Fs(VaultEvent::Renamed { from, to }) = msg
-                        && let (Some(from), Some(to)) = (self.rel(from), self.rel(to))
-                    {
-                        if self.moved(&from) {
-                            moved.insert(to.clone());
-                        }
-                        self.renamed(from, to);
-                    }
-                    if let Msg::Moved { from, to } = msg {
-                        self.follow(from, to);
-                        moved.insert(to.clone());
-                    }
+                if self.moved(&from) {
+                    moved.insert(to.clone());
                 }
-                self.reconcile("", &moved, Vec::new());
-                return;
-            } else {
-                // A folder's walk leaves the rest of the vault to the batch, applied first.
-                walk_after = Some(dir);
+                self.renamed(from, to);
+            }
+            if let Msg::Moved { from, to } = msg {
+                self.follow(from, to);
+                moved.insert(to.clone());
             }
         }
+        self.reconcile("", &moved, Vec::new());
+    }
+
+    /// Take each message's news into the index, and then each link to nothing whose target has
+    /// come ([`Worker::found_targets`]), saying what the batch did.
+    fn apply_batch(&mut self, batch: Vec<Msg>) -> Batch {
         let mut batched = Batch::default();
         for msg in batch {
             match msg {
@@ -508,6 +540,12 @@ impl Worker {
             }
         }
         self.found_targets(&mut batched);
+        batched
+    }
+
+    /// What a batch applied leads to: the watches, the walks and the window's news it asks for,
+    /// and the folder's walk `walk_after` ([`plan_walk`](Self::plan_walk)) last.
+    fn finish(&mut self, batched: Batch, walk_after: Option<String>) {
         // A new directory is watched from now on, not from the next reconcile: watches are
         // per-directory, so `mkdir Ideas` followed by a write into it would otherwise be silent.
         if batched.rewatch {
@@ -917,7 +955,7 @@ impl Worker {
     fn apply(&mut self, ev: VaultEvent, b: &mut Batch) {
         match ev {
             // Both handled before the batch is walked: a rescan in `walk_scope`, a git change
-            // in the partition at the top of `process`.
+            // in `take_git`.
             VaultEvent::Rescan | VaultEvent::Git(_) => {}
             VaultEvent::Changed(p) => {
                 if let Some(rel) = self.rel(&p) {
