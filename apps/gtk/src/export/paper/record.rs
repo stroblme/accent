@@ -5,7 +5,9 @@ use super::paginate::{Keep, Placed};
 use super::{Note, Refer, Sheet, Typeset, Wiring, outline_parents, paginate, title, typeset};
 use crate::preview::{Kind, Target};
 use crate::work::Slices;
+use gtk::pango;
 use gtk::prelude::*;
+use std::ops::Range;
 
 pub(crate) struct Record {
     pub pages: usize,
@@ -101,40 +103,12 @@ fn record(set: &Typeset, pages: &[Vec<Placed>], sheet: &Sheet, title: String) ->
         }
     };
     for laid in &set.paras {
-        for (range, target) in &laid.para.links {
-            let mut iter = laid.layout.iter();
-            loop {
-                if let Some(line) = iter.line_readonly() {
-                    let start = line.start_index() as usize;
-                    let end = start + line.length() as usize;
-                    if range.start.max(start) < range.end.min(end) {
-                        count(target);
-                    }
-                }
-                if !iter.next_line() {
-                    break;
-                }
-            }
-        }
+        links_crossed(&laid.layout, &laid.para.links, &mut count);
     }
     for table in &set.tables {
         for row in &table.rows {
             for cell in &row.cells {
-                for (range, target) in &cell.links {
-                    let mut iter = cell.layout.iter();
-                    loop {
-                        if let Some(line) = iter.line_readonly() {
-                            let start = line.start_index() as usize;
-                            let end = start + line.length() as usize;
-                            if range.start.max(start) < range.end.min(end) {
-                                count(target);
-                            }
-                        }
-                        if !iter.next_line() {
-                            break;
-                        }
-                    }
-                }
+                links_crossed(&cell.layout, &cell.links, &mut count);
             }
         }
     }
@@ -203,6 +177,29 @@ fn record(set: &Typeset, pages: &[Vec<Placed>], sheet: &Sheet, title: String) ->
             sheet.height * p,
         ),
         took: (set.took.0, set.took.1, 0.0),
+    }
+}
+
+/// Each of `links` once for every line of `layout` it is drawn on, told to `count`.
+fn links_crossed(
+    layout: &pango::Layout,
+    links: &[(Range<usize>, Target)],
+    count: &mut impl FnMut(&Target),
+) {
+    for (range, target) in links {
+        let mut iter = layout.iter();
+        loop {
+            if let Some(line) = iter.line_readonly() {
+                let start = line.start_index() as usize;
+                let end = start + line.length() as usize;
+                if range.start.max(start) < range.end.min(end) {
+                    count(target);
+                }
+            }
+            if !iter.next_line() {
+                break;
+            }
+        }
     }
 }
 
