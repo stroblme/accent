@@ -1,5 +1,6 @@
 //! Shared empty states, scrollers, label factories, fades, progress pulses, search debounces,
-//! handler slots and the focus's selected text, keeping pane construction consistent.
+//! handler slots, display CSS providers and the focus's selected text, keeping pane construction
+//! consistent.
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib, pango};
@@ -454,6 +455,29 @@ pub(crate) fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
         true => widget.add_css_class(class),
         false => widget.remove_css_class(class),
     }
+}
+
+/// Put `css` on the display in place of the provider `slot` holds, keeping the new one there, or
+/// with `None` only take the old one off. Replaced rather than stacked: a rule written again on
+/// every font or theme change would otherwise grow the display's provider list for good.
+pub(crate) fn replace_display_css(slot: &RefCell<Option<gtk::CssProvider>>, css: Option<&str>) {
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+    if let Some(old) = slot.take() {
+        gtk::style_context_remove_provider_for_display(&display, &old);
+    }
+    let Some(css) = css else {
+        return;
+    };
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(css);
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+    slot.replace(Some(provider));
 }
 
 /// Claim overlaid button presses with its click gesture before release, preventing

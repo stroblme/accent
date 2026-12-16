@@ -74,9 +74,10 @@ const BACKDROP: [&str; 3] = ["headerbar", "sidebar", "secondary-sidebar"];
 const RAISED: [&str; 4] = ["popover", "dialog", "card", "thumbnail"];
 
 thread_local! {
-    /// The Solarized provider and whether it holds the dark half, so the next `apply` can leave
-    /// it be or take it off the display again.
-    static PROVIDER: RefCell<Option<(gtk::CssProvider, bool)>> = const { RefCell::new(None) };
+    /// The Solarized provider while one is on the display (`widgets::replace_display_css`).
+    static PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+    /// Whether that provider holds the dark half, so the next `apply` can leave it be.
+    static DARK: Cell<Option<bool>> = const { Cell::new(None) };
     /// What the user picked, for `refresh` and for the two lookups below.
     static CHOICE: Cell<Theme> = const { Cell::new(Theme::System) };
     /// Which kinds of file the theme recolours unasked, as Preferences says ([`onto`]).
@@ -102,29 +103,16 @@ pub fn apply(theme: Theme) {
         // the plain system theme does.
         Theme::System | Theme::Solarized => adw::ColorScheme::Default,
     });
-    let Some(display) = gdk::Display::default() else {
+    // `DARK` says what is on the display, so without one nothing is recorded.
+    if gdk::Display::default().is_none() {
         return;
-    };
+    }
     let wanted = (theme == Theme::Solarized).then(is_dark);
-    PROVIDER.with_borrow_mut(|slot| {
-        if slot.as_ref().map(|(_, dark)| *dark) == wanted {
-            return;
-        }
-        if let Some((old, _)) = slot.take() {
-            gtk::style_context_remove_provider_for_display(&display, &old);
-        }
-        let Some(dark) = wanted else {
-            return;
-        };
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(&css(dark));
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-        *slot = Some((provider, dark));
-    });
+    if DARK.replace(wanted) == wanted {
+        return;
+    }
+    let rule = wanted.map(css);
+    PROVIDER.with(|slot| crate::widgets::replace_display_css(slot, rule.as_deref()));
 }
 
 /// Switch Solarized palette halves after system light/dark changes; other schemes need no action.

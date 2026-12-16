@@ -51,11 +51,9 @@ impl NotebookTab {
             let anchor = self.zoom_anchor_at(at);
             self.zoom_anchor.replace(anchor);
         }
-        let Some(display) = gdk::Display::default() else {
+        // The rule below and the measuring after it need a display.
+        if gdk::Display::default().is_none() {
             return;
-        };
-        if let Some(old) = self.font.borrow_mut().take() {
-            gtk::style_context_remove_provider_for_display(&display, &old);
         }
         let name = self.column.widget_name();
         self.fonts.borrow_mut().0 = font.map(str::to_string);
@@ -80,14 +78,7 @@ impl NotebookTab {
             ),
         ]
         .join(" ");
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(&css);
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-        *self.font.borrow_mut() = Some(provider);
+        crate::widgets::replace_display_css(&self.font, Some(&css));
         self.gutter.set(cell::count_width(&self.scroller));
         let prose_font = self.fonts.borrow().1.clone();
         let rezoomed = self.zoom.replace(zoom) != zoom;

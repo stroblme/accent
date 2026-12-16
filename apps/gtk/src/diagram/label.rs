@@ -405,54 +405,38 @@ impl<T: 'static> LabelEditor<T> {
         self.view.set_right_margin(margin(pad));
         self.view.set_top_margin(margin(pad + down));
         self.view.set_bottom_margin(margin(pad - down));
-        let Some(display) = gdk::Display::default() else {
+        // The rule below and the refont after it need a display.
+        if gdk::Display::default().is_none() {
             return;
-        };
-        if let Some(old) = self.font.take() {
-            gtk::style_context_remove_provider_for_display(&display, &old);
         }
         let rgb = |[r, g, b]: [u8; 3]| format!("rgb({r}, {g}, {b})");
         let name = self.view.widget_name();
         // The colour is the view's own node's, the background its text node's.
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(&format!(
+        let css = format!(
             "#{name} {{ font-family: {FACE}; font-size: {px}px; line-height: {leading}px; \
              color: {}; }} #{name} > text {{ background-color: {}; }}",
             rgb(ink),
             rgb(paper)
-        ));
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
-        self.font.replace(Some(provider));
+        crate::widgets::replace_display_css(&self.font, Some(&css));
         editor::refont(&self.view);
     }
 
     /// A field's face at `px`, `ink` on `paper`, its lines as the face lays them out.
     fn field_font(&self, px: f64, ink: [u8; 3], paper: [u8; 3]) {
-        let Some(display) = gdk::Display::default() else {
+        // The rule below and the refont after it need a display.
+        if gdk::Display::default().is_none() {
             return;
-        };
-        if let Some(old) = self.font.take() {
-            gtk::style_context_remove_provider_for_display(&display, &old);
         }
         let rgb = |[r, g, b]: [u8; 3]| format!("rgb({r}, {g}, {b})");
         let name = self.view.widget_name();
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(&format!(
+        let css = format!(
             "#{name} {{ font-family: {FACE}; font-size: {px}px; color: {}; }} \
              #{name} > text {{ background-color: {}; }}",
             rgb(ink),
             rgb(paper)
-        ));
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
-        self.font.replace(Some(provider));
+        crate::widgets::replace_display_css(&self.font, Some(&css));
         editor::refont(&self.view);
     }
 

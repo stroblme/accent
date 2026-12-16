@@ -304,12 +304,6 @@ pub(crate) fn install_font(
     zoom: f64,
     name: &str,
 ) {
-    let Some(display) = gdk::Display::default() else {
-        return;
-    };
-    if let Some(old) = slot.borrow_mut().take() {
-        gtk::style_context_remove_provider_for_display(&display, &old);
-    }
     let family = match flavour {
         Flavour::Note(_) => match font.filter(|f| !f.is_empty()) {
             Some(font) => Some(font.to_string()),
@@ -318,16 +312,8 @@ pub(crate) fn install_font(
         },
         _ => Some(platform::monospace_font()),
     };
-    if let Some(family) = family {
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(&font_css(&family, &format!("#{name}"), zoom));
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-        *slot.borrow_mut() = Some(provider);
-    }
+    let css = family.map(|family| font_css(&family, &format!("#{name}"), zoom));
+    crate::widgets::replace_display_css(slot, css.as_deref());
 }
 
 /// Sync `view`'s Pango context with its current style font after the style rule is installed.

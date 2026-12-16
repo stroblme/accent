@@ -1419,30 +1419,15 @@ fn sort_action(app: &Rc<App>, sort: Sort) {
 /// Monospace aligns fences, tables and wikilinks while the size follows the system.
 /// [`editor::font_css`] also generates tab zoom rules, keeping family and size consistent.
 pub fn install_document_font() {
-    let Some(display) = gdk::Display::default() else {
-        return;
-    };
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(&editor::font_css(
+    let css = editor::font_css(
         &editor::default_font(),
         // The label too: the editor's sticky block title is a line of the document, and a tab at
         // the default zoom has no `#accent-doc-N` rule of its own for it to pick the face up from.
         "textview.accent-doc, label.accent-doc",
         1.0,
-    ));
-    // Replaced rather than stacked, the way `theme::apply` handles its own provider: this runs
-    // once per window as well as on every font change, so adding would grow the display's
-    // provider list for the life of the process.
-    FONT.with_borrow_mut(|slot| {
-        if let Some(old) = slot.replace(provider.clone()) {
-            gtk::style_context_remove_provider_for_display(&display, &old);
-        }
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-    });
+    );
+    // Once per window as well as on every font change, each time in place of the last rule.
+    FONT.with(|slot| crate::widgets::replace_display_css(slot, Some(&css)));
 }
 
 thread_local! {
