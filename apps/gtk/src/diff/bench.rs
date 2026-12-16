@@ -86,7 +86,7 @@ impl Compare {
 
     /// Show All Unchanged Lines.
     pub fn unfold(&self) -> &gtk::ToggleButton {
-        &self.unfold
+        &self.columns.unfold
     }
 
     /// What the relayout passes did since the last call: see `Columns::passes`.
@@ -101,7 +101,8 @@ impl Compare {
 
     /// Whether row `r` is in a hidden run right now.
     pub fn hides_row(&self, r: usize) -> bool {
-        self.hidden.borrow().iter().any(|(gap, _)| gap.contains(&r))
+        let rows = self.columns.rows.borrow();
+        rows.hidden.iter().any(|(gap, _)| gap.contains(&r))
     }
 
     /// Where the first change starts on the editor's side, in characters.
@@ -221,9 +222,15 @@ impl Compare {
 
     /// What the button on the `i`th hidden run does.
     pub fn open_gap(&self, i: usize) {
-        let key = self.hidden.borrow().get(i).map(|(_, key)| *key);
+        let key = self
+            .columns
+            .rows
+            .borrow()
+            .hidden
+            .get(i)
+            .map(|(_, key)| *key);
         if let Some(key) = key {
-            self.open_run(key);
+            self.columns.open_run(key);
         }
     }
 }

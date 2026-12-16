@@ -1,21 +1,24 @@
 //! Shared scrolling and row alignment for any number of comparison columns.
 //!
-//! [`super::Compare`] supplies [`Rows`]; views supply measurements. Padding aligns rows,
-//! connector strips and overlay buttons follow them, and relayout preserves the reading line.
+//! [`super::Compare`] and [`super::Merge`] supply [`Rows`]; views supply measurements. Padding
+//! aligns rows, connector strips and overlay buttons follow them, and relayout preserves the
+//! reading line. The hidden runs' buttons, Show All Unchanged Lines and the lines the reader
+//! opened are kept here too, the same for both hosts.
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use sourceview5::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 
-use super::Pane;
 use super::heights::{Height, Known, listen};
 use super::links::Links;
 use super::pad::{
     UNMEASURED, carried, carried_all, is_pad, measure, one_line, pad, padding, reclaim, unmeasured,
 };
+use super::{Pane, TAG_GAP};
 use crate::editor;
 
 /// Initial first-hunk viewport fraction: one quarter down, leaving
@@ -66,6 +69,16 @@ pub(super) struct Rows {
     pub(super) first: Option<usize>,
 }
 
+impl Rows {
+    /// The span of rows `rows` in `column`, in characters: every row in a hidden run has a line
+    /// in each column.
+    pub(super) fn span(&self, column: usize, rows: &Range<usize>) -> (i32, i32) {
+        let n = |r: usize| self.lines[column][r].unwrap_or(1);
+        let st = &self.starts[column];
+        (st[n(rows.start) - 1], st[n(rows.end - 1)])
+    }
+}
+
 /// Measured natural row heights per column (`None` for absent/hidden lines),
 /// hidden-button space and shared-grid row starts.
 #[derive(Default)]
@@ -103,6 +116,19 @@ pub(super) struct Columns {
     pub(super) links: Links,
     /// What the host laid last.
     pub(super) rows: RefCell<Rows>,
+    /// Show All Unchanged Lines, in the editor's title row or else the last column's: while it is
+    /// down the host hides nothing.
+    pub(super) unfold: gtk::ToggleButton,
+    /// Lines kept shown inside the unchanged runs, numbered as the host keys its runs, which
+    /// editing the editor's column leaves be: those of a run the reader opened, and those
+    /// `Compare::was_shown` keeps.
+    pub(super) opened: RefCell<BTreeSet<usize>>,
+    /// The host's own refresh, which lays the rows again: what opening a run and Show All
+    /// Unchanged Lines end in.
+    refresh: Box<dyn Fn()>,
+    /// Relayout callback for line-based overlays such as diagnostics, which must follow changing
+    /// hidden runs ([`Columns::on_laid`]).
+    laid: RefCell<Option<Box<dyn Fn()>>>,
     /// The grid the last relayout laid down, kept for the bench's checks.
     pub(super) grid: RefCell<Grid>,
     /// Per column, its lines' heights as the last passes left them: see [`Columns::relayout`].
@@ -278,8 +304,42 @@ fn scrolls(key: gdk::Key, state: gdk::ModifierType) -> bool {
 
 impl Columns {
     /// `panes` side by side, the first on the left; `editable` names the one whose buffer is the
-    /// user's.
-    pub(super) fn new(mut panes: Vec<Pane>, editable: Option<usize>) -> Rc<Self> {
+    /// user's. `restyle` is called on `host` when the theme or a view's font may have changed,
+    /// and `refresh` to lay its rows again.
+    pub(super) fn new<H: 'static>(
+        mut panes: Vec<Pane>,
+        editable: Option<usize>,
+        host: &Weak<H>,
+        restyle: fn(&H),
+        refresh: fn(&H),
+    ) -> Rc<Self> {
+        let on = |f: fn(&H)| {
+            let host = host.clone();
+            move || {
+                if let Some(host) = host.upgrade() {
+                    f(&host);
+                }
+            }
+        };
+        // After the title of the editor's column, else of the last one, ahead of a button there
+        // (Stop Comparing, Mark Resolved), so that nothing moves under the pointer as it hides. A
+        // click leaves the keyboard in the text.
+        let unfold = gtk::ToggleButton::builder()
+            .icon_name("diff-unfold-symbolic")
+            .tooltip_text("Show All Unchanged Lines")
+            .css_classes(["flat", "chrome-fade"])
+            .focus_on_click(false)
+            .build();
+        let row = &panes[editable.unwrap_or(panes.len() - 1)].header;
+        let title = row.first_child();
+        row.insert_child_after(&unfold, title.as_ref());
+        // The title keeps the toggle's height while the toggle is hidden, so a row with no other
+        // button does not shrink: a size group measures a hidden member too.
+        let row = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
+        row.add_widget(&unfold);
+        if let Some(title) = &title {
+            row.add_widget(title);
+        }
         // First, so the roots below are the columns with their room for the strips.
         let links = Links::new(&mut panes);
         // Vertical is shared, so views of the same rows cannot drift apart. Horizontal stays per
@@ -313,6 +373,10 @@ impl Columns {
             paned,
             links,
             rows: RefCell::new(Rows::default()),
+            unfold,
+            opened: RefCell::default(),
+            refresh: Box::new(on(refresh)),
+            laid: RefCell::new(None),
             grid: RefCell::new(Grid::default()),
             known: (0..n).map(|_| Rc::default()).collect(),
             pending: RefCell::new(None),
@@ -422,6 +486,33 @@ impl Columns {
                 connect(object, id);
             }
         }
+        let restyle = Rc::new(on(restyle));
+        for pane in &this.panes {
+            // `view.color()` only resolves the theme foreground once the widget is mapped, and
+            // the layout only measures true once it has a font.
+            let (w, restyle) = (weak.clone(), restyle.clone());
+            pane.view.connect_map(move |_| {
+                if let Some(c) = w.upgrade() {
+                    restyle();
+                    c.schedule_relayout();
+                }
+            });
+            let w = weak.clone();
+            *pane.pool.act.borrow_mut() = Some(Rc::new(move |key| {
+                if let Some(c) = w.upgrade() {
+                    c.open_run(key);
+                }
+            }));
+        }
+        let style = adw::StyleManager::default();
+        let id = style.connect_dark_notify(move |_| restyle());
+        connect(style.upcast(), id);
+        let w = weak.clone();
+        this.unfold.connect_toggled(move |_| {
+            if let Some(c) = w.upgrade() {
+                c.unfold_toggled();
+            }
+        });
         this
     }
 
@@ -440,13 +531,83 @@ impl Columns {
             .collect()
     }
 
-    /// Lay the columns out from `rows`: the host's every refresh.
+    /// Lay the columns out from `rows`, then run [`Columns::laid`]: the host's every refresh.
     pub(super) fn lay(&self, rows: Rows) {
         self.waiting.set(false);
         *self.rows.borrow_mut() = rows;
         self.keep_shown();
         self.settling.set(SETTLE);
         self.relayout(false);
+        if let Some(laid) = self.laid.borrow().as_ref() {
+            laid();
+        }
+    }
+
+    /// Set one relayout callback and invoke it now. Line-based overlays
+    /// such as diagnostics must follow surviving rows after hidden runs move.
+    pub(super) fn on_laid(&self, f: impl Fn() + 'static) {
+        f();
+        *self.laid.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// The text of `column`.
+    pub(super) fn text(&self, column: usize) -> String {
+        let buffer = &self.panes[column].buffer;
+        let (s, e) = buffer.bounds();
+        buffer.text(&s, &e, true).to_string()
+    }
+
+    /// Hide `run` of `rows`, which the host is about to lay, in every column.
+    pub(super) fn hide(&self, rows: &Rows, run: &Range<usize>) {
+        for (c, pane) in self.panes.iter().enumerate() {
+            let (from, to) = rows.span(c, run);
+            let at = |offset| pane.buffer.iter_at_offset(offset);
+            pane.buffer.apply_tag_by_name(TAG_GAP, &at(from), &at(to));
+        }
+    }
+
+    /// The key of the hidden run whose text in `column` holds character `offset`, if one does.
+    /// Opening it is the host's: see `Compare::open_hiding`.
+    pub(super) fn run_at(&self, column: usize, offset: i32) -> Option<usize> {
+        let rows = self.rows.borrow();
+        (rows.hidden.iter())
+            .find(|(gap, _)| {
+                let (from, to) = rows.span(column, gap);
+                (from..to).contains(&offset)
+            })
+            .map(|(_, key)| *key)
+    }
+
+    /// Open the run keyed `key` while holding scroll until rows settle, expanding downward
+    /// from the button. Prevent peer views' independent top-line corrections
+    /// from doubling the shared-scroll movement during lazy layout.
+    pub(super) fn open_run(&self, key: usize) {
+        self.hold_scroll();
+        self.open_lines(key);
+        (self.refresh)();
+    }
+
+    /// Retain the hidden run's stable lines as explicitly opened,
+    /// counting unchanged lines from `key`.
+    pub(super) fn open_lines(&self, key: usize) {
+        let rows = (self.rows.borrow().hidden.iter())
+            .find(|(_, k)| *k == key)
+            .map(|(gap, _)| gap.len());
+        self.opened
+            .borrow_mut()
+            .extend(key..key + rows.unwrap_or(1));
+    }
+
+    /// Toggle all unchanged runs, including individually opened ones, except
+    /// the caret run, keeping what [`Columns::reading`] names where it is on screen.
+    fn unfold_toggled(&self) {
+        if !self.opening() {
+            self.hold(self.reading(self.editable.unwrap_or(self.panes.len() - 1)));
+        }
+        if !self.unfold.is_active() {
+            self.opened.borrow_mut().clear();
+        }
+        (self.refresh)();
     }
 
     /// Defer layout until the host refreshes rows after text changes, avoiding
@@ -460,7 +621,7 @@ impl Columns {
         matches!(self.keep.get(), Some(Keep::FirstHunk))
     }
 
-    /// Hold the scroll where it is until the rows are laid: see `Compare::open_run`.
+    /// Hold the scroll where it is until the rows are laid: see [`Columns::open_run`].
     pub(super) fn hold_scroll(&self) {
         let value = self.own[0].value();
         self.keep.set(Some(Keep::Scroll(value)));

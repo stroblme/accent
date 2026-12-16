@@ -9,7 +9,6 @@ use accent_core::diff::{self, DiffLine, Op};
 use adw::prelude::*;
 use gtk::glib;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 
@@ -39,23 +38,11 @@ pub struct Merge {
     shown: [Cell<usize>; 2],
     /// The title row's choice of stage, left and right.
     pickers: [gtk::DropDown; 2],
-    /// Per row, the line each column shows there: [`diff::Three`]'s rows.
-    lines: RefCell<Vec<[Option<usize>; 3]>>,
-    /// Per column, where each line of its text starts, in characters.
-    starts: RefCell<[Vec<i32>; 3]>,
-    /// Hidden runs keyed by first left-column line, stable while editing
-    /// the middle column.
-    hidden: RefCell<Vec<(Range<usize>, usize)>>,
-    /// Lines of the left column the reader asked to see, as a comparison keeps them.
-    opened: RefCell<HashSet<usize>>,
-    /// Show All Unchanged Lines, in the middle column's title row.
-    unfold: gtk::ToggleButton,
-    /// Mark Resolved, beside it.
+    /// Mark Resolved, in the middle column's title row beside Show All Unchanged Lines.
     resolved: gtk::Button,
     /// The tab's conflict blocks, which the arrows resolve.
     conflicts: Rc<Conflicts>,
     handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
-    laid: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Merge {
@@ -97,34 +84,25 @@ impl Merge {
             .css_classes(["flat", "chrome-fade"])
             .focus_on_click(false)
             .build();
+        // Ahead of the columns, which put Show All Unchanged Lines before it.
         mid.header
             .insert_child_after(&resolved, mid.header.first_child().as_ref());
-        // Before Mark Resolved, so that nothing moves under the pointer as it hides.
-        let unfold = gtk::ToggleButton::builder()
-            .icon_name("diff-unfold-symbolic")
-            .tooltip_text("Show All Unchanged Lines")
-            .css_classes(["flat", "chrome-fade"])
-            .focus_on_click(false)
-            .build();
-        mid.header
-            .insert_child_after(&unfold, mid.header.first_child().as_ref());
 
-        let columns = Columns::new(vec![left, mid, right], Some(MID));
         let this = Rc::new_cyclic(|weak| Merge {
             weak: weak.clone(),
-            columns,
+            columns: Columns::new(
+                vec![left, mid, right],
+                Some(MID),
+                weak,
+                Merge::restyle,
+                Merge::refresh,
+            ),
             stages,
             shown: [Cell::new(CURRENT), Cell::new(INCOMING)],
             pickers,
-            lines: RefCell::default(),
-            starts: RefCell::default(),
-            hidden: RefCell::default(),
-            opened: RefCell::default(),
-            unfold,
             resolved,
             conflicts,
             handlers: RefCell::default(),
-            laid: RefCell::default(),
         });
 
         let weak = this.weak.clone();
@@ -139,22 +117,6 @@ impl Merge {
         let connect = |object: glib::Object, id: glib::SignalHandlerId| {
             this.handlers.borrow_mut().push((object, id));
         };
-        for pane in &this.columns.panes {
-            // As a comparison's: the theme foreground and the font are there once it is mapped.
-            let w = weak.clone();
-            pane.view.connect_map(move |_| {
-                if let Some(m) = w.upgrade() {
-                    m.restyle();
-                    m.columns.schedule_relayout();
-                }
-            });
-            let w = weak.clone();
-            *pane.pool.act.borrow_mut() = Some(Rc::new(move |key| {
-                if let Some(m) = w.upgrade() {
-                    m.open_run(key);
-                }
-            }));
-        }
         // A button on a block's band takes the side of the column whose half it is in, the
         // file's taking both.
         let w = weak.clone();
@@ -163,14 +125,6 @@ impl Merge {
                 m.accept(i, strip + half);
             }
         }));
-        let w = weak.clone();
-        let style = adw::StyleManager::default();
-        let id = style.connect_dark_notify(move |_| {
-            if let Some(m) = w.upgrade() {
-                m.restyle();
-            }
-        });
-        connect(style.upcast(), id);
         for (side, picker) in this.pickers.iter().enumerate() {
             let w = weak.clone();
             let id = picker.connect_selected_notify(move |picker| {
@@ -180,12 +134,6 @@ impl Merge {
             });
             connect(picker.clone().upcast(), id);
         }
-        let w = weak.clone();
-        this.unfold.connect_toggled(move |_| {
-            if let Some(m) = w.upgrade() {
-                m.toggle_all();
-            }
-        });
         this.lay(true);
         this
     }
@@ -202,12 +150,6 @@ impl Merge {
         &self.columns.panes[column]
     }
 
-    fn text(&self, column: usize) -> String {
-        let buffer = &self.pane(column).buffer;
-        let (s, e) = buffer.bounds();
-        buffer.text(&s, &e, true).to_string()
-    }
-
     /// Re-read the file and lay the columns over it again: on every edit of the middle column.
     pub fn refresh(&self) {
         self.lay(false);
@@ -220,8 +162,7 @@ impl Merge {
 
     /// Run `f` whenever the rows have been laid again, and once now: see `Compare::on_laid`.
     pub fn on_laid(&self, f: impl Fn() + 'static) {
-        f();
-        *self.laid.borrow_mut() = Some(Box::new(f));
+        self.columns.on_laid(f);
     }
 
     /// Show `stage` in side column `side` (0 left, 1 right), its line at the top kept there.
@@ -232,7 +173,7 @@ impl Merge {
         self.shown[side].set(stage);
         self.pickers[side].set_selected(stage as u32);
         let column = side * 2;
-        if self.text(column) == text {
+        if self.columns.text(column) == text {
             return;
         }
         if !self.columns.opening() {
@@ -241,7 +182,7 @@ impl Merge {
         }
         // The runs the reader opened are keyed by the left column's lines, which are others now.
         if side == 0 {
-            self.opened.borrow_mut().clear();
+            self.columns.opened.borrow_mut().clear();
         }
         let pane = self.pane(column);
         pane.buffer.set_text(&text);
@@ -264,21 +205,6 @@ impl Merge {
         self.conflicts.accept(i, take);
     }
 
-    /// Open the hidden run keyed `key`, the scroll held where it was: see `Compare::open_run`.
-    fn open_run(&self, key: usize) {
-        self.columns.hold_scroll();
-        let rows = self
-            .hidden
-            .borrow()
-            .iter()
-            .find(|(_, k)| *k == key)
-            .map(|(gap, _)| gap.len());
-        self.opened
-            .borrow_mut()
-            .extend(key..key + rows.unwrap_or(1));
-        self.refresh();
-    }
-
     /// Reveal the run hiding middle-column `offset` and report whether one
     /// opened ([`super::Compare::open_hiding`]).
     pub fn open_hiding(&self, offset: i32) -> bool {
@@ -287,43 +213,17 @@ impl Merge {
 
     /// The same for `offset` in column `column`.
     fn open_hiding_at(&self, column: usize, offset: i32) -> bool {
-        let key = {
-            let (lines, starts, hidden) = (
-                self.lines.borrow(),
-                self.starts.borrow(),
-                self.hidden.borrow(),
-            );
-            let number = |r: usize| lines[r][column].unwrap_or(1);
-            let st = &starts[column];
-            hidden
-                .iter()
-                .find(|(gap, _)| {
-                    (st[number(gap.start) - 1]..st[number(gap.end - 1)]).contains(&offset)
-                })
-                .map(|(_, key)| *key)
-        };
-        let Some(key) = key else {
+        let Some(key) = self.columns.run_at(column, offset) else {
             return false;
         };
-        self.open_run(key);
+        self.columns.open_run(key);
         true
-    }
-
-    /// Toggle all unchanged runs as [`super::Compare::toggle_all`] does.
-    fn toggle_all(&self) {
-        if !self.columns.opening() {
-            self.columns.hold(self.columns.reading(MID));
-        }
-        if !self.unfold.is_active() {
-            self.opened.borrow_mut().clear();
-        }
-        self.refresh();
     }
 
     /// Diff side stages against the file and align rows. When `opening`,
     /// jump to the first conflict or, without conflicts, the first change.
     fn lay(&self, opening: bool) {
-        let texts = [0, 1, 2].map(|c| self.text(c));
+        let texts = [0, 1, 2].map(|c| self.columns.text(c));
         let three = diff::align3(&texts[0], &texts[1], &texts[2]);
         let starts = texts.each_ref().map(|text| line_starts(text));
         for (c, pane) in self.columns.panes.iter().enumerate() {
@@ -420,35 +320,35 @@ impl Merge {
             buffer.iter_at_mark(&buffer.get_insert()).offset()
         };
 
-        // Unchanged runs, hidden in every column as a comparison hides them.
-        let span = |c: usize, gap: &Range<usize>| -> (i32, i32) {
-            let n = |r: usize| lines[r][c].unwrap_or(1);
-            (starts[c][n(gap.start) - 1], starts[c][n(gap.end - 1)])
+        let mut laid = Rows {
+            lines: (0..3)
+                .map(|c| lines.iter().map(|line| line[c]).collect())
+                .collect(),
+            starts: starts.into(),
+            first: diff::hunks_of(&changed).first().map(|hunk| hunk.start),
+            changed,
+            hidden: Vec::new(),
         };
-        let gaps = diff::gaps_of(&changed, CONTEXT);
-        self.unfold.set_visible(!gaps.is_empty());
-        let mut hidden = Vec::new();
-        for gap in gaps.into_iter().filter(|_| !self.unfold.is_active()) {
+
+        // Unchanged runs, hidden in every column as a comparison hides them, keyed by their
+        // first left-column line, which editing the middle column leaves be.
+        let gaps = diff::gaps_of(&laid.changed, CONTEXT);
+        self.columns.unfold.set_visible(!gaps.is_empty());
+        for gap in gaps
+            .into_iter()
+            .filter(|_| !self.columns.unfold.is_active())
+        {
             let key = lines[gap.start][0].unwrap_or(0);
             let last = lines[gap.end - 1][0].unwrap_or(0);
-            if self
-                .opened
-                .borrow()
-                .iter()
-                .any(|k| (key..=last).contains(k))
-            {
+            if (self.columns.opened.borrow().iter()).any(|k| (key..=last).contains(k)) {
                 continue;
             }
-            let (from, to) = span(MID, &gap);
+            let (from, to) = laid.span(MID, &gap);
             if caret >= from && caret < to {
                 continue;
             }
-            for (c, pane) in self.columns.panes.iter().enumerate() {
-                let (from, to) = span(c, &gap);
-                let at = |offset| pane.buffer.iter_at_offset(offset);
-                pane.buffer.apply_tag_by_name(TAG_GAP, &at(from), &at(to));
-            }
-            hidden.push((gap, key));
+            self.columns.hide(&laid, &gap);
+            laid.hidden.push((gap, key));
         }
 
         // Each connector joins the rows of its run the side has lines in to those the file has,
@@ -496,23 +396,7 @@ impl Merge {
         links.set_buttons(0, [arrow(0, "go-next-symbolic"), Some(both)]);
         links.set_buttons(1, [None, arrow(1, "go-previous-symbolic")]);
         links.set_runs(runs.to_vec());
-
-        let laid = Rows {
-            lines: (0..3)
-                .map(|c| lines.iter().map(|line| line[c]).collect())
-                .collect(),
-            starts: starts.to_vec(),
-            first: diff::hunks_of(&changed).first().map(|hunk| hunk.start),
-            changed,
-            hidden: hidden.clone(),
-        };
-        *self.lines.borrow_mut() = lines;
-        *self.starts.borrow_mut() = starts;
-        *self.hidden.borrow_mut() = hidden;
         self.columns.lay(laid);
-        if let Some(laid) = self.laid.borrow().as_ref() {
-            laid();
-        }
     }
 
     /// Apply resolved-theme stage tints, matching middle-column conflict
@@ -573,7 +457,7 @@ impl Merge {
 
     /// (rows, conflict blocks, hidden runs, buttons laid) right now.
     pub fn counts(&self) -> (usize, usize, usize, usize) {
-        let blocks = conflict::blocks(&self.text(MID)).len();
+        let blocks = conflict::blocks(&self.columns.text(MID)).len();
         let rows = self.columns.rows.borrow();
         (
             rows.changed.len(),
@@ -634,7 +518,7 @@ impl Merge {
     }
 
     pub fn unfold(&self) -> &gtk::ToggleButton {
-        &self.unfold
+        &self.columns.unfold
     }
 
     pub fn paned(&self) -> &gtk::Paned {

@@ -422,26 +422,15 @@ pub struct Compare {
     asked: Cell<Option<u64>>,
     /// Lays so far, which ends a [`Compare::emphasise`] still under way.
     lays: Cell<u64>,
-    /// The row ranges hidden right now, each with the key it can be opened by.
-    hidden: RefCell<Vec<(Range<usize>, usize)>>,
-    /// Peer-side lines kept shown inside the unchanged runs, stable across editor changes: those
-    /// of a run the reader opened and those [`Compare::was_shown`] keeps. A run hides only its
-    /// other lines, so an opened run stays open as edits split it or join it to another.
-    opened: RefCell<BTreeSet<usize>>,
     /// One side's lines shown before a change to the other made for the reader — lines staged,
     /// unstaged or reverted, a hunk taken, a side read again — which the next lay keeps shown:
     /// the hunks such a change makes unchanged go, and the runs either side would join over them,
     /// to open whole around the caret or shut over the lines just worked on.
     was_shown: RefCell<Option<(Side, HashSet<usize>)>>,
-    /// Show All Unchanged Lines, in the title row: while it is down nothing is hidden.
-    unfold: gtk::ToggleButton,
     handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
     /// Each pane's context menu as [`Compare::offer`] left it, and the one it replaced, to put
     /// back when the comparison goes. Empty until something is offered.
     offered: RefCell<Vec<(gio::Menu, Option<gio::MenuModel>)>>,
-    /// Relayout callback for line-based overlays such as diagnostics,
-    /// which must follow changing hidden runs ([`Compare::on_laid`]).
-    laid: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Compare {
@@ -473,31 +462,15 @@ impl Compare {
             install_tags(&pane.buffer);
         }
 
-        // Beside Stop Comparing on the editor's title row, or at the end of the right one's. A
-        // click leaves the keyboard in the text.
-        let unfold = gtk::ToggleButton::builder()
-            .icon_name("diff-unfold-symbolic")
-            .tooltip_text("Show All Unchanged Lines")
-            .css_classes(["flat", "chrome-fade"])
-            .focus_on_click(false)
-            .build();
-        let host = match editable {
-            Some(Side::Old) => &old.header,
-            _ => &new.header,
-        };
-        let title = host.first_child();
-        host.insert_child_after(&unfold, title.as_ref());
-        // The title keeps the toggle's height while the toggle is hidden, so a row with no other
-        // button does not shrink: a size group measures a hidden member too.
-        let row = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
-        row.add_widget(&unfold);
-        if let Some(title) = &title {
-            row.add_widget(title);
-        }
-
         let this = Rc::new_cyclic(|weak| Compare {
             weak: weak.clone(),
-            columns: Columns::new(vec![old, new], editable.map(Side::idx)),
+            columns: Columns::new(
+                vec![old, new],
+                editable.map(Side::idx),
+                weak,
+                Compare::restyle,
+                Compare::refresh,
+            ),
             editable,
             hunk_buttons: RefCell::new(takes),
             lines: RefCell::new(Vec::new()),
@@ -507,13 +480,9 @@ impl Compare {
             diffed: Cell::new(None),
             asked: Cell::new(None),
             lays: Cell::new(0),
-            hidden: RefCell::new(Vec::new()),
-            opened: RefCell::default(),
             was_shown: RefCell::default(),
-            unfold,
             handlers: RefCell::new(Vec::new()),
             offered: RefCell::new(Vec::new()),
-            laid: RefCell::new(None),
         });
 
         // Weak throughout: every handler below is connected to something the comparison owns or
@@ -532,25 +501,6 @@ impl Compare {
         let connect = |object: glib::Object, id: glib::SignalHandlerId| {
             this.handlers.borrow_mut().push((object, id));
         };
-        for pane in &this.columns.panes {
-            // `view.color()` only resolves the theme foreground once the widget is mapped, and
-            // the layout only measures true once it has a font.
-            let w = weak.clone();
-            pane.view.connect_map(move |_| {
-                if let Some(c) = w.upgrade() {
-                    c.restyle();
-                    c.columns.schedule_relayout();
-                }
-            });
-        }
-        let w = weak.clone();
-        let style = adw::StyleManager::default();
-        let id = style.connect_dark_notify(move |_| {
-            if let Some(c) = w.upgrade() {
-                c.restyle();
-            }
-        });
-        connect(style.upcast(), id);
         // Every edit counted as it goes in, ahead of the buffer's `changed`: the editor lays the
         // comparison again from its own handler of that, connected first.
         for pane in &this.columns.panes {
@@ -591,21 +541,6 @@ impl Compare {
             connect(buffer.upcast(), id);
         }
 
-        let w = weak.clone();
-        this.unfold.connect_toggled(move |_| {
-            if let Some(c) = w.upgrade() {
-                c.toggle_all();
-            }
-        });
-
-        for pane in &this.columns.panes {
-            let w = this.weak.clone();
-            *pane.pool.act.borrow_mut() = Some(Rc::new(move |key| {
-                if let Some(c) = w.upgrade() {
-                    c.open_run(key);
-                }
-            }));
-        }
         let w = this.weak.clone();
         this.columns.links.set_act(Rc::new(move |_, i, half| {
             if let Some(c) = w.upgrade() {
@@ -629,9 +564,7 @@ impl Compare {
     }
 
     fn text(&self, side: Side) -> String {
-        let buffer = &self.pane(side).buffer;
-        let (s, e) = buffer.bounds();
-        buffer.text(&s, &e, true).to_string()
+        self.columns.text(side.idx())
     }
 
     /// Replace changed lines of a non-user pane and refresh the comparison.
@@ -1017,16 +950,6 @@ impl Compare {
             }
         }
 
-        // The span of rows `range` on `side`, in characters: every row in a gap has both sides.
-        let span = |side: Side, range: &Range<usize>| -> (i32, i32) {
-            let st = &starts[side.idx()];
-            let number = |r: usize| {
-                side.of(&rows[r])
-                    .and_then(|i| side.number(&lines[i]))
-                    .unwrap_or(1)
-            };
-            (st[number(range.start) - 1], st[number(range.end - 1)])
-        };
         let keyed = self.editable.map(Side::other).unwrap_or(Side::Old);
         if opening
             && let Some(side) = self.editable
@@ -1039,53 +962,9 @@ impl Compare {
             let buffer = &self.pane(side).buffer;
             (side, buffer.iter_at_mark(&buffer.get_insert()).offset())
         });
-        let mut hidden = Vec::new();
-        let gaps = diff::gaps(&lines, &rows, CONTEXT);
-        self.unfold.set_visible(!gaps.is_empty());
-        if let Some(shown) = self.was_shown.take() {
-            *self.opened.borrow_mut() = kept_open(&lines, &rows, &gaps, keyed, &shown);
-        }
-        // Show All Unchanged Lines is down.
-        let runs = match self.unfold.is_active() {
-            true => Vec::new(),
-            false => shut(&lines, &rows, gaps, keyed, &self.opened.borrow()),
-        };
-        for (run, key) in runs {
-            // Nothing hides under the caret: a run that just became equal around it stays open
-            // until the caret has moved on.
-            if let Some((side, at)) = caret {
-                let (from, to) = span(side, &run);
-                if at >= from && at < to {
-                    continue;
-                }
-            }
-            for side in [Side::Old, Side::New] {
-                let buffer = &self.pane(side).buffer;
-                let (from, to) = span(side, &run);
-                buffer.apply_tag_by_name(
-                    TAG_GAP,
-                    &buffer.iter_at_offset(from),
-                    &buffer.iter_at_offset(to),
-                );
-            }
-            hidden.push((run, key));
-        }
-
-        // Each connector joins a hunk's lines on the left to its lines on the right, and its
-        // buttons are handed the hunk's index.
         let hunks = diff::hunks(&lines, &rows);
-        let has = |k: usize, r: usize| [Side::Old, Side::New][k].of(&rows[r]).is_some();
-        let runs = (hunks.iter().enumerate())
-            .map(|(i, hunk)| (run_of(hunk, has), Some(i)))
-            .collect();
-        let buttons = self.hunk_buttons.borrow();
-        let dress = [0, 1].map(|half| buttons.get(half).map(|(dress, _)| *dress));
-        drop(buttons);
-        self.columns.links.set_buttons(0, dress);
-        self.columns.links.set_runs(vec![runs]);
-
         let number = |side: Side, row: &Row| side.of(row).and_then(|i| side.number(&lines[i]));
-        let laid = Rows {
+        let mut laid = Rows {
             lines: [Side::Old, Side::New]
                 .map(|side| rows.iter().map(|row| number(side, row)).collect())
                 .to_vec(),
@@ -1100,16 +979,47 @@ impl Compare {
                         .any(|side| side.of(row).is_some_and(|i| lines[i].op != Op::Equal))
                 })
                 .collect(),
-            hidden: hidden.clone(),
+            hidden: Vec::new(),
             first: hunks.first().map(|hunk| hunk.start),
         };
+        let gaps = diff::gaps(&lines, &rows, CONTEXT);
+        self.columns.unfold.set_visible(!gaps.is_empty());
+        if let Some(shown) = self.was_shown.take() {
+            *self.columns.opened.borrow_mut() = kept_open(&lines, &rows, &gaps, keyed, &shown);
+        }
+        // Show All Unchanged Lines is down.
+        let runs = match self.columns.unfold.is_active() {
+            true => Vec::new(),
+            false => shut(&lines, &rows, gaps, keyed, &self.columns.opened.borrow()),
+        };
+        for (run, key) in runs {
+            // Nothing hides under the caret: a run that just became equal around it stays open
+            // until the caret has moved on.
+            if let Some((side, at)) = caret {
+                let (from, to) = laid.span(side.idx(), &run);
+                if at >= from && at < to {
+                    continue;
+                }
+            }
+            self.columns.hide(&laid, &run);
+            laid.hidden.push((run, key));
+        }
+
+        // Each connector joins a hunk's lines on the left to its lines on the right, and its
+        // buttons are handed the hunk's index.
+        let has = |k: usize, r: usize| [Side::Old, Side::New][k].of(&rows[r]).is_some();
+        let runs = (hunks.iter().enumerate())
+            .map(|(i, hunk)| (run_of(hunk, has), Some(i)))
+            .collect();
+        let buttons = self.hunk_buttons.borrow();
+        let dress = [0, 1].map(|half| buttons.get(half).map(|(dress, _)| *dress));
+        drop(buttons);
+        self.columns.links.set_buttons(0, dress);
+        self.columns.links.set_runs(vec![runs]);
+
         // Let go before the columns are laid and `laid` runs, either of which may lay again.
         drop((lines, rows, starts));
-        *self.hidden.borrow_mut() = hidden;
         self.columns.lay(laid);
-        if let Some(laid) = self.laid.borrow().as_ref() {
-            laid();
-        }
         if !owed.is_empty() {
             self.emphasise(owed);
         }
@@ -1118,44 +1028,7 @@ impl Compare {
     /// Set one relayout callback and invoke it now. Line-based overlays
     /// such as diagnostics must follow surviving rows after hidden runs move.
     pub fn on_laid(&self, f: impl Fn() + 'static) {
-        f();
-        *self.laid.borrow_mut() = Some(Box::new(f));
-    }
-
-    /// Open `key` while holding scroll until rows settle, expanding downward
-    /// from the button. Prevent peer views' independent top-line corrections
-    /// from doubling the shared-scroll movement during lazy layout.
-    fn open_run(&self, key: usize) {
-        self.columns.hold_scroll();
-        self.open_lines(key);
-        self.refresh();
-    }
-
-    /// Retain the hidden run's stable peer-side lines as explicitly opened,
-    /// counting unchanged lines from `key`.
-    fn open_lines(&self, key: usize) {
-        let rows = self
-            .hidden
-            .borrow()
-            .iter()
-            .find(|(_, k)| *k == key)
-            .map(|(gap, _)| gap.len());
-        self.opened
-            .borrow_mut()
-            .extend(key..key + rows.unwrap_or(1));
-    }
-
-    /// Toggle all unchanged runs, including individually opened ones, except
-    /// the caret run, keeping what [`Columns::reading`] names where it is on screen.
-    fn toggle_all(&self) {
-        if !self.columns.opening() {
-            let column = self.editable.unwrap_or(Side::New).idx();
-            self.columns.hold(self.columns.reading(column));
-        }
-        if !self.unfold.is_active() {
-            self.opened.borrow_mut().clear();
-        }
-        self.refresh();
+        self.columns.on_laid(f);
     }
 
     /// Replace editable-side text in one undo step, touching only the differing
@@ -1185,7 +1058,7 @@ impl Compare {
     fn shown(&self, side: Side) -> (Side, HashSet<usize>) {
         let (lines, rows) = (self.lines.borrow(), self.rows.borrow());
         let mut hidden = vec![false; rows.len()];
-        for (run, _) in self.hidden.borrow().iter() {
+        for (run, _) in self.columns.rows.borrow().hidden.iter() {
             if let Some(run) = hidden.get_mut(run.clone()) {
                 run.fill(true);
             }
@@ -1266,7 +1139,7 @@ impl Compare {
         (
             rows.len(),
             diff::hunks(&lines, &rows).len(),
-            self.hidden.borrow().len(),
+            self.columns.rows.borrow().hidden.len(),
             self.columns.buttons(),
         )
     }
@@ -1293,30 +1166,10 @@ impl Compare {
     }
 
     fn open_hiding_on(&self, side: Side, offset: i32) -> bool {
-        let key = {
-            let (lines, rows, starts, hidden) = (
-                self.lines.borrow(),
-                self.rows.borrow(),
-                self.starts.borrow(),
-                self.hidden.borrow(),
-            );
-            let st = &starts[side.idx()];
-            let number = |r: usize| {
-                side.of(&rows[r])
-                    .and_then(|i| side.number(&lines[i]))
-                    .unwrap_or(1)
-            };
-            hidden
-                .iter()
-                .find(|(gap, _)| {
-                    (st[number(gap.start) - 1]..st[number(gap.end - 1)]).contains(&offset)
-                })
-                .map(|(_, key)| *key)
-        };
-        let Some(key) = key else {
+        let Some(key) = self.columns.run_at(side.idx(), offset) else {
             return false;
         };
-        self.open_lines(key);
+        self.columns.open_lines(key);
         self.refresh();
         true
     }
