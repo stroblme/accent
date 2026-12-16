@@ -689,7 +689,7 @@ fn walk_into(walked: &mut Walked, root: &Path, dir: &Path, rel: &str) {
     entries.sort();
     walked.dirs.push(rel.to_string());
     for path in entries {
-        let (Some(name), Ok(meta)) = (path.file_name(), std::fs::symlink_metadata(&path)) else {
+        let (Some(name), Some(dir)) = (path.file_name(), copy_entry(&path, root)) else {
             continue;
         };
         let name = name.to_string_lossy();
@@ -697,11 +697,24 @@ fn walk_into(walked: &mut Walked, root: &Path, dir: &Path, rel: &str) {
             "" => name.into_owned(),
             rel => format!("{rel}/{name}"),
         };
-        if meta.is_dir() {
-            walk_into(walked, root, &path, &below);
-        } else if meta.is_file() || (meta.is_symlink() && links_inside(&path, root)) {
-            walked.files.push(below);
+        match dir {
+            true => walk_into(walked, root, &path, &below),
+            false => walked.files.push(below),
         }
+    }
+}
+
+/// What a copy of the folder whose real path is `root` carries of the entry at `path` in it:
+/// `Some(true)` a folder to walk into, `Some(false)` a file, a link only as the file it names
+/// inside `root` ([`links_inside`]), and `None` nothing.
+pub fn copy_entry(path: &Path, root: &Path) -> Option<bool> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.is_dir() {
+        Some(true)
+    } else if meta.is_file() || (meta.is_symlink() && links_inside(path, root)) {
+        Some(false)
+    } else {
+        None
     }
 }
 

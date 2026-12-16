@@ -113,16 +113,7 @@ impl Local {
             .into_iter()
             .filter_map(|path| {
                 let name = path.file_name()?.to_string_lossy().into_owned();
-                let meta = path.symlink_metadata().ok()?;
-                if meta.is_dir() {
-                    Some((name, true))
-                } else if meta.is_file()
-                    || (meta.is_symlink() && fs::links_inside(&path, &real_root))
-                {
-                    Some((name, false))
-                } else {
-                    None
-                }
+                Some((name, fs::copy_entry(&path, &real_root)?))
             })
             .collect();
         Ok(CopyPage::Directory { entries, next })
