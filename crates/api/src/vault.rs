@@ -18,10 +18,10 @@ use accent_core::path::linked_path;
 use crate::link::Stop;
 use crate::local::Local;
 use crate::{
-    Backlink, CodeSymbol, Commit, Etag, Event, FileEdits, FileRow, HeadingHit, KeptLink, Location,
-    Match, Mention, Options, OutLink, OutsideRow, PageEdit, PdfLink, RenamePlan, RenameReport,
-    RepageReport, ReplaceReport, Repo, Result, SearchHit, Session, Stats, Status, Submodule,
-    SymbolName, UndoReport, VaultConfig, fs, git, remote, rpc, ssh,
+    Backlink, CodeSymbol, Etag, Event, FileEdits, FileRow, HeadingHit, KeptLink, Location, Match,
+    Mention, Options, OutLink, OutsideRow, PageEdit, PdfLink, RenamePlan, RenameReport,
+    RepageReport, ReplaceReport, Repo, Result, SearchHit, Session, Stats, SymbolName, UndoReport,
+    VaultConfig, fs, remote, rpc, ssh,
 };
 
 /// An open vault with the same interface for local and remote files.
@@ -334,8 +334,7 @@ pub(crate) const REPLACE_BOUND: std::time::Duration = std::time::Duration::from_
 
 /// Generate [`Vault`] methods, RPC routes, and wire names from one table.
 ///
-/// Methods return [`Result`], preserving errors across the wire. A function after `=` runs beside
-/// the repository instead of calling [`Local`]; git routes keep their `git_` prefix.
+/// Methods return [`Result`], preserving errors across the wire.
 ///
 /// `ref` arguments are borrowed locally and serialized as owned values (`str` as `String`);
 /// `val` arguments travel unchanged. `bounded by` adds a host timeout to [`rpc::DEADLINE`].
@@ -351,19 +350,13 @@ macro_rules! methods {
     (@pass ref $n:ident) => { &$n };
     (@pass val $n:ident) => { $n };
 
-    // The call itself, where the files are: the vault's own method, or the function a row names.
-    (@here $v:ident $name:ident ($($a:tt)*)) => { $v.$name($($a)*) };
-    (@here $v:ident $name:ident $module:ident $core:ident ($($a:tt)*)) => {
-        $module::$core($($a)*).map_err(crate::Error::from)
-    };
-
     // How long a remote caller waits: the host's own bound, if it has one, and a round trip.
     (@deadline) => { rpc::DEADLINE };
     (@deadline $bound:expr) => { $bound + rpc::DEADLINE };
 
     ($(
         $(#[$doc:meta])*
-        $name:ident $(= $module:ident :: $core:ident)? ($($arg:ident : $kind:tt $t:ty),* $(,)?)
+        $name:ident ($($arg:ident : $kind:tt $t:ty),* $(,)?)
             -> $ret:ty
             $(, bounded by $bound:expr)?;
     )*) => {
@@ -372,9 +365,7 @@ macro_rules! methods {
                 $(#[$doc])*
                 pub fn $name(&self $(, $arg: methods!(@fty $kind $t))*) -> Result<$ret> {
                     match &self.backend {
-                        Backend::Local(_v) => {
-                            methods!(@here _v $name $($module $core)? ($($arg),*))
-                        }
+                        Backend::Local(v) => v.$name($($arg),*),
                         Backend::Remote(r) => r.call_within(
                             stringify!($name),
                             json!([$($arg),*]),
@@ -395,8 +386,7 @@ macro_rules! methods {
             $(
                 if method == stringify!($name) {
                     rpc::args!(p; $($arg: methods!(@wty $kind $t)),*);
-                    let answer = methods!(@here vault $name $($module $core)?
-                        ($(methods!(@pass $kind $arg)),*));
+                    let answer = vault.$name($(methods!(@pass $kind $arg)),*);
                     return Some(rpc::answer(answer));
                 }
             )*
@@ -587,53 +577,10 @@ methods! {
     conflicts_of(rel: ref str) -> Vec<String>;
 
     // -------------------------------------------------------------------- git
-    // The repositories belong to the machine the files are on, so every one of these runs there —
-    // the `git` binary the user configured, with their hooks and their credential helper.
+    // The repositories belong to the machine the files are on, so this runs there, as the calls on
+    // a repository (`git_remote::git_ops!`) do.
     /// `git init` at the vault root, refused where the root is in a repository already.
     git_init() -> ();
-    git_status = git::status(repo: ref Repo) -> Status;
-    git_untracked = git::untracked(repo: ref Repo, dir: ref str) -> Vec<String>;
-    /// Fetch one page of history. The UI retains commits and computes
-    /// [`git::lanes`] locally because lane assignment needs all preceding commits.
-    git_log = git::log(repo: ref Repo, skip: val usize, limit: val usize) -> Vec<Commit>;
-    git_show = git::show(repo: ref Repo, rev: ref str, path: ref str) -> Option<git::Blob>;
-    /// A picture a diagram names, read at a revision: bytes as they are, which [`git::Blob`] has
-    /// none of for a binary.
-    git_show_bytes = git::show_bytes(repo: ref Repo, rev: ref str, path: ref str) -> Option<Vec<u8>>;
-    git_changed_files = git::changed_files(repo: ref Repo, oid: ref str) -> Vec<git::ChangedFile>;
-    git_submodules = git::submodules(repo: ref Repo) -> Vec<Submodule>;
-    git_branches = git::branches(repo: ref Repo) -> git::Branches;
-    git_checkout = git::checkout(repo: ref Repo, branch: ref str) -> (),
-        bounded by git::TRANSFER_TIMEOUT;
-    git_track = git::track(repo: ref Repo, remote: ref str) -> (),
-        bounded by git::TRANSFER_TIMEOUT;
-    git_checkout_commit = git::checkout_commit(repo: ref Repo, oid: ref str) -> (),
-        bounded by git::TRANSFER_TIMEOUT;
-    git_create_branch = git::create_branch(repo: ref Repo, name: ref str, checkout: val bool) -> (),
-        bounded by git::TRANSFER_TIMEOUT;
-    git_delete_branch = git::delete_branch(repo: ref Repo, name: ref str, force: val bool) -> ();
-    git_merge = git::merge(repo: ref Repo, branch: ref str) -> git::Merge,
-        bounded by git::TRANSFER_TIMEOUT;
-    git_merge_abort = git::merge_abort(repo: ref Repo) -> ();
-    /// A rebase stopped part way, carried on or given up.
-    git_rebase_continue = git::rebase_continue(repo: ref Repo) -> git::Rebase,
-        bounded by git::TRANSFER_TIMEOUT;
-    git_rebase_abort = git::rebase_abort(repo: ref Repo) -> ();
-    git_stage = git::stage(repo: ref Repo, paths: ref [String]) -> ();
-    git_unstage = git::unstage(repo: ref Repo, paths: ref [String]) -> ();
-    git_discard = git::discard(repo: ref Repo, paths: ref [String]) -> ();
-    /// What Stage and Unstage Selected Lines write.
-    git_stage_text = git::stage_text(repo: ref Repo, path: ref str, text: ref str) -> (),
-        bounded by git::TRANSFER_TIMEOUT;
-    git_commit = git::commit(repo: ref Repo, message: ref str, all: val bool) -> String,
-        bounded by git::TRANSFER_TIMEOUT;
-    /// A Sync's two halves, asked for one after the other so the window knows which is running.
-    git_pull = git::pull(repo: ref Repo) -> String, bounded by git::TRANSFER_TIMEOUT;
-    git_push = git::push(repo: ref Repo) -> String, bounded by git::TRANSFER_TIMEOUT;
-    /// Bring the remote-tracking refs up to date.
-    git_fetch = git::fetch(repo: ref Repo) -> String, bounded by git::FETCH_TIMEOUT;
-    /// The oids a pull would bring in. Asked only where [`git::Status`] says there are any.
-    git_incoming = git::incoming(repo: ref Repo) -> Vec<String>;
 }
 
 /// The rest: the methods whose two sides really do differ.

@@ -1089,6 +1089,7 @@ pub(crate) fn answer<T: serde::Serialize>(r: Result<T, impl Into<Error>>) -> Res
 /// Session files, local config and path arithmetic stay on the window's machine.
 pub(crate) fn dispatch(vault: &Local, method: &str, p: &Value) -> Result<Value> {
     if let Some(answer) = crate::vault::dispatch(vault, method, p)
+        .or_else(|| crate::git_remote::dispatch_git(method, p, false))
         .or_else(|| crate::language::dispatch(vault, method, p))
         .or_else(|| crate::debug::dispatch(vault, method, p))
         .or_else(|| crate::kernel::dispatch(vault, method, p))

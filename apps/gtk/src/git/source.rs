@@ -114,11 +114,22 @@ fn unavailable() -> accent_api::Error {
     accent_core::Error::Invalid("no focused Git repository".into()).into()
 }
 
+/// `accent_api::git_ops!`'s rows as [`Source`]'s methods, each asked where the source's files are.
 macro_rules! git_methods {
-    ($(fn $name:ident($repo:ident: &Repo $(, $arg:ident: $ty:ty)* ) -> $out:ty = $core:ident;)*) => {
+    // `ref` and `rel` arguments are borrowed.
+    (@fty val $t:ty) => { $t };
+    (@fty $kind:tt $t:ty) => { &$t };
+    ($(
+        $(#[$doc:meta])*
+        $name:ident = $core:ident ($repo:ident : ref Repo $(, $arg:ident : $kind:tt $t:ty)*)
+            -> $out:ty $(, bounded by $bound:expr)?;
+    )*) => {
         impl Source {
             $(
-                pub fn $name(&self, $repo: &Repo $(, $arg: $ty)*) -> Result<$out> {
+                $(#[$doc])*
+                pub fn $name(&self, $repo: &Repo $(, $arg: git_methods!(@fty $kind $t))*)
+                    -> Result<$out>
+                {
                     #[cfg(feature = "bench")]
                     crate::bench::hold(&crate::bench::SLOW_GIT_MS);
                     match self {
@@ -133,34 +144,7 @@ macro_rules! git_methods {
     };
 }
 
-git_methods! {
-    fn git_status(repo: &Repo) -> git::Status = status;
-    fn git_untracked(repo: &Repo, dir: &str) -> Vec<String> = untracked;
-    fn git_log(repo: &Repo, skip: usize, limit: usize) -> Vec<git::Commit> = log;
-    fn git_show(repo: &Repo, rev: &str, path: &str) -> Option<git::Blob> = show;
-    fn git_show_bytes(repo: &Repo, rev: &str, path: &str) -> Option<Vec<u8>> = show_bytes;
-    fn git_changed_files(repo: &Repo, oid: &str) -> Vec<git::ChangedFile> = changed_files;
-    fn git_submodules(repo: &Repo) -> Vec<git::Submodule> = submodules;
-    fn git_branches(repo: &Repo) -> git::Branches = branches;
-    fn git_checkout(repo: &Repo, branch: &str) -> () = checkout;
-    fn git_track(repo: &Repo, remote: &str) -> () = track;
-    fn git_checkout_commit(repo: &Repo, oid: &str) -> () = checkout_commit;
-    fn git_create_branch(repo: &Repo, name: &str, checkout: bool) -> () = create_branch;
-    fn git_delete_branch(repo: &Repo, name: &str, force: bool) -> () = delete_branch;
-    fn git_merge(repo: &Repo, branch: &str) -> git::Merge = merge;
-    fn git_merge_abort(repo: &Repo) -> () = merge_abort;
-    fn git_rebase_continue(repo: &Repo) -> git::Rebase = rebase_continue;
-    fn git_rebase_abort(repo: &Repo) -> () = rebase_abort;
-    fn git_stage(repo: &Repo, paths: &[String]) -> () = stage;
-    fn git_unstage(repo: &Repo, paths: &[String]) -> () = unstage;
-    fn git_discard(repo: &Repo, paths: &[String]) -> () = discard;
-    fn git_stage_text(repo: &Repo, path: &str, text: &str) -> () = stage_text;
-    fn git_commit(repo: &Repo, message: &str, all: bool) -> String = commit;
-    fn git_pull(repo: &Repo) -> String = pull;
-    fn git_push(repo: &Repo) -> String = push;
-    fn git_fetch(repo: &Repo) -> String = fetch;
-    fn git_incoming(repo: &Repo) -> Vec<String> = incoming;
-}
+accent_api::git_ops!(git_methods);
 
 #[cfg(test)]
 mod tests {

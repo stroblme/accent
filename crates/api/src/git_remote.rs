@@ -1,4 +1,5 @@
-//! Git for a held SSH shell, without opening a vault or index on its host.
+//! Git for a held SSH shell, without opening a vault or index on its host, and the list of git
+//! calls (`git_ops!`) it shares with a vault.
 
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
@@ -11,7 +12,8 @@ use accent_core::{fs, git};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::{Error, Etag, Event, Repo, Result, link, rpc, ssh};
+use crate::vault::Backend;
+use crate::{Error, Etag, Event, Repo, Result, Vault, link, rpc, ssh};
 
 /// One held shell's SSH host. Calls are synchronous and belong on workers.
 #[derive(Clone)]
@@ -175,46 +177,161 @@ impl RemoteGit {
     }
 }
 
-macro_rules! methods {
-    (@fty ref $t:ty) => { &$t };
+/// The git calls on a repository, which a vault, a held shell's host and the window's Git pane all
+/// offer, one row each. `git_ops!(callback)` hands every row, docs and all, to `callback!` as
+/// `name = core_fn(repo: ref Repo, arg: kind Type, …) -> Answer, bounded by Extra;`.
+///
+/// An argument is `val`, sent as it is, `ref`, borrowed and sent owned (`str` as `String`), or
+/// `rel`, a `ref` path or list of paths in the repository, which a held shell's host refuses where
+/// one leads out. `bounded by` is the host's own timeout, which a remote caller waits for on top of
+/// `rpc::DEADLINE`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! git_ops {
+    ($callback:ident) => {
+        $callback! {
+            git_status = status(repo: ref Repo) -> $crate::git::Status;
+            git_untracked = untracked(repo: ref Repo, dir: rel str) -> Vec<String>;
+            /// Fetch one page of history. The UI retains commits and computes
+            /// [`git::lanes`] locally because lane assignment needs all preceding commits.
+            git_log = log(repo: ref Repo, skip: val usize, limit: val usize)
+                -> Vec<$crate::git::Commit>;
+            git_show = show(repo: ref Repo, rev: ref str, path: rel str)
+                -> Option<$crate::git::Blob>;
+            /// A picture a diagram names, read at a revision: bytes as they are, which
+            /// [`git::Blob`] has none of for a binary.
+            git_show_bytes = show_bytes(repo: ref Repo, rev: ref str, path: rel str)
+                -> Option<Vec<u8>>;
+            git_changed_files = changed_files(repo: ref Repo, oid: ref str)
+                -> Vec<$crate::git::ChangedFile>;
+            git_submodules = submodules(repo: ref Repo) -> Vec<$crate::git::Submodule>;
+            git_branches = branches(repo: ref Repo) -> $crate::git::Branches;
+            git_checkout = checkout(repo: ref Repo, branch: ref str) -> (),
+                bounded by $crate::git::TRANSFER_TIMEOUT;
+            git_track = track(repo: ref Repo, remote: ref str) -> (),
+                bounded by $crate::git::TRANSFER_TIMEOUT;
+            git_checkout_commit = checkout_commit(repo: ref Repo, oid: ref str) -> (),
+                bounded by $crate::git::TRANSFER_TIMEOUT;
+            git_create_branch = create_branch(repo: ref Repo, name: ref str, checkout: val bool)
+                -> (), bounded by $crate::git::TRANSFER_TIMEOUT;
+            git_delete_branch = delete_branch(repo: ref Repo, name: ref str, force: val bool) -> ();
+            git_merge = merge(repo: ref Repo, branch: ref str) -> $crate::git::Merge,
+                bounded by $crate::git::TRANSFER_TIMEOUT;
+            git_merge_abort = merge_abort(repo: ref Repo) -> ();
+            /// A rebase stopped part way, carried on or given up.
+            git_rebase_continue = rebase_continue(repo: ref Repo) -> $crate::git::Rebase,
+                bounded by $crate::git::TRANSFER_TIMEOUT;
+            git_rebase_abort = rebase_abort(repo: ref Repo) -> ();
+            git_stage = stage(repo: ref Repo, paths: rel [String]) -> ();
+            git_unstage = unstage(repo: ref Repo, paths: rel [String]) -> ();
+            git_discard = discard(repo: ref Repo, paths: rel [String]) -> ();
+            /// What Stage and Unstage Selected Lines write.
+            git_stage_text = stage_text(repo: ref Repo, path: rel str, text: ref str) -> (),
+                bounded by $crate::git::TRANSFER_TIMEOUT;
+            git_commit = commit(repo: ref Repo, message: ref str, all: val bool) -> String,
+                bounded by $crate::git::TRANSFER_TIMEOUT;
+            /// A Sync's two halves, asked for one after the other so the window knows which is
+            /// running.
+            git_pull = pull(repo: ref Repo) -> String, bounded by $crate::git::TRANSFER_TIMEOUT;
+            git_push = push(repo: ref Repo) -> String, bounded by $crate::git::TRANSFER_TIMEOUT;
+            /// Bring the remote-tracking refs up to date.
+            git_fetch = fetch(repo: ref Repo) -> String, bounded by $crate::git::FETCH_TIMEOUT;
+            /// The oids a pull would bring in. Asked only where [`git::Status`] says there are
+            /// any.
+            git_incoming = incoming(repo: ref Repo) -> Vec<String>;
+        }
+    };
+}
+
+/// [`git_ops!`]'s rows as [`RemoteGit`]'s methods and [`Vault`]'s, and as [`dispatch_git`], which
+/// answers them where the files are.
+macro_rules! git_calls {
+    // What one argument is, on the façade, on the wire, and at the call the host makes; `ref` and
+    // `rel` are borrowed.
     (@fty val $t:ty) => { $t };
-    (@wty ref $t:ty) => { <$t as ToOwned>::Owned };
+    (@fty $kind:tt $t:ty) => { &$t };
     (@wty val $t:ty) => { $t };
-    (@pass ref $n:ident) => { &$n };
+    (@wty $kind:tt $t:ty) => { <$t as ToOwned>::Owned };
     (@pass val $n:ident) => { $n };
+    (@pass $kind:tt $n:ident) => { &$n };
+
+    // A held shell's host refuses a `rel` argument leading out of the repository, as `rpc::args!`
+    // refuses one that does not read. A `rel` of any other type matches no arm, so it cannot go
+    // unchecked.
+    (@inside rel str $n:ident) => {
+        if let Err(e) = relative(&$n) {
+            return Some(Err(e));
+        }
+    };
+    (@inside rel [String] $n:ident) => {
+        if let Err(e) = $n.iter().try_for_each(|path| relative(path)) {
+            return Some(Err(e));
+        }
+    };
+    (@inside ref $t:tt $n:ident) => {};
+    (@inside val $t:tt $n:ident) => {};
+
+    // How long a remote caller waits: the host's own bound, if it has one, and a round trip.
     (@deadline) => { rpc::DEADLINE };
     (@deadline $bound:expr) => { rpc::DEADLINE + $bound };
+
     ($(
-        $name:ident = $core:ident ($($arg:ident : $kind:tt $t:ty),* $(,)?) -> $ret:ty
-            $(, bounded by $bound:expr)?;
+        $(#[$doc:meta])*
+        $name:ident = $core:ident ($repo:ident : ref Repo $(, $arg:ident : $kind:tt $t:tt)*)
+            -> $ret:ty $(, bounded by $bound:expr)?;
     )*) => {
         impl RemoteGit {
             $(
-                pub fn $name(&self $(, $arg: methods!(@fty $kind $t))*) -> Result<$ret> {
-                    self.call(stringify!($name), json!([$($arg),*]), methods!(@deadline $($bound)?))
+                $(#[$doc])*
+                pub fn $name(&self, $repo: &Repo $(, $arg: git_calls!(@fty $kind $t))*)
+                    -> Result<$ret>
+                {
+                    self.call(
+                        stringify!($name),
+                        json!([$repo $(, $arg)*]),
+                        git_calls!(@deadline $($bound)?),
+                    )
                 }
             )*
         }
-        fn dispatch_git(method: &str, p: &Value) -> Option<Result<Value>> {
+
+        // The repositories belong to the machine the files are on, so every one of these runs
+        // there: the `git` binary the user configured, with their hooks and their credential
+        // helper.
+        impl Vault {
+            $(
+                $(#[$doc])*
+                pub fn $name(&self, $repo: &Repo $(, $arg: git_calls!(@fty $kind $t))*)
+                    -> Result<$ret>
+                {
+                    match &self.backend {
+                        Backend::Local(_) => git::$core($repo $(, $arg)*).map_err(Error::from),
+                        Backend::Remote(r) => r.call_within(
+                            stringify!($name),
+                            json!([$repo $(, $arg)*]),
+                            git_calls!(@deadline $($bound)?),
+                        ),
+                    }
+                }
+            )*
+        }
+
+        /// Answer one of the rows, or `None` for another method. `held`, for a held shell's host,
+        /// first refuses a repository that is not where the call says and a `rel` argument
+        /// leading out of it.
+        pub(crate) fn dispatch_git(method: &str, p: &Value, held: bool) -> Option<Result<Value>> {
             $(
                 if method == stringify!($name) {
-                    let _i = 0usize;
-                    $(
-                        let $arg: methods!(@wty $kind $t) = match rpc::arg(p, _i) {
-                            Ok(value) => value,
-                            Err(e) => return Some(Err(e)),
-                        };
-                        let _i = _i + 1;
-                    )*
-                    let _ = _i;
-                    let repo: Repo = match rpc::arg(p, 0) {
-                        Ok(repo) => repo,
-                        Err(e) => return Some(Err(e)),
-                    };
-                    if let Err(e) = validate_repo(&repo).and_then(|()| validate_git_paths(method, p)) {
-                        return Some(Err(e));
+                    rpc::args!(p; $repo: Repo $(, $arg: git_calls!(@wty $kind $t))*);
+                    if held {
+                        if let Err(e) = validate_repo(&$repo) {
+                            return Some(Err(e));
+                        }
+                        $(git_calls!(@inside $kind $t $arg);)*
                     }
-                    return Some(rpc::answer(git::$core($(methods!(@pass $kind $arg)),*)));
+                    return Some(rpc::answer(
+                        git::$core(&$repo $(, git_calls!(@pass $kind $arg))*),
+                    ));
                 }
             )*
             None
@@ -222,34 +339,7 @@ macro_rules! methods {
     };
 }
 
-methods! {
-    git_status = status(repo: ref Repo) -> crate::Status;
-    git_untracked = untracked(repo: ref Repo, dir: ref str) -> Vec<String>;
-    git_log = log(repo: ref Repo, skip: val usize, limit: val usize) -> Vec<git::Commit>;
-    git_show = show(repo: ref Repo, rev: ref str, path: ref str) -> Option<git::Blob>;
-    git_show_bytes = show_bytes(repo: ref Repo, rev: ref str, path: ref str) -> Option<Vec<u8>>;
-    git_changed_files = changed_files(repo: ref Repo, oid: ref str) -> Vec<git::ChangedFile>;
-    git_submodules = submodules(repo: ref Repo) -> Vec<git::Submodule>;
-    git_branches = branches(repo: ref Repo) -> git::Branches;
-    git_checkout = checkout(repo: ref Repo, branch: ref str) -> (), bounded by git::TRANSFER_TIMEOUT;
-    git_track = track(repo: ref Repo, remote: ref str) -> (), bounded by git::TRANSFER_TIMEOUT;
-    git_checkout_commit = checkout_commit(repo: ref Repo, oid: ref str) -> (), bounded by git::TRANSFER_TIMEOUT;
-    git_create_branch = create_branch(repo: ref Repo, name: ref str, checkout: val bool) -> (), bounded by git::TRANSFER_TIMEOUT;
-    git_delete_branch = delete_branch(repo: ref Repo, name: ref str, force: val bool) -> ();
-    git_merge = merge(repo: ref Repo, branch: ref str) -> git::Merge, bounded by git::TRANSFER_TIMEOUT;
-    git_merge_abort = merge_abort(repo: ref Repo) -> ();
-    git_rebase_continue = rebase_continue(repo: ref Repo) -> git::Rebase, bounded by git::TRANSFER_TIMEOUT;
-    git_rebase_abort = rebase_abort(repo: ref Repo) -> ();
-    git_stage = stage(repo: ref Repo, paths: ref [String]) -> ();
-    git_unstage = unstage(repo: ref Repo, paths: ref [String]) -> ();
-    git_discard = discard(repo: ref Repo, paths: ref [String]) -> ();
-    git_stage_text = stage_text(repo: ref Repo, path: ref str, text: ref str) -> (), bounded by git::TRANSFER_TIMEOUT;
-    git_commit = commit(repo: ref Repo, message: ref str, all: val bool) -> String, bounded by git::TRANSFER_TIMEOUT;
-    git_pull = pull(repo: ref Repo) -> String, bounded by git::TRANSFER_TIMEOUT;
-    git_push = push(repo: ref Repo) -> String, bounded by git::TRANSFER_TIMEOUT;
-    git_fetch = fetch(repo: ref Repo) -> String, bounded by git::FETCH_TIMEOUT;
-    git_incoming = incoming(repo: ref Repo) -> Vec<String>;
-}
+git_ops!(git_calls);
 
 fn validate_repo(repo: &Repo) -> Result<()> {
     if !repo.root.is_absolute() || !repo.git_dir.is_absolute() {
@@ -276,20 +366,6 @@ fn relative(path: &str) -> Result<()> {
         Ok(())
     } else {
         Err(accent_core::Error::Invalid(format!("path leaves the repository: {path}")).into())
-    }
-}
-
-fn validate_git_paths(method: &str, p: &Value) -> Result<()> {
-    match method {
-        "git_untracked" | "git_stage_text" => relative(&rpc::arg::<String>(p, 1)?),
-        "git_show" | "git_show_bytes" => relative(&rpc::arg::<String>(p, 2)?),
-        "git_stage" | "git_unstage" | "git_discard" => {
-            for path in rpc::arg::<Vec<String>>(p, 1)? {
-                relative(&path)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
     }
 }
 
@@ -361,7 +437,7 @@ pub fn serve_once(mut input: impl std::io::BufRead, mut output: impl std::io::Wr
 }
 
 fn dispatch(method: &str, p: &Value) -> Result<Value> {
-    if let Some(answer) = dispatch_git(method, p) {
+    if let Some(answer) = dispatch_git(method, p, true) {
         return answer;
     }
     match method {
@@ -472,6 +548,37 @@ mod tests {
         let refused = ask("git_stage", json!([repo, ["../outside.md"]]));
         let error: Error = serde_json::from_value(refused["error"]["data"].clone()).unwrap();
         assert!(matches!(error, Error::Core(accent_core::Error::Invalid(_))));
+    }
+
+    /// Every path a git call takes is refused where it leads out of the repository.
+    #[test]
+    fn host_refuses_a_path_out_of_the_repository_in_every_call_taking_one() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let repo = git::toplevel(root.path()).unwrap().unwrap();
+        for (method, params) in [
+            ("git_untracked", json!([repo, "../x"])),
+            ("git_show", json!([repo, "HEAD", "../x"])),
+            ("git_show_bytes", json!([repo, "HEAD", "/x"])),
+            ("git_stage", json!([repo, ["a.md", "../x"]])),
+            ("git_unstage", json!([repo, ["../x"]])),
+            ("git_discard", json!([repo, ["/x"]])),
+            ("git_stage_text", json!([repo, "../x", "text"])),
+        ] {
+            let refused = dispatch(method, &params).unwrap_err();
+            assert!(
+                matches!(&refused, Error::Core(accent_core::Error::Invalid(why))
+                    if why.starts_with("path leaves the repository")),
+                "{method}: {refused:?}"
+            );
+        }
     }
 
     #[test]
