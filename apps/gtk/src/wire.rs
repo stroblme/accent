@@ -902,20 +902,17 @@ pub fn wire_window(app: &Rc<App>) {
     app.window.add_controller(escape);
     // A note presented rendered keeps the keyboard on its page: a jump within the note, as Back
     // and Forward make, would otherwise hand it to the editor hidden under the page.
-    app.window.connect_notify_local(
-        Some("focus-widget"),
-        glib::clone!(
-            #[weak]
-            app,
-            move |window, _| {
-                let focus = gtk::prelude::GtkWindowExt::focus(window);
-                let editor: Option<gtk::Widget> = app.active().map(|tab| tab.view.clone().upcast());
-                if focus.is_some() && focus == editor && app.presents_rendered(&app.pane()) {
-                    app.focus_presented();
-                }
+    app.window.connect_focus_widget_notify(glib::clone!(
+        #[weak]
+        app,
+        move |window| {
+            let focus = gtk::prelude::GtkWindowExt::focus(window);
+            let editor: Option<gtk::Widget> = app.active().map(|tab| tab.view.clone().upcast());
+            if focus.is_some() && focus == editor && app.presents_rendered(&app.pane()) {
+                app.focus_presented();
             }
-        ),
-    );
+        }
+    ));
 
     // Dark mode, the accent colour and the document font are pure GNOME settings; we only
     // re-colour what we drew ourselves.
