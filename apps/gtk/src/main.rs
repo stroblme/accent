@@ -115,6 +115,7 @@ use events::start_events;
 use gtk::{gdk, gio, glib, graphene};
 use layout::{Collapsed, Presenting};
 use open::Opened;
+use palette::window::Corpus;
 use panes::{Held, Pane, Place, Side, Spot, Zone};
 use sourceview5::prelude::BufferExt;
 // The widget and the tab kept the names the rest of the window calls them by when
@@ -122,7 +123,6 @@ use sourceview5::prelude::BufferExt;
 pub(crate) use pdf as pdfview;
 pub(crate) use pdf::tab as pdftab;
 use references::{PdfAnchor, char_range, reference_target};
-use session::Corpus;
 use shell::Shell;
 #[cfg(feature = "bench")]
 use sourceview5::prelude::ViewExt as _;

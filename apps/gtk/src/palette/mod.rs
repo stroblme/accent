@@ -22,6 +22,8 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+pub(crate) mod window;
+
 /// The two rows that close the Open Recent list: the ways to a vault that is not in it.
 const OPENERS: [&str; 2] = ["app.open-local", "app.open-remote"];
 

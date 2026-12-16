@@ -3091,7 +3091,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 | A Git command still running shows its button's spinner | 160 ms | `git/mod.rs::SPIN_AFTER` |
 | A held `Ctrl+Tab` shows its card | 200 ms | `switcher.rs::DELAY` |
 | End-of-line messages cut again after a width change | 150 ms | `editor/mod.rs::DEBOUNCE` |
-| Palette query | 50 ms | `palette.rs::DEBOUNCE` |
+| Palette query | 50 ms | `palette/mod.rs::DEBOUNCE` |
 | Search progress pulse | 80 ms | `sidebar/search.rs::PULSE` |
 | Connection progress pulse | 80 ms | `connect.rs::PULSE` |
 | A copy's count on the status bar, by file or by byte | 200 ms | `statusbar.rs::TICK` |
