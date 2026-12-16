@@ -253,12 +253,13 @@ pub fn mask(lang: Lang, text: &str) -> String {
             (b'"' | b'\'', Lang::Python) => Some(python_string(b, i)),
             (b'/', Lang::Python) => None,
             (b'-', Lang::Lean) if next == b'-' => Some(line_end(b, i)),
-            (b'/', Lang::Lean) if next == b'-' => Some(lean_block_end(b, i)),
+            (b'/', Lang::Lean) if next == b'-' => Some(block_end(b, i, *b"/-", *b"-/", true)),
             (b'"', Lang::Lean) => Some(quoted(b, i, b'"', true)),
             (b'\'', Lang::Lean) => None,
             (b'/', _) if next == b'/' => Some(line_end(b, i)),
             (b'/', _) if next == b'*' => {
-                Some(block_end(b, i, matches!(lang, Lang::Rust | Lang::Kotlin)))
+                let nested = matches!(lang, Lang::Rust | Lang::Kotlin);
+                Some(block_end(b, i, *b"/*", *b"*/", nested))
             }
             (b'"', Lang::Kotlin | Lang::Java) if b[i..].starts_with(b"\"\"\"") => {
                 Some(find(b, i + 3, b"\"\"\"").map_or(b.len(), |e| e + 3))
@@ -314,47 +315,24 @@ fn find(b: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|p| from + p)
 }
 
-/// The end of the `/* … */` comment at `i`, nested ones counted where the language nests them.
-fn block_end(b: &[u8], i: usize, nested: bool) -> usize {
+/// The end of the block comment at `i` from `open` to `close`, `/* … */` or Lean's `/- … -/`,
+/// nested ones counted where the language nests them.
+fn block_end(b: &[u8], i: usize, open: [u8; 2], close: [u8; 2], nested: bool) -> usize {
     let mut depth = 0;
     let mut j = i;
     while j + 1 < b.len() {
-        match (b[j], b[j + 1]) {
-            (b'/', b'*') if nested || depth == 0 => {
-                depth += 1;
-                j += 2;
+        let pair = [b[j], b[j + 1]];
+        if pair == open && (nested || depth == 0) {
+            depth += 1;
+            j += 2;
+        } else if pair == close {
+            depth -= 1;
+            j += 2;
+            if depth == 0 {
+                return j;
             }
-            (b'*', b'/') => {
-                depth -= 1;
-                j += 2;
-                if depth == 0 {
-                    return j;
-                }
-            }
-            _ => j += 1,
-        }
-    }
-    b.len()
-}
-
-/// Lean's nested `/- … -/` comment.
-fn lean_block_end(b: &[u8], i: usize) -> usize {
-    let mut depth = 0;
-    let mut j = i;
-    while j + 1 < b.len() {
-        match (b[j], b[j + 1]) {
-            (b'/', b'-') => {
-                depth += 1;
-                j += 2;
-            }
-            (b'-', b'/') => {
-                depth -= 1;
-                j += 2;
-                if depth == 0 {
-                    return j;
-                }
-            }
-            _ => j += 1,
+        } else {
+            j += 1;
         }
     }
     b.len()

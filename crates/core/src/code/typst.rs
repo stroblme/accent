@@ -7,7 +7,7 @@
 //! end of its line), a `[…]` inside code is markup again, and `$…$` is math. Comments, raw text
 //! and strings are passed over, so a `= ` inside one of them, in code or in math is no heading.
 
-use super::{Decl, SymbolKind};
+use super::{Decl, SymbolKind, block_end};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -177,7 +177,8 @@ impl Lexer<'_> {
         let skip = match (c, frame) {
             (b'/', Frame::Markup { .. }) if next == b'/' && self.after_scheme(i) => None,
             (b'/', _) if next == b'/' => Some(line_end(self.b, i)),
-            (b'/', _) if next == b'*' => Some(block_comment_end(self.b, i)),
+            // Typst nests block comments.
+            (b'/', _) if next == b'*' => Some(block_end(self.b, i, *b"/*", *b"*/", true)),
             (b'`', _) => Some(raw_end(self.b, i)),
             (b'"', Frame::Math | Frame::Statement | Frame::Group(_)) => Some(string_end(self.b, i)),
             _ => None,
@@ -425,28 +426,6 @@ fn line_end(b: &[u8], i: usize) -> usize {
         .iter()
         .position(|&c| c == b'\n')
         .map_or(b.len(), |p| i + p)
-}
-
-/// The end of the `/* … */` at `i`, nested ones counted as Typst counts them.
-fn block_comment_end(b: &[u8], i: usize) -> usize {
-    let (mut depth, mut j) = (0, i);
-    while j + 1 < b.len() {
-        match (b[j], b[j + 1]) {
-            (b'/', b'*') => {
-                depth += 1;
-                j += 2;
-            }
-            (b'*', b'/') => {
-                depth -= 1;
-                j += 2;
-                if depth == 0 {
-                    return j;
-                }
-            }
-            _ => j += 1,
-        }
-    }
-    b.len()
 }
 
 /// The end of the raw text at `i`: as many backticks close it as opened it, `` ` `` inline and
