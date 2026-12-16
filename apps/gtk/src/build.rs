@@ -438,8 +438,6 @@ pub fn build_window(
         #[weak]
         app,
         move || {
-            // Before the save below, which is what rewrites the keys it reads out of the file.
-            retired_daily_keys(&app);
             // The recent list, written once the window the user asked for is on screen.
             if app.key.borrow().saved_as().is_some()
                 && let Err(e) = app.config.borrow().save()
@@ -1163,29 +1161,6 @@ fn adopt_sidebar(
     let _ = app.bibliography.set(bibliography);
     app.sidebar_column.set_content(Some(pane.widget()));
     let _ = app.sidebar.set(pane);
-}
-
-/// Report retired `daily_*` settings once in the window and log.
-///
-/// Users must migrate to vault-local template `accent-target:` lines. Do not rewrite vault
-/// content; retired config keys disappear on the next save. Unreadable configs stay silent.
-fn retired_daily_keys(app: &Rc<App>) {
-    let Some(root) = app.vault().map(|v| v.root()) else {
-        return;
-    };
-    let Some((target, template)) = accent_core::config::daily_keys(&root) else {
-        return;
-    };
-    let dir = app.config.borrow().vault(&root).templates_dir;
-    let file = match template {
-        Some(t) => accent_core::template::candidates(&dir, &t)
-            .pop()
-            .unwrap_or(t),
-        None => format!("a template in {dir}"),
-    };
-    let say = format!("Daily notes now use templates. Add `accent-target: {target}` to {file}");
-    tracing::warn!("{say}");
-    app.toast(&say);
 }
 
 /// Supply file-operation callbacks with weak window captures to avoid retaining closed vaults.

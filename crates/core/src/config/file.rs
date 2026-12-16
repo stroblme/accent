@@ -162,7 +162,8 @@ impl Config {
 }
 
 /// Unknown or retired `config.toml` keys. Compare the raw top-level and vault tables with known
-/// fields before Serde discards extras. Leave `daily_*` keys to [`daily_keys`] for migration advice.
+/// fields before Serde discards extras. A vault's `daily_*` keys, retired on 2026-09-08, are left
+/// out: they are read without a word, and the next save drops them.
 pub(super) fn unknown_keys(table: &toml::Table) -> Vec<String> {
     let (top, vault) = (fields::<Config>(), fields::<VaultConfig>());
     let mut out: Vec<String> = table
@@ -471,36 +472,6 @@ fn vault_key(root: &Path) -> String {
 pub fn vault_hash(root: &Path) -> String {
     let digest = blake3::hash(canonical(root).as_os_str().as_encoded_bytes()).to_hex();
     digest[..16].to_string()
-}
-
-/// Migration advice for a vault's retired `daily_*` settings: their equivalent `accent-target`
-/// and template.
-///
-/// Returns `None` when no retired key remains for `root`. A second TOML-table parse preserves
-/// keys Serde discards. Nothing is written here; the user adds the directive, and the next
-/// [`Config::save`] drops the old keys, as it drops every key the config does not hold.
-pub fn daily_keys(root: &Path) -> Option<(String, Option<String>)> {
-    let text = std::fs::read_to_string(config_path()).ok()?;
-    retired_daily(&text.parse().ok()?, &vault_key(root))
-}
-
-/// The pure half of [`daily_keys`], so the table shape is testable without a config file.
-pub(super) fn retired_daily(config: &toml::Table, key: &str) -> Option<(String, Option<String>)> {
-    let vault = config.get("vaults")?.get(key)?;
-    let at = |k| vault.get(k).and_then(toml::Value::as_str);
-    let (dir, pattern, template) = (at("daily_dir"), at("daily_pattern"), at("daily_template"));
-    (dir.is_some() || pattern.is_some() || template.is_some())
-        .then(|| (daily_target(dir, pattern), template.map(str::to_string)))
-}
-
-/// The `accent-target` pattern a pair of old daily keys spelled, e.g. `Daily/{{date:%Y-%m-%d}}.md`.
-/// An absent key means what its default meant.
-pub fn daily_target(dir: Option<&str>, pattern: Option<&str>) -> String {
-    let name = format!("{{{{date:{}}}}}.md", pattern.unwrap_or("%Y-%m-%d"));
-    match dir.unwrap_or("Daily").trim_matches('/') {
-        "" => name,
-        dir => format!("{dir}/{name}"),
-    }
 }
 
 pub fn config_path() -> PathBuf {

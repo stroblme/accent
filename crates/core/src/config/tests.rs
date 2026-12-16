@@ -1,4 +1,4 @@
-use super::file::{edited, fields, merge, retired_daily, theirs, unknown_keys};
+use super::file::{edited, fields, merge, theirs, unknown_keys};
 use super::*;
 use crate::git::Comparison;
 use std::path::Path;
@@ -18,40 +18,6 @@ fn with_xdg<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
         std::env::set_var("XDG_STATE_HOME", dir);
     }
     f()
-}
-
-#[test]
-fn daily_target_spells_what_the_old_keys_meant() {
-    assert_eq!(
-        daily_target(Some("Daily"), Some("%Y-%m-%d")),
-        "Daily/{{date:%Y-%m-%d}}.md"
-    );
-    // Absent keys are the defaults they used to have.
-    assert_eq!(daily_target(None, None), "Daily/{{date:%Y-%m-%d}}.md");
-    // An empty folder was the vault root, and a root-relative target carries no leading slash.
-    assert_eq!(daily_target(Some(""), Some("%d")), "{{date:%d}}.md");
-}
-
-#[test]
-fn retired_daily_keys_are_only_reported_where_they_are() {
-    let with: toml::Table = r#"[vaults."/v"]
-daily_pattern = "%d"
-daily_template = "DailyNote.md"
-"#
-    .parse()
-    .unwrap();
-    assert_eq!(
-        retired_daily(&with, "/v"),
-        Some((
-            "Daily/{{date:%d}}.md".to_string(),
-            Some("DailyNote.md".to_string())
-        ))
-    );
-    assert_eq!(retired_daily(&with, "/other"), None);
-
-    let without: toml::Table = "[vaults.\"/v\"]\ntemplates_dir = \"T\"\n".parse().unwrap();
-    assert_eq!(retired_daily(&without, "/v"), None);
-    assert_eq!(retired_daily(&toml::Table::new(), "/v"), None);
 }
 
 #[test]
