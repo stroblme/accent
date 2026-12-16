@@ -1657,7 +1657,7 @@ async fn pumped() {
 
 /// What `ready` answers once it has an answer, asked every 50 ms for up to `ms`, past which
 /// `bench <drill> timeout <what>` says what never came.
-async fn until<R: Ready>(
+pub(crate) async fn until<R: Ready>(
     drill: &str,
     what: &str,
     ms: u64,
@@ -1669,7 +1669,7 @@ async fn until<R: Ready>(
 /// [`until`] asking every `every` ms, which a wait timing a paint or a race shortens, and with
 /// [`First::Sleep`] only once the first interval has passed, for what holds until the change it
 /// waits on has begun.
-async fn until_every<R: Ready>(
+pub(crate) async fn until_every<R: Ready>(
     drill: &str,
     what: &str,
     ms: u64,
@@ -1695,13 +1695,13 @@ async fn until_every<R: Ready>(
 
 /// Whether [`until_every`] asks before its first interval or after it.
 #[derive(Clone, Copy, PartialEq)]
-enum First {
+pub(crate) enum First {
     Look,
     Sleep,
 }
 
 /// What [`until`] waits on: an `Option` that turns `Some`, or a `bool` that turns true.
-trait Ready {
+pub(crate) trait Ready {
     type Found;
     fn found(self) -> Option<Self::Found>;
 }
@@ -1718,6 +1718,35 @@ impl<T> Ready for Option<T> {
     fn found(self) -> Option<T> {
         self
     }
+}
+
+/// The text tab `rel` opens in, once it is open, for up to `ms` ([`until`]).
+pub(crate) async fn opened_tab(app: &Rc<App>, drill: &str, rel: &str, ms: u64) -> Option<Rc<Tab>> {
+    app.open_path(rel);
+    until(drill, &format!("tab {rel}"), ms, || app.tab_for(rel)).await
+}
+
+/// [`until`] for a drill with kernels running: past `ms`, say what the toasts said and quit, the
+/// kernels stopped first, as a quit drops no vault and so stops nothing else.
+pub(crate) async fn until_or_stop_kernels<T>(
+    app: &Rc<App>,
+    drill: &str,
+    what: &str,
+    ms: u64,
+    ready: impl Fn() -> Option<T>,
+) -> Option<T> {
+    let found = until(drill, what, ms, ready).await;
+    if found.is_none() {
+        for said in app.toasts.shown() {
+            println!("bench {drill} toast {said}");
+        }
+        for tab in app.notebooks() {
+            app.stop_kernel(&tab);
+        }
+        glib::timeout_future(Duration::from_millis(2500)).await;
+        bench_quit(app);
+    }
+    found
 }
 
 /// Until what `doc`'s server last published is about its text as it is

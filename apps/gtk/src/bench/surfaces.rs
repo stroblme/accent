@@ -150,15 +150,14 @@ fn notebook_json(wide: &str, code: &str) -> String {
 /// `rel` opened and laid out, as the text tab in front.
 async fn opened_tab(app: &Rc<App>, rel: &str) -> Option<Rc<Tab>> {
     app.open_path(rel);
-    for _ in 0..100 {
-        glib::timeout_future(Duration::from_millis(20)).await;
-        if let Some(tab) = app.active().filter(|tab| tab.rel() == rel) {
-            settle().await;
-            return Some(tab);
-        }
-    }
-    println!("bench surface no_tab {rel}");
-    None
+    let front = || app.active().filter(|tab| tab.rel() == rel);
+    let what = format!("tab {rel}");
+    let Some(tab) = until_every("surface", &what, 2000, 20, First::Sleep, front).await else {
+        println!("bench surface no_tab {rel}");
+        return None;
+    };
+    settle().await;
+    Some(tab)
 }
 
 /// Time for a frame and the lines' layout.

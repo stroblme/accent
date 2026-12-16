@@ -678,13 +678,8 @@ pub(super) fn links_read(app: &Rc<App>, note: &str, said: &Cell<usize>) -> Strin
 pub(super) async fn opened(app: &Rc<App>, rel: &str) -> Option<Rc<pdftab::PdfTab>> {
     online(app).await;
     app.open_path(rel);
-    for _ in 0..150 {
-        if let Some(pdf) = app.active_pdf().filter(|pdf| pdf.page_count() > 0) {
-            return Some(pdf);
-        }
-        glib::timeout_future(Duration::from_millis(100)).await;
-    }
-    None
+    let shown = || app.active_pdf().filter(|pdf| pdf.page_count() > 0);
+    until("pdf", &format!("pages {rel}"), 15_000, shown).await
 }
 
 /// Long enough for the tab's own save timer, and then for the upload a remote vault answers it

@@ -61,16 +61,14 @@ pub(super) fn bench_notebook(app: &Rc<App>, arg: &str) {
 
 /// Open `rel`, the time until its tab is there.
 async fn opened(app: &Rc<App>, rel: &str) -> Option<(Rc<NotebookTab>, f64)> {
-    let t = Instant::now();
+    let (t, what) = (Instant::now(), format!("tab {rel}"));
     app.open_path(rel);
-    for _ in 0..200 {
-        if let Some(tab) = app.doc_for(rel).and_then(|d| d.notebook().cloned()) {
-            return Some((tab, ms_since(t)));
-        }
-        glib::timeout_future(Duration::from_millis(5)).await;
-    }
-    println!("bench notebook no_tab {rel}");
-    None
+    let tab = || app.doc_for(rel).and_then(|d| d.notebook().cloned());
+    let Some(tab) = until_every("notebook", &what, 1000, 5, First::Look, tab).await else {
+        println!("bench notebook no_tab {rel}");
+        return None;
+    };
+    Some((tab, ms_since(t)))
 }
 
 async fn open_drill(app: &Rc<App>, rel: &str) {

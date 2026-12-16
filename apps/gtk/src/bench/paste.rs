@@ -21,7 +21,7 @@ pub(super) fn bench_paste(app: &Rc<App>) {
         let act = |action: &str| {
             let _ = WidgetExt::activate_action(&app.window, action, None);
         };
-        let Some(note) = opened(&app, "paste.md").await else {
+        let Some(note) = opened_tab(&app, "paste", "paste.md", 5000).await else {
             println!("bench paste no_tab paste.md");
             return bench_quit(&app);
         };
@@ -92,7 +92,7 @@ pub(super) fn bench_paste(app: &Rc<App>) {
 
         offer(&app, HTML, PLAIN, false);
         for rel in ["paste.org", "paste.py"] {
-            let Some(tab) = opened(&app, rel).await else {
+            let Some(tab) = opened_tab(&app, "paste", rel, 5000).await else {
                 println!("bench paste no_tab {rel}");
                 continue;
             };
@@ -292,7 +292,7 @@ async fn dropped(app: &Rc<App>) {
         ("drop.org", "html", Some(HTML), PLAIN, None),
         ("paste.py", "html", Some(HTML), PLAIN, None),
     ] {
-        let Some(tab) = opened(app, rel).await else {
+        let Some(tab) = opened_tab(app, "paste", rel, 5000).await else {
             println!("bench paste no_tab {rel}");
             continue;
         };
@@ -394,13 +394,4 @@ fn text(buffer: &impl IsA<gtk::TextBuffer>) -> String {
     buffer
         .text(&buffer.start_iter(), &buffer.end_iter(), true)
         .to_string()
-}
-
-/// The text tab of `rel` once it has opened, or `None` after five seconds.
-async fn opened(app: &Rc<App>, rel: &str) -> Option<Rc<Tab>> {
-    app.open_path(rel);
-    until("paste", rel, 5000, || {
-        app.open_tabs().into_iter().find(|t| t.rel() == rel)
-    })
-    .await
 }

@@ -56,7 +56,7 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
         }
         app.open_path(&rel);
         let opened = || app.doc_for(&rel).and_then(|d| d.notebook().cloned());
-        let Some(tab) = until(&app, "tab", opened).await else {
+        let Some(tab) = until_or_stop_kernels(&app, "nbdebug", "tab", WAIT, opened).await else {
             return;
         };
         let act = |action: &str| {
@@ -81,7 +81,10 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
             let shown = breakpoints::shown(&marks);
             shown.iter().any(|(_, c)| c == "logpoint").then_some(())
         };
-        if until(&app, "logpoint", logged).await.is_none() {
+        if until_or_stop_kernels(&app, "nbdebug", "logpoint", WAIT, logged)
+            .await
+            .is_none()
+        {
             return;
         }
         print_marks(&tab, "");
@@ -107,7 +110,10 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
         act("win.notebook-debug-cell");
         let ended = || (!app.debugger.running() && !tab.bench_busy()).then_some(());
         glib::timeout_future(Duration::from_millis(100)).await;
-        if until(&app, "defined", ended).await.is_none() {
+        if until_or_stop_kernels(&app, "nbdebug", "defined", WAIT, ended)
+            .await
+            .is_none()
+        {
             return;
         }
         println!("bench nbdebug_ms defined {:.0}", ms_since(t));
@@ -117,24 +123,32 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
         let t = Instant::now();
         tab.bench_select(1);
         act("win.debug-start");
-        let Some((number, line)) = until(&app, "stopped", || tab.bench_paused_at()).await else {
+        let Some((number, line)) =
+            until_or_stop_kernels(&app, "nbdebug", "stopped", WAIT, || tab.bench_paused_at()).await
+        else {
             return;
         };
         let state = shown(&app).4;
         let why = state.strip_prefix("Paused on ").unwrap_or(&state);
         println!("bench nbdebug stopped cell {number}:{line} {why}");
         println!("bench nbdebug_ms stopped {:.0}", ms_since(t));
-        let Some(top) = until(&app, "top", || shown(&app).1.first().cloned()).await else {
+        let Some(top) = until_or_stop_kernels(&app, "nbdebug", "top", WAIT, || {
+            shown(&app).1.first().cloned()
+        })
+        .await
+        else {
             return;
         };
         println!("bench nbdebug top {top}");
         let locals = || Some(shown(&app).2).filter(|values| !values.is_empty());
-        let Some(locals) = until(&app, "locals", locals).await else {
+        let Some(locals) = until_or_stop_kernels(&app, "nbdebug", "locals", WAIT, locals).await
+        else {
             return;
         };
         println!("bench nbdebug locals {}", locals.join(" "));
         let painted = || Some(app.debugger.inline_values()).filter(|lines| !lines.is_empty());
-        let Some(painted) = until(&app, "inline", painted).await else {
+        let Some(painted) = until_or_stop_kernels(&app, "nbdebug", "inline", WAIT, painted).await
+        else {
             return;
         };
         println!("bench nbdebug inline {}", painted.join(" | "));
@@ -158,7 +172,8 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
             app.console()
                 .and_then(|term| super::debug::answer(&super::debug::text(&term), "x * 2"))
         };
-        let Some(said) = until(&app, "repl", answered).await else {
+        let Some(said) = until_or_stop_kernels(&app, "nbdebug", "repl", WAIT, answered).await
+        else {
             for line in app
                 .console()
                 .map(|t| super::debug::text(&t))
@@ -172,7 +187,9 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
         println!("bench nbdebug repl {said}");
         act("win.debug-step-over");
         let stepped = || tab.bench_paused_at().filter(|at| *at != (number, line));
-        let Some((number, line)) = until(&app, "step", stepped).await else {
+        let Some((number, line)) =
+            until_or_stop_kernels(&app, "nbdebug", "step", WAIT, stepped).await
+        else {
             return;
         };
         println!("bench nbdebug step cell {number}:{line}");
@@ -184,12 +201,17 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
                 .any(|l| l.starts_with(&at))
                 .then_some(painted)
         };
-        let Some(painted) = until(&app, "inline step", painted).await else {
+        let Some(painted) =
+            until_or_stop_kernels(&app, "nbdebug", "inline step", WAIT, painted).await
+        else {
             return;
         };
         println!("bench nbdebug inline {}", painted.join(" | "));
         act("win.debug-continue");
-        if until(&app, "ended", ended).await.is_none() {
+        if until_or_stop_kernels(&app, "nbdebug", "ended", WAIT, ended)
+            .await
+            .is_none()
+        {
             return;
         }
         super::kernel::print_cell_as(&tab, 1, "nbdebug", "done ");
@@ -200,7 +222,7 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
             let line = text.lines().find(|l| l.starts_with("total is "))?;
             Some(line.trim_end().to_string())
         };
-        let Some(log) = until(&app, "log", log).await else {
+        let Some(log) = until_or_stop_kernels(&app, "nbdebug", "log", WAIT, log).await else {
             return;
         };
         println!("bench nbdebug log {log}");
@@ -216,25 +238,35 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
         // Debugged again on the same kernel.
         tab.bench_select(1);
         act("win.notebook-debug-cell");
-        let Some((number, line)) = until(&app, "again", || tab.bench_paused_at()).await else {
+        let Some((number, line)) =
+            until_or_stop_kernels(&app, "nbdebug", "again", WAIT, || tab.bench_paused_at()).await
+        else {
             return;
         };
         println!("bench nbdebug again stopped cell {number}:{line}");
         act("win.debug-continue");
-        if until(&app, "again ended", ended).await.is_none() {
+        if until_or_stop_kernels(&app, "nbdebug", "again ended", WAIT, ended)
+            .await
+            .is_none()
+        {
             return;
         }
 
         // Stop Debugging while paused interrupts the cell's run, and the kernel lives on.
         tab.bench_select(3);
         act("win.notebook-debug-cell");
-        let Some((number, line)) = until(&app, "slow", || tab.bench_paused_at()).await else {
+        let Some((number, line)) =
+            until_or_stop_kernels(&app, "nbdebug", "slow", WAIT, || tab.bench_paused_at()).await
+        else {
             return;
         };
         println!("bench nbdebug slow stopped cell {number}:{line}");
         let t = Instant::now();
         act("win.debug-stop");
-        if until(&app, "interrupted", ended).await.is_none() {
+        if until_or_stop_kernels(&app, "nbdebug", "interrupted", WAIT, ended)
+            .await
+            .is_none()
+        {
             return;
         }
         println!("bench nbdebug_ms interrupted {:.0}", ms_since(t));
@@ -250,7 +282,8 @@ pub(super) fn bench_notebook_debug(app: &Rc<App>, rel: &str) {
         app.close_page(&tab.page);
         app.open_path(&rel);
         let opened = || app.doc_for(&rel).and_then(|d| d.notebook().cloned());
-        let Some(tab) = until(&app, "reopened", opened).await else {
+        let Some(tab) = until_or_stop_kernels(&app, "nbdebug", "reopened", WAIT, opened).await
+        else {
             return;
         };
         print_marks(&tab, "reopened ");
@@ -275,22 +308,6 @@ fn print_marks(tab: &Rc<crate::notebook::NotebookTab>, said: &str) {
             println!("bench nbdebug {said}breakpoint cell {number}:{line} {category}");
         }
     }
-}
-
-/// `ready`'s answer once it has one, for [`WAIT`]; past that, the toasts, and quit.
-async fn until<T>(app: &Rc<App>, what: &str, ready: impl Fn() -> Option<T>) -> Option<T> {
-    let found = super::until("nbdebug", what, WAIT, ready).await;
-    if found.is_none() {
-        for said in app.toasts.shown() {
-            println!("bench nbdebug toast {said}");
-        }
-        for tab in app.notebooks() {
-            app.stop_kernel(&tab);
-        }
-        glib::timeout_future(Duration::from_millis(2500)).await;
-        bench_quit(app);
-    }
-    found
 }
 
 /// What the kernel's strip says and shows, or that it is put away.

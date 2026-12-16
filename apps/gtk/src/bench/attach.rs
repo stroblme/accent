@@ -20,7 +20,7 @@ pub(super) fn bench_attach(app: &Rc<App>, arg: &str) {
         code.to_string(),
     );
     glib::spawn_future_local(async move {
-        let Some(tab) = opened(&app, &note).await else {
+        let Some(tab) = opened_tab(&app, "attach", &note, 5000).await else {
             println!("bench attach no_tab {note}");
             return bench_quit(&app);
         };
@@ -83,7 +83,7 @@ pub(super) fn bench_attach(app: &Rc<App>, arg: &str) {
         }
 
         // A code tab keeps GTK's paste, which takes no image.
-        if let Some(code_tab) = opened(&app, &code).await {
+        if let Some(code_tab) = opened_tab(&app, "attach", &code, 5000).await {
             let chars = code_tab.buffer.char_count();
             let (beside, attached) = (
                 listed(&root.join(attachment::folder("", &code))),
@@ -107,18 +107,6 @@ pub(super) fn bench_attach(app: &Rc<App>, arg: &str) {
         glib::timeout_future(Duration::from_secs(5)).await;
         bench_quit(&app);
     });
-}
-
-/// The note's tab once it has opened, or `None` after five seconds.
-async fn opened(app: &Rc<App>, rel: &str) -> Option<Rc<Tab>> {
-    app.open_path(rel);
-    for _ in 0..50 {
-        if let Some(tab) = app.open_tabs().into_iter().find(|t| t.rel() == rel) {
-            return Some(tab);
-        }
-        glib::timeout_future(Duration::from_millis(100)).await;
-    }
-    None
 }
 
 /// Inject an external file through the view's drop target because Xvfb cannot

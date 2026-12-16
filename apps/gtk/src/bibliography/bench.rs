@@ -1,5 +1,6 @@
 //! Exercise the real bibliography surfaces and save path in a scratch vault.
 use super::*;
+use crate::bench::opened_tab;
 use accent_core::bib::Attachment;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
@@ -16,12 +17,8 @@ pub fn run(app: &Rc<App>) {
     );
     let app = app.clone();
     glib::spawn_future_local(async move {
-        for _ in 0..600 {
-            if app.reconciled.get() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(100)).await;
-        }
+        let reconciled = || app.reconciled.get();
+        crate::bench::until("bibliography", "reconciled", 60_000, reconciled).await;
         if let Some(rel) = std::env::var("ACCENT_BENCH_BIBLIOGRAPHY")
             .ok()
             .and_then(|v| v.strip_prefix("time:").map(str::to_string))
@@ -49,8 +46,9 @@ pub fn run(app: &Rc<App>) {
             )
             .unwrap();
         app.show_pane("files");
-        app.open_path("library/a-long-bibliography-filename-that-must-fit-the-sidebar-without-widening-it-references.bib");
-        let tab = wait_tab(&app, "library/a-long-bibliography-filename-that-must-fit-the-sidebar-without-widening-it-references.bib").await;
+        let tab = opened_tab(&app, "bibliography", "library/a-long-bibliography-filename-that-must-fit-the-sidebar-without-widening-it-references.bib", 15_000)
+            .await
+            .expect("bibliography did not open");
         assert!(
             app.sidebar.get().unwrap().is_showing("files"),
             "opening a bibliography must not switch sidebar panes"
@@ -340,28 +338,26 @@ pub fn run(app: &Rc<App>) {
             .unwrap()
             .set_text(&url);
         confirm(&page());
-        until(|| page().property::<String>("title") == "Review Reference").await;
+        until("review page", || {
+            page().property::<String>("title") == "Review Reference"
+        })
+        .await;
         confirm(&page());
-        let mut attached = None;
-        for _ in 0..100 {
+        let attached = crate::bench::until("bibliography", "attachment", 5000, || {
             let bib = Library::parse(&tab.text()).unwrap();
-            attached = bib
-                .entries
+            bib.entries
                 .iter()
                 .find(|e| bib.value(e, "title") == "Automatic Download")
                 .and_then(|e| Attachment::parse(&bib.value(e, "file")).ok())
-                .and_then(|files| files.into_iter().next());
-            if attached.is_some() {
-                break;
-            }
-            glib::timeout_future(Duration::from_millis(50)).await;
-        }
+                .and_then(|files| files.into_iter().next())
+        })
+        .await;
         let pdf = bib::attachment_path(&tab.rel(), &attached.expect("PDF attached").path).unwrap();
         assert!(vault.read(&pdf).unwrap().0.starts_with("%PDF-"));
-        until(|| app.window.visible_dialog().is_none()).await;
+        until("dialog closed", || app.window.visible_dialog().is_none()).await;
         let toasted = |said: &str| app.toasts.shown().iter().any(|t| t == said);
         let name = accent_core::path::basename(&pdf);
-        until(|| toasted(&format!("Downloaded {name}"))).await;
+        until("downloaded", || toasted(&format!("Downloaded {name}"))).await;
         assert!(app.doc_for(&pdf).is_none(), "nothing opens unasked");
         // Download PDF… counts its bytes on the status bar, whose Stop ends it with nothing kept.
         let bib = Library::parse(&tab.text()).unwrap();
@@ -384,21 +380,25 @@ pub fn run(app: &Rc<App>) {
             .unwrap()
             .emit_clicked();
         let line = format!("Downloading {key}.pdf… 0.0/1.0 MB");
-        until(|| app.statusbar.progress_text() == line).await;
+        until("progress", || app.statusbar.progress_text() == line).await;
         assert!(app.statusbar.transfer_stop().is_visible());
         app.statusbar.transfer_stop().emit_clicked();
-        until(|| toasted("Download stopped (reference kept)")).await;
+        until("download stopped", || {
+            toasted("Download stopped (reference kept)")
+        })
+        .await;
         let bib = Library::parse(&tab.text()).unwrap();
         assert!(bib.value(&bib.entries[bare], "file").is_empty());
         // The pane reads its file again for a change made elsewhere to it, and for no other file.
         panel.select("project/references.bib");
         vault.write_file("note.md", b"# Note\n").unwrap();
-        app.open_path("note.md");
-        let note = wait_tab(&app, "note.md").await;
+        let note = opened_tab(&app, "bibliography", "note.md", 15_000)
+            .await
+            .expect("bibliography did not open");
         glib::timeout_future(Duration::from_millis(500)).await;
         let reads = READS.load(Relaxed);
         std::fs::write(app.root().join("note.md"), "# Note\n\nEdited elsewhere.\n").unwrap();
-        until(|| note.text().contains("Edited elsewhere")).await;
+        until("note reread", || note.text().contains("Edited elsewhere")).await;
         glib::timeout_future(Duration::from_millis(300)).await;
         assert_eq!(
             READS.load(Relaxed),
@@ -409,7 +409,7 @@ pub fn run(app: &Rc<App>) {
         let mut text = std::fs::read_to_string(&path).unwrap();
         text.push_str("@misc{elsewhere,title={Edited Elsewhere}}\n");
         std::fs::write(&path, text).unwrap();
-        until(|| {
+        until("library reread", || {
             (panel.entries.library.borrow().as_ref())
                 .is_some_and(|b| b.source.contains("Edited Elsewhere"))
         })
@@ -419,14 +419,14 @@ pub fn run(app: &Rc<App>) {
         let listed = |rel: &str| panel.paths().iter().any(|p| p == rel);
         let made = app.root().join("project/made.bib");
         std::fs::write(&made, "@misc{made,title={Made Elsewhere}}\n").unwrap();
-        until(|| listed("project/made.bib")).await;
+        until("made listed", || listed("project/made.bib")).await;
         std::fs::remove_file(&made).unwrap();
-        until(|| !listed("project/made.bib")).await;
+        until("made gone", || !listed("project/made.bib")).await;
         std::fs::create_dir(app.root().join("refs")).unwrap();
         std::fs::write(app.root().join("refs/one.bib"), "@misc{one,title={One}}\n").unwrap();
-        until(|| listed("refs/one.bib")).await;
+        until("one listed", || listed("refs/one.bib")).await;
         std::fs::rename(app.root().join("refs"), app.root().with_file_name("refs")).unwrap();
-        until(|| !listed("refs/one.bib")).await;
+        until("one gone", || !listed("refs/one.bib")).await;
         println!(
             "bench bibliography row_delete=true source_only=true source_preserved=true undo=true sidebar_unchanged=true copy=true move=true stale_review_refused=true chooser_search=true row_actions=true download_on_add=true own_events=true outside_files=true"
         );
@@ -460,24 +460,9 @@ fn serve(body: &'static str, stall: bool) -> String {
     url
 }
 
-async fn wait_tab(app: &App, path: &str) -> Rc<Tab> {
-    for _ in 0..300 {
-        if let Some(tab) = app.tab_for(path) {
-            return tab;
-        }
-        glib::timeout_future(Duration::from_millis(50)).await;
-    }
-    panic!("bibliography did not open")
-}
-/// Wait up to five seconds for `done`.
-async fn until(done: impl Fn() -> bool) {
-    for _ in 0..100 {
-        if done() {
-            return;
-        }
-        glib::timeout_future(Duration::from_millis(50)).await;
-    }
-    panic!("timed out")
+/// Wait up to five seconds for `done` ([`crate::bench::until`]), and fail loudly past them.
+async fn until(what: &str, done: impl Fn() -> bool) {
+    (crate::bench::until("bibliography", what, 5000, done).await).expect("timed out");
 }
 
 /// `time:<rel>`: what a real change of the bibliography `rel` costs the main loop with the pane
@@ -487,8 +472,9 @@ async fn time(app: &Rc<App>, rel: &str) {
     // The drill runs the search itself, rather than the entry a delay later.
     panel.entries.search.set_search_delay(u32::MAX);
     app.show_pane("files");
-    app.open_path(rel);
-    let tab = wait_tab(app, rel).await;
+    let tab = opened_tab(app, "bibliography", rel, 15_000)
+        .await
+        .expect("bibliography did not open");
     glib::timeout_future(Duration::from_millis(500)).await;
     for (round, pane) in ["files", "bibliography", "files"].into_iter().enumerate() {
         app.show_pane(pane);
@@ -521,7 +507,7 @@ async fn measure(what: &str, change: impl FnOnce()) {
     let idle = Rc::new(Cell::new(None));
     let done = idle.clone();
     glib::idle_add_local_once(move || done.set(Some(start.elapsed())));
-    until(|| idle.get().is_some()).await;
+    until("idle", || idle.get().is_some()).await;
     println!(
         "bench bibliography time {what} setups={} binds={} ran_ms={} idle_ms={}",
         SETUPS.load(Relaxed) - setups,

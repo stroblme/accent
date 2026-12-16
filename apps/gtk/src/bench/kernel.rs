@@ -79,7 +79,10 @@ pub(super) fn bench_kernel(app: &Rc<App>, rel: &str) {
         if let Some(remote) = app.vault().and_then(|v| v.remote()).cloned() {
             let connected = || remote.state() == accent_api::remote::State::Connected;
             let linked = || (app.reconciled.get() && connected()).then_some(());
-            if until(&app, "link", linked).await.is_none() {
+            if until_or_stop_kernels(&app, "kernel", "link", WAIT, linked)
+                .await
+                .is_none()
+            {
                 return;
             }
         }
@@ -96,7 +99,7 @@ pub(super) fn bench_kernel(app: &Rc<App>, rel: &str) {
         }
         app.open_path(&rel);
         let opened = || app.doc_for(&rel).and_then(|d| d.notebook().cloned());
-        let Some(tab) = until(&app, "tab", opened).await else {
+        let Some(tab) = until_or_stop_kernels(&app, "kernel", "tab", WAIT, opened).await else {
             return;
         };
         let act = |action: &str| {
@@ -260,7 +263,10 @@ pub(super) fn bench_kernel(app: &Rc<App>, rel: &str) {
 
         act("win.save");
         let clean = || (!tab.save.modified.get()).then_some(());
-        if until(&app, "save", clean).await.is_none() {
+        if until_or_stop_kernels(&app, "kernel", "save", WAIT, clean)
+            .await
+            .is_none()
+        {
             return;
         }
         let read = crate::work::off_thread("kernel drill", {
@@ -278,7 +284,10 @@ pub(super) fn bench_kernel(app: &Rc<App>, rel: &str) {
         app.close_page(&tab.page);
         drop(tab);
         let gone = || (remote || kernel_gone()).then_some(());
-        if until(&app, "kernel gone", gone).await.is_none() {
+        if until_or_stop_kernels(&app, "kernel", "kernel gone", WAIT, gone)
+            .await
+            .is_none()
+        {
             return;
         }
         match remote {
@@ -321,7 +330,7 @@ fn bench_kernel_stuck(app: &Rc<App>, rel: &str) {
         }
         app.open_path(&rel);
         let opened = || app.doc_for(&rel).and_then(|d| d.notebook().cloned());
-        let Some(tab) = until(&app, "tab", opened).await else {
+        let Some(tab) = until_or_stop_kernels(&app, "kernel", "tab", WAIT, opened).await else {
             return;
         };
         let act = |action: &str| {
@@ -356,7 +365,10 @@ fn bench_kernel_stuck(app: &Rc<App>, rel: &str) {
             tab.bench_cell(1)
                 .filter(|(_, outputs, _)| !outputs.is_empty())
         };
-        if until(&app, "before", before).await.is_none() {
+        if until_or_stop_kernels(&app, "kernel", "before", WAIT, before)
+            .await
+            .is_none()
+        {
             return;
         }
         act("win.notebook-interrupt");
@@ -388,9 +400,11 @@ fn bench_kernel_stuck(app: &Rc<App>, rel: &str) {
         }
         print(2, "restarted");
         app.stop_kernel(&tab);
-        if until(&app, "kernel gone", || kernel_gone().then_some(()))
-            .await
-            .is_some()
+        if until_or_stop_kernels(&app, "kernel", "kernel gone", WAIT, || {
+            kernel_gone().then_some(())
+        })
+        .await
+        .is_some()
         {
             bench_quit(&app);
         }
@@ -493,10 +507,12 @@ fn bench_kernelspec(app: &Rc<App>, rel: &str) {
 
         app.open_path(&rel);
         let opened = || app.doc_for(&rel).and_then(|d| d.notebook().cloned());
-        let Some(tab) = until(&app, "tab", opened).await else {
+        let Some(tab) = until_or_stop_kernels(&app, "kernel", "tab", WAIT, opened).await else {
             return;
         };
-        let Some(named) = until(&app, "face", || face("Fake Lang")).await else {
+        let Some(named) =
+            until_or_stop_kernels(&app, "kernel", "face", WAIT, || face("Fake Lang")).await
+        else {
             return;
         };
         let (sent, listed) = futures_channel::oneshot::channel();
@@ -536,7 +552,10 @@ fn bench_kernelspec(app: &Rc<App>, rel: &str) {
         print_cell(&tab, 1, "spec interrupted ");
 
         app.pick_kernel("fakelang2".to_string());
-        let Some(named) = until(&app, "picked face", || face("Fake Lang 2")).await else {
+        let Some(named) =
+            until_or_stop_kernels(&app, "kernel", "picked face", WAIT, || face("Fake Lang 2"))
+                .await
+        else {
             return;
         };
         let kept = app.current_session().kernels.get(&rel).cloned();
@@ -554,10 +573,15 @@ fn bench_kernelspec(app: &Rc<App>, rel: &str) {
 
         app.open_path(&missing);
         let opened = || app.doc_for(&missing).and_then(|d| d.notebook().cloned());
-        let Some(other) = until(&app, "missing tab", opened).await else {
+        let Some(other) = until_or_stop_kernels(&app, "kernel", "missing tab", WAIT, opened).await
+        else {
             return;
         };
-        let Some(named) = until(&app, "missing face", || face("No nolang kernel")).await else {
+        let Some(named) = until_or_stop_kernels(&app, "kernel", "missing face", WAIT, || {
+            face("No nolang kernel")
+        })
+        .await
+        else {
             return;
         };
         other.bench_select(0);
@@ -571,7 +595,8 @@ fn bench_kernelspec(app: &Rc<App>, rel: &str) {
                 .rfind(|t| t.contains(" kernel"));
             said.filter(|_| !other.kernel_runs())
         };
-        let Some(said) = until(&app, "refusal", refused).await else {
+        let Some(said) = until_or_stop_kernels(&app, "kernel", "refusal", WAIT, refused).await
+        else {
             return;
         };
         println!("bench kernel spec missing {named} toast {said:?}");
@@ -599,7 +624,10 @@ async fn flood(app: &Rc<App>, tab: &Rc<NotebookTab>, n: usize) -> bool {
         Some(Output::Stream { text, .. }) => Some(text.clone()),
         _ => None,
     };
-    if until(app, "flood", text).await.is_none() {
+    if until_or_stop_kernels(app, "kernel", "flood", WAIT, text)
+        .await
+        .is_none()
+    {
         return false;
     }
     glib::timeout_future(Duration::from_secs(2)).await;
@@ -640,7 +668,7 @@ async fn long_print(app: &Rc<App>, tab: &Rc<NotebookTab>, n: usize) -> bool {
     let (cpu, _) = super::native::schedstat();
     let _ = WidgetExt::activate_action(&app.window, "win.notebook-run-cell", None);
     let shown = || tab.bench_output_widget(n, 0);
-    let Some(view) = until(app, "long print", shown).await else {
+    let Some(view) = until_or_stop_kernels(app, "kernel", "long print", WAIT, shown).await else {
         return false;
     };
     painted(app).await;
@@ -708,7 +736,10 @@ async fn show_all(app: &Rc<App>, tab: &NotebookTab, n: usize) {
         tag.is_some_and(|tag| at.has_tag(&tag) || at.forward_to_tag_toggle(Some(&tag)))
     };
     let whole = || view.as_ref().is_none_or(|v| !hides(v)).then_some(());
-    if until(app, "show all", whole).await.is_none() {
+    if until_or_stop_kernels(app, "kernel", "show all", WAIT, whole)
+        .await
+        .is_none()
+    {
         return;
     }
     // Laid out to its end, which a text view does in an idle of its own.
@@ -755,14 +786,18 @@ pub(super) async fn painted(app: &Rc<App>) {
 pub(super) async fn done(app: &Rc<App>, tab: &NotebookTab, what: &str) -> bool {
     // A turn first, so a run just asked for is counted.
     glib::timeout_future(Duration::from_millis(50)).await;
-    until(app, what, || (!tab.bench_busy()).then_some(()))
-        .await
-        .is_some()
+    until_or_stop_kernels(app, "kernel", what, WAIT, || {
+        (!tab.bench_busy()).then_some(())
+    })
+    .await
+    .is_some()
 }
 
 /// Answer `input()` with `value` once it asks, printing what it asked when `say`.
 async fn answer(app: &Rc<App>, tab: &NotebookTab, value: &str, say: bool) -> bool {
-    let Some((prompt, password, entry)) = until(app, "input", || tab.bench_asking()).await else {
+    let Some((prompt, password, entry)) =
+        until_or_stop_kernels(app, "kernel", "input", WAIT, || tab.bench_asking()).await
+    else {
         return false;
     };
     if say {
@@ -785,7 +820,10 @@ async fn interrupt(app: &Rc<App>, tab: &NotebookTab, n: usize, say: bool) -> boo
         let others_done = (0..n).all(|m| tab.bench_cell(m).is_some_and(|(c, ..)| c != "[*]"));
         (busy && others_done).then_some(())
     };
-    if until(app, "running", running).await.is_none() {
+    if until_or_stop_kernels(app, "kernel", "running", WAIT, running)
+        .await
+        .is_none()
+    {
         return false;
     }
     glib::timeout_future(Duration::from_millis(1500)).await;
@@ -902,7 +940,7 @@ async fn copy_output(app: &Rc<App>, tab: &NotebookTab, n: usize, i: usize, what:
         (picked && (formats.contains_type(texture) || formats.contains_type(String::static_type())))
             .then_some(())
     };
-    let held = match until(app, "clipboard", has).await {
+    let held = match until_or_stop_kernels(app, "kernel", "clipboard", WAIT, has).await {
         None => return,
         Some(()) if clipboard.formats().contains_type(texture) => {
             match clipboard.read_texture_future().await {
@@ -1010,21 +1048,4 @@ fn kernel_gone() -> bool {
             .is_ok_and(|cmdline| String::from_utf8_lossy(&cmdline).contains(&prefix))
     });
     !folder_left && !process_left
-}
-
-/// `ready`'s answer once it has one, for [`WAIT`] ([`super::until`]); past that, say what the
-/// toasts said and quit, the kernels stopped first: a quit drops no vault, so nothing else would.
-async fn until<T>(app: &Rc<App>, what: &str, ready: impl Fn() -> Option<T>) -> Option<T> {
-    let found = super::until("kernel", what, WAIT, ready).await;
-    if found.is_none() {
-        for said in app.toasts.shown() {
-            println!("bench kernel toast {said}");
-        }
-        for tab in app.notebooks() {
-            app.stop_kernel(&tab);
-        }
-        glib::timeout_future(Duration::from_millis(2500)).await;
-        bench_quit(app);
-    }
-    found
 }
