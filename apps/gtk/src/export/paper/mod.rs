@@ -14,6 +14,7 @@ mod typeset;
 
 use super::{Job, Paper, dest_name, html::written, page_setup};
 use crate::App;
+use crate::diagram::render::{bytes_of, say};
 use crate::preview::{Kind, Preview, Room, Wiring};
 use crate::work::Slices;
 use accent_core::note::Syntax;
@@ -513,21 +514,6 @@ fn hex(rgba: &gdk::RGBA) -> String {
         byte(rgba.green()),
         byte(rgba.blue())
     )
-}
-
-fn say(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
-
-/// What a stream surface wrote into its `Vec`.
-fn bytes_of(
-    finished: Result<Box<dyn std::any::Any>, cairo::StreamWithError>,
-) -> Result<Vec<u8>, String> {
-    let stream = finished.map_err(|e| e.error.to_string())?;
-    stream
-        .downcast::<Vec<u8>>()
-        .map(|bytes| *bytes)
-        .map_err(|_| "the surface wrote nowhere".to_string())
 }
 
 #[cfg(test)]

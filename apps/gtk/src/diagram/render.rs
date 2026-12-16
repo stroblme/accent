@@ -348,12 +348,13 @@ pub fn export_name(key: &str, page: Option<&str>, extension: &str) -> String {
     }
 }
 
-fn say(e: impl std::fmt::Display) -> String {
+/// Error `e` as the text an export says it failed with.
+pub(crate) fn say(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
 /// What a stream surface wrote into its `Vec`.
-fn bytes_of(
+pub(crate) fn bytes_of(
     finished: Result<Box<dyn std::any::Any>, cairo::StreamWithError>,
 ) -> Result<Vec<u8>, String> {
     let stream = finished.map_err(|e| e.error.to_string())?;

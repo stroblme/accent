@@ -19,7 +19,7 @@ use super::Export;
 use super::html::{Csp, Paper, page_of};
 use crate::assets::Resolve;
 use crate::diagram::files::Files;
-use crate::diagram::render::{self, Area, Pictures};
+use crate::diagram::render::{self, Area, Pictures, say};
 use crate::preview::Wiring;
 use crate::work::Slices;
 
@@ -328,10 +328,6 @@ fn wiring(resolve: Arc<Resolve>) -> Wiring {
         on_invert: nowhere(),
         search: Arc::new(|_: &str, _| None),
     }
-}
-
-fn say(e: impl std::fmt::Display) -> String {
-    e.to_string()
 }
 
 #[cfg(test)]
