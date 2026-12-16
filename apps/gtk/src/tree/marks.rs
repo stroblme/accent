@@ -10,11 +10,25 @@ use std::collections::BTreeMap;
 /// removes nested entries. This keeps large collapsed-folder selections compact.
 pub(super) type Marks = BTreeMap<String, bool>;
 
+/// What is marked and where a Shift range starts, shared by the tree, its factory and its click
+/// and motion controllers: a cell each, so a borrow of one never holds up another.
+#[derive(Default)]
+pub(super) struct Marking {
+    /// Sorted marked rows used by context menus and toasts.
+    pub(super) marked: RefCell<Marks>,
+    /// Shift range anchor, temporarily marked while Shift hovers an otherwise
+    /// unmarked list ([`track_shift`]).
+    pub(super) start: RefCell<Option<String>>,
+    /// Where a Shift+click's range starts: the last row clicked without Shift.
+    anchor: RefCell<Option<String>>,
+}
+
 impl Tree {
     /// Return sorted topmost marked rows with directory flags; marked
     /// folders represent their descendants.
     pub fn marked(&self) -> Vec<(String, bool)> {
-        self.marked
+        self.marking
+            .marked
             .borrow()
             .iter()
             .map(|(rel, is_dir)| (rel.clone(), *is_dir))
@@ -32,7 +46,8 @@ impl Tree {
                 .find(|row| row.rel == rel)
                 .map(|row| row.dependency)
         };
-        self.marked
+        self.marking
+            .marked
             .borrow()
             .iter()
             .any(|(rel, is_dir)| *is_dir && dependency(rel) == Some(true))
@@ -40,7 +55,7 @@ impl Tree {
 
     /// Whether `rel` is drawn marked: marked itself, or inside a marked folder.
     pub fn is_marked(&self, rel: &str) -> bool {
-        is_marked(&self.marked.borrow(), rel)
+        is_marked(&self.marking.marked.borrow(), rel)
     }
 
     /// What a Ctrl+click on the row `rel` does: mark it, or take the mark off it again.
@@ -49,7 +64,7 @@ impl Tree {
         let Some(row) = find_row(&self.model, rel).and_then(|row| markable(&row)) else {
             return;
         };
-        let mut marked = self.marked.borrow_mut();
+        let mut marked = self.marking.marked.borrow_mut();
         toggle(&mut marked, &row, &self.cache);
         redraw_marks(&self.view, &marked, None);
     }
@@ -58,7 +73,7 @@ impl Tree {
     /// adding with Ctrl (`add`). `from` is the last non-Shift click.
     #[cfg(feature = "bench")]
     pub fn mark_range(&self, from: &str, to: &str, add: bool) {
-        let mut marked = self.marked.borrow_mut();
+        let mut marked = self.marking.marked.borrow_mut();
         mark_range(&mut marked, &self.model, from, to, add);
         redraw_marks(&self.view, &marked, None);
     }
@@ -66,7 +81,7 @@ impl Tree {
     /// Clear marks and report whether any existed, allowing Escape to
     /// fall through when the tree has no selection to dismiss.
     pub fn clear_marks(&self) -> bool {
-        let mut marked = self.marked.borrow_mut();
+        let mut marked = self.marking.marked.borrow_mut();
         if marked.is_empty() {
             return false;
         }
@@ -78,8 +93,8 @@ impl Tree {
     /// Take down the start of a range drawn while Shift was held over the list, the key having
     /// been let go or the window left.
     pub fn hide_start(&self) {
-        if self.start.borrow_mut().take().is_some() {
-            redraw_marks(&self.view, &self.marked.borrow(), None);
+        if self.marking.start.borrow_mut().take().is_some() {
+            redraw_marks(&self.view, &self.marking.marked.borrow(), None);
         }
     }
 }
@@ -102,9 +117,6 @@ fn markable(row: &gtk::TreeListRow) -> Option<Row> {
     }
     Some(found)
 }
-
-/// See [`Tree::start`].
-pub(super) type Start = Rc<RefCell<Option<String>>>;
 
 /// Shift anchor: last non-Shift clicked row still listed, otherwise the
 /// open-file row, either standing for its dependency tree's top folder ([`markable`]).
@@ -225,23 +237,19 @@ pub(super) fn redraw_marks(view: &gtk::ListView, marked: &Marks, start: Option<&
 pub(super) fn marking(
     model: &gtk::TreeListModel,
     cache: &Rc<RefCell<HashMap<String, gio::ListStore>>>,
-    marked: &Rc<RefCell<Marks>>,
-    start: &Start,
-    anchor: &Rc<RefCell<Option<String>>>,
+    marking: &Rc<Marking>,
     active: &Rc<RefCell<Option<String>>>,
     on_activate: &Rc<impl Fn(char, &str, bool) + 'static>,
 ) -> gtk::GestureClick {
-    let marking = gtk::GestureClick::builder()
+    let click = gtk::GestureClick::builder()
         .button(gdk::BUTTON_PRIMARY)
         .propagation_phase(gtk::PropagationPhase::Capture)
         .build();
     // The row a plain press landed on, which its release opens.
     let pressed: Rc<RefCell<Option<String>>> = Rc::default();
-    marking.connect_pressed({
-        let (marked, start, anchor, active, cache, model, on_activate, pressed) = (
-            marked.clone(),
-            start.clone(),
-            anchor.clone(),
+    click.connect_pressed({
+        let (marking, active, cache, model, on_activate, pressed) = (
+            marking.clone(),
             active.clone(),
             cache.clone(),
             model.clone(),
@@ -249,6 +257,11 @@ pub(super) fn marking(
             pressed.clone(),
         );
         move |gesture, presses, x, y| {
+            let Marking {
+                marked,
+                start,
+                anchor,
+            } = &*marking;
             let Some(view) = gesture.widget().and_downcast::<gtk::ListView>() else {
                 return;
             };
@@ -310,8 +323,8 @@ pub(super) fn marking(
             redraw_marks(&view, &marks, None);
         }
     });
-    marking.connect_released({
-        let (marked, model, on_activate) = (marked.clone(), model.clone(), on_activate.clone());
+    click.connect_released({
+        let (marking, model, on_activate) = (marking.clone(), model.clone(), on_activate.clone());
         move |gesture, presses, x, y| {
             let Some(rel) = pressed.take().filter(|_| presses == 1) else {
                 return;
@@ -323,7 +336,7 @@ pub(super) fn marking(
                 && let Some(row) = find_row(&model, &rel)
             {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
-                open_row(&view, &marked, &*on_activate, &row);
+                open_row(&view, &marking.marked, &*on_activate, &row);
                 // The row clicked is what the keys act on next, a folder's too as in VS Code
                 // (user decision 2026-10-29), until the tab in front changes; a file already in
                 // front opens no tab that would select it.
@@ -331,16 +344,14 @@ pub(super) fn marking(
             }
         }
     });
-    marking
+    click
 }
 
 /// Show the Shift range anchor while Shift is held over the list.
 pub(super) fn track_shift(
     view: &gtk::ListView,
     model: &gtk::TreeListModel,
-    marked: &Rc<RefCell<Marks>>,
-    start: &Start,
-    anchor: &Rc<RefCell<Option<String>>>,
+    marking: &Rc<Marking>,
     active: &Rc<RefCell<Option<String>>>,
 ) {
     // Holding Shift over the list draws the row a Shift+click would range from marked, while
@@ -349,14 +360,13 @@ pub(super) fn track_shift(
     // pointer resting on the list lights nothing; `Tree::hide_start` takes it down when the key
     // is let go.
     let show_start = {
-        let (marked, start, anchor, active, model) = (
-            marked.clone(),
-            start.clone(),
-            anchor.clone(),
-            active.clone(),
-            model.clone(),
-        );
+        let (marking, active, model) = (marking.clone(), active.clone(), model.clone());
         move |motion: &gtk::EventControllerMotion, held: bool| {
+            let Marking {
+                marked,
+                start,
+                anchor,
+            } = &*marking;
             let Some(view) = motion.widget().and_downcast::<gtk::ListView>() else {
                 return;
             };

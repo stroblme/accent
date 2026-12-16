@@ -26,7 +26,7 @@ pub use drag::dropped_paths;
 use drag::{Append, Carry, Import, Move, files_content, import_target, move_content, move_target};
 use listing::{Asked, Shape, Shaped, Watches, children_model, fill, watch_unindexed};
 pub use listing::{changed_span, decode, dot_named};
-use marks::{Marks, Start, is_marked, marking, redraw_marks, track_shift};
+use marks::{Marking, Marks, is_marked, redraw_marks, track_shift};
 pub use outside::HEADER;
 
 /// CSS class for Ctrl-click marked rows (`build::install_chrome_css`).
@@ -119,12 +119,9 @@ pub struct Tree {
     changed: Rc<RefCell<HashMap<String, Change>>>,
     /// The rows a Cut is waiting to move, shared with the factory the same way.
     cut: Rc<RefCell<HashSet<String>>>,
-    /// Sorted marked rows used by context menus and toasts. Share with the
-    /// factory so recycled rows restore marks, as with [`cut`](Self::cut).
-    marked: Rc<RefCell<Marks>>,
-    /// Shift range anchor, temporarily marked while Shift hovers an otherwise
-    /// unmarked list ([`track_shift`]).
-    start: Start,
+    /// What Ctrl+click and Shift+click marked. Shared with the factory so recycled rows restore
+    /// marks, as with [`cut`](Self::cut).
+    marking: Rc<Marking>,
     /// The open file's row, which the selection follows (`set_active`).
     active: Rc<RefCell<Option<String>>>,
     /// Context-menu target, holding the selection while its menu is open ([`pin`](Self::pin)).
@@ -900,8 +897,7 @@ pub fn build(
     let ignored: Rc<RefCell<Ignored>> = Rc::new(RefCell::new(Ignored::default()));
     let changed: Rc<RefCell<HashMap<String, Change>>> = Rc::default();
     let cut: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
-    let marked: Rc<RefCell<Marks>> = Rc::new(RefCell::new(Marks::new()));
-    let start = Start::default();
+    let marking: Rc<Marking> = Rc::default();
     let watches = Watches::default();
     let outside = outside::Outside::new(&vault);
     // The vault's rows, then the heading and the folders outside it, in one list, so the arrow
@@ -936,10 +932,10 @@ pub fn build(
     let bind_ignored = ignored.clone();
     let bind_changed = changed.clone();
     let bind_cut = cut.clone();
-    let (bind_marked, bind_start) = (marked.clone(), start.clone());
+    let bind_marking = marking.clone();
     let revealed: Rc<RefCell<Option<String>>> = Rc::default();
     let bind_revealed = revealed.clone();
-    let drag_marked = marked.clone();
+    let drag_marking = marking.clone();
     let row_moves = moves.clone();
     let row_imports = imports.clone();
     let row_appends = appends.clone();
@@ -994,7 +990,7 @@ pub fn build(
                 &relist,
                 &row_opened,
                 &root_label,
-                &drag_marked,
+                &drag_marking,
                 &dragging,
                 local.as_ref(),
                 &row_moves,
@@ -1011,8 +1007,7 @@ pub fn build(
                 &bind_ignored,
                 &bind_changed,
                 &bind_cut,
-                &bind_marked,
-                &bind_start,
+                &bind_marking,
                 &bind_revealed,
             )
         },
@@ -1025,22 +1020,18 @@ pub fn build(
     crate::widgets::set_model(&view, &selection);
     view.add_css_class("navigation-sidebar");
     view.add_css_class("file-tree");
-    // Where a Shift+click's range starts: the last row clicked without Shift.
-    let anchor = Rc::new(RefCell::new(None::<String>));
     let active = Rc::new(RefCell::new(None::<String>));
     let on_activate = Rc::new(on_activate);
-    view.add_controller(marking(
+    view.add_controller(marks::marking(
         &model,
         &cache,
-        &marked,
-        &start,
-        &anchor,
+        &marking,
         &active,
         &on_activate,
     ));
-    click_opens(&view, &marked, on_activate);
+    click_opens(&view, &marking, on_activate);
     let pinned = Rc::new(RefCell::new(None::<String>));
-    track_shift(&view, &model, &marked, &start, &anchor, &active);
+    track_shift(&view, &model, &marking, &active);
     outside::step_over_heading(&view, &model);
     keep_selected(&view, &model, &active, &pinned);
     // The blank area below the last row is the vault root, the same place a right-click there
@@ -1100,8 +1091,7 @@ pub fn build(
         ignored,
         changed,
         cut,
-        marked,
-        start,
+        marking,
         active,
         pinned,
         unpinned: RefCell::default(),
@@ -1210,7 +1200,7 @@ fn setup_row(
     relist: &Rc<dyn Fn(&str)>,
     fresh: &Fresh,
     root_label: &str,
-    marked: &Rc<RefCell<Marks>>,
+    marking: &Rc<Marking>,
     dragging: &Rc<dyn Fn(bool)>,
     local: Option<&Rc<Path>>,
     moves: &Move,
@@ -1299,7 +1289,7 @@ fn setup_row(
         tooltip.set_text(Some(&shown));
         true
     });
-    expander.add_controller(drag_source(marked, dragging, local));
+    expander.add_controller(drag_source(marking, dragging, local));
     // Dropped on a row: into the folder, or into the folder holding the file, which is where
     // that row's New File would have put one too.
     let row_dir = |target: &gtk::DropTarget, _: f64, _: f64| {
@@ -1323,14 +1313,14 @@ fn setup_row(
 /// Paths survive widget recycling. Panes open or split; tree targets move files. Offer COPY
 /// and MOVE so pointers reflect targets, while pane ties still choose COPY.
 fn drag_source(
-    marked: &Rc<RefCell<Marks>>,
+    marking: &Rc<Marking>,
     dragging: &Rc<dyn Fn(bool)>,
     local: Option<&Rc<Path>>,
 ) -> gtk::DragSource {
     let source = gtk::DragSource::builder()
         .actions(gdk::DragAction::COPY | gdk::DragAction::MOVE)
         .build();
-    let marked = marked.clone();
+    let marking = marking.clone();
     let local = local.cloned();
     source.connect_prepare(move |source, _, _| {
         let expander = source.widget()?.downcast::<gtk::TreeExpander>().ok()?;
@@ -1350,7 +1340,7 @@ fn drag_source(
         }
         // Nothing is dragged out of somebody else's dependency tree, which is opened to look
         // at, never edited from here, but the tree whole, marked through its top folder.
-        let marks = marked.borrow();
+        let marks = marking.marked.borrow();
         if row.dependency && !is_marked(&marks, &row.rel) {
             return None;
         }
@@ -1388,15 +1378,13 @@ fn drag_source(
 
 /// Bind `item` through widget lookups and setters only, keeping database
 /// access off the scroll/bind path.
-#[allow(clippy::too_many_arguments)]
 fn bind_row(
     expander: &gtk::TreeExpander,
     item: &gtk::ListItem,
     ignored: &RefCell<Ignored>,
     changed: &RefCell<HashMap<String, Change>>,
     cut: &RefCell<HashSet<String>>,
-    marked: &RefCell<Marks>,
-    start: &RefCell<Option<String>>,
+    marking: &Marking,
     revealed: &RefCell<Option<String>>,
 ) {
     let list_item = item;
@@ -1470,8 +1458,8 @@ fn bind_row(
     set_class(
         expander,
         MARKED,
-        is_marked(&marked.borrow(), &item.rel)
-            || start.borrow().as_deref() == Some(item.rel.as_str()),
+        is_marked(&marking.marked.borrow(), &item.rel)
+            || marking.start.borrow().as_deref() == Some(item.rel.as_str()),
     );
     let on = revealed.borrow().as_deref() == Some(item.rel.as_str());
     set_class(expander, REVEALED, on);
@@ -1480,14 +1468,14 @@ fn bind_row(
 /// A row activated from the keyboard opens as a clicked one does ([`open_row`]).
 fn click_opens(
     view: &gtk::ListView,
-    marked: &Rc<RefCell<Marks>>,
+    marking: &Rc<Marking>,
     on_activate: Rc<impl Fn(char, &str, bool) + 'static>,
 ) {
-    let marked = marked.clone();
+    let marking = marking.clone();
     view.connect_activate(move |view, pos| {
         let row = view.model().and_then(|m| m.item(pos));
         if let Some(row) = row.and_downcast::<gtk::TreeListRow>() {
-            open_row(view, &marked, &*on_activate, &row);
+            open_row(view, &marking.marked, &*on_activate, &row);
         }
     });
 }
