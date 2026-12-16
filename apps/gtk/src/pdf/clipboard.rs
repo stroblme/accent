@@ -1,18 +1,19 @@
 //! The Select tool's commands: copy, cut, paste, duplicate, delete and recolour what it holds. A
-//! copy goes onto the system clipboard as JSON in a format of our own, beside the typed texts it
-//! holds as plain text, so another PDF tab, in this window or another, pastes it. A picture
-//! another application copied pastes too.
+//! copy goes onto the system clipboard as JSON in a format of our own, so another PDF tab, in this
+//! window or another, pastes it, beside a PNG and an SVG of it and the typed texts it holds as
+//! plain text for other applications. A picture or text another application copied pastes too.
 
 use std::rc::Rc;
 
-use accent_core::pdf::{Clip, InkStyle, Matrix, then};
+use accent_core::pdf::{Clip, InkStyle, Matrix, Typed, then, typeable};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
+use super::copied::{Copied, PNG};
 use super::pictures::Incoming;
 use super::protocol::{Clipping, Request, fresh_id};
 use super::tab::PdfTab;
-use super::tools::{Kind, Picked, clamp_move};
+use super::tools::{Kind, Picked, clamp_move, clamp_onto};
 use crate::clipboard::read;
 
 /// What the clipboard calls strokes and texts copied off a PDF: a JSON list of [`Clip`]s.
@@ -20,8 +21,6 @@ pub const MIME: &str = "application/x-accent-pdf-ink";
 
 /// What another application's JPEG is on the clipboard, which goes into the file as it is.
 const JPEG: &str = "image/jpeg";
-/// What a source that encodes its pixels offers beside its JPEG, which is then no file's own.
-const PNG: &str = "image/png";
 
 /// How far a paste in place, or a duplicate, lands down and right of what it copies, in page
 /// points: and each picture of a drop of several from the one before.
@@ -100,14 +99,15 @@ impl PdfTab {
         self.ask(Request::Clip { page, ids, how });
     }
 
-    /// Whether there is something to paste: drawings on the clipboard or on their way to it, or a
-    /// picture.
+    /// Whether there is something to paste: drawings on the clipboard or on their way to it, a
+    /// picture, or text.
     pub fn pasteable(&self) -> bool {
         let formats = self.view.clipboard().formats();
         self.copying.get() > 0
             || formats.contain_mime_type(MIME)
             || formats.contain_mime_type(JPEG)
             || formats.contains_type(gdk::Texture::static_type())
+            || formats.contains_type(glib::Type::STRING)
     }
 
     /// The render thread's copy of what the Select tool held on `page` landed, with its `json`. A
@@ -129,18 +129,19 @@ impl PdfTab {
         if !clips.is_empty() {
             // The first paste of a copy steps off it, of a cut lands where it was.
             let copied = (how == Clipping::Copy).then(|| hash(&json));
-            let mut providers = vec![gdk::ContentProvider::for_bytes(
-                MIME,
-                &glib::Bytes::from_owned(json),
-            )];
             let typed: Vec<&str> = (clips.iter())
                 .filter_map(|clip| match clip {
                     Clip::Text(typed) => Some(typed.text.as_str()),
                     Clip::Ink { .. } | Clip::Image { .. } => None,
                 })
                 .collect();
-            if !typed.is_empty() {
-                let text = typed.join("\n");
+            let text = (!typed.is_empty()).then(|| typed.join("\n"));
+            // Ours first, then a picture of it for other applications, then its texts.
+            let mut providers = vec![
+                gdk::ContentProvider::for_bytes(MIME, &glib::Bytes::from_owned(json)),
+                Copied::new(clips).upcast(),
+            ];
+            if let Some(text) = text {
                 providers.push(gdk::ContentProvider::for_value(&text.to_value()));
             }
             let provider = gdk::ContentProvider::new_union(&providers);
@@ -160,8 +161,8 @@ impl PdfTab {
     /// Select tool: where they were copied from, a step further down and right for each paste of
     /// the same copy, on the page the page's menu was opened on, else on the page being read. A
     /// picture from another application lands in the middle of what is on screen of that page,
-    /// at its natural size up to half the page, and steps on the same way. Never off the paper.
-    /// Text is no drawing, and is left alone.
+    /// at its natural size up to half the page, and steps on the same way, and so does text,
+    /// typed as the Text tool types it. Never off the paper.
     pub fn paste(self: &Rc<Self>) {
         let page = self.pointed.get().map(|(page, ..)| page);
         match self.copying.get() {
@@ -171,7 +172,7 @@ impl PdfTab {
     }
 
     /// Our drawing first, then a JPEG's bytes where they are the source's own, which go into the
-    /// file as they are, then any picture, decoded by GDK.
+    /// file as they are, then any picture, decoded by GDK, and last text.
     fn paste_at(self: &Rc<Self>, page: Option<usize>) {
         let clipboard = self.view.clipboard();
         let tab = Rc::downgrade(self);
@@ -211,8 +212,18 @@ impl PdfTab {
                 Some(jpeg) => Some(jpeg),
                 None => picture(&clipboard).await,
             };
-            if let (Some(tab), Some(incoming)) = (tab.upgrade(), incoming) {
-                tab.land_picture(incoming, page);
+            if let Some(incoming) = incoming {
+                if let Some(tab) = tab.upgrade() {
+                    tab.land_picture(incoming, page);
+                }
+                return;
+            }
+            let text = (clipboard.read_text_future().await)
+                .inspect_err(|e| tracing::debug!("no text on the clipboard: {e}"))
+                .ok()
+                .flatten();
+            if let (Some(tab), Some(text)) = (tab.upgrade(), text) {
+                tab.land_text(&text, page);
             }
         });
     }
@@ -232,12 +243,7 @@ impl PdfTab {
         let Some(size) = self.page_size(page) else {
             return;
         };
-        let shown = (self.view.visible_part(page))
-            .unwrap_or(accent_core::pdf::Rect::from_corners((0.0, 0.0), size));
-        let middle = (
-            (shown.left + shown.right) / 2.0,
-            (shown.top + shown.bottom) / 2.0,
-        );
+        let middle = self.middle_shown(page, size);
         let d = self.step(incoming.key);
         let place = incoming.place(middle, size);
         let clip = Clip::Image {
@@ -246,6 +252,45 @@ impl PdfTab {
         };
         let m = clamp_move(clip.bounds(), [1.0, 0.0, 0.0, 1.0, d, d], size);
         self.paste_clips(page, vec![clip], m);
+    }
+
+    /// Where text from another application goes, as a text of ours in the Text tool's size and
+    /// colour: see [`PdfTab::paste`]. A tab is four spaces, and what Helvetica cannot set is left
+    /// out, as typing leaves it out, so text with nothing left to set types nothing.
+    fn land_text(&self, text: &str, page: Option<usize>) {
+        let text: String = (text.replace("\r\n", "\n").replace('\r', "\n"))
+            .replace('\t', "    ")
+            .chars()
+            .filter(|&c| typeable(c))
+            .collect();
+        let text = text.trim_end().to_string();
+        let page = page.unwrap_or_else(|| self.current_page());
+        let Some(size) = self.page_size(page).filter(|_| !text.trim().is_empty()) else {
+            return;
+        };
+        let d = self.step(hash(text.as_bytes()));
+        let typed = Typed {
+            at: (0.0, 0.0),
+            text,
+            style: self.view.text_style(),
+        };
+        let (box_of, (x, y)) = (typed.bounds(), self.middle_shown(page, size));
+        let at = (x - box_of.width() / 2.0, y - box_of.height() / 2.0);
+        let clip = Clip::Text(Typed { at, ..typed });
+        // Wholly on the paper, a line too long for it running off the right edge alone.
+        let m = clamp_onto(clip.bounds(), [1.0, 0.0, 0.0, 1.0, d, d], size);
+        self.paste_clips(page, vec![clip], m);
+    }
+
+    /// The middle of what is on screen of `page`, `size` points big, or of the page while none
+    /// of it is.
+    fn middle_shown(&self, page: usize, size: (f32, f32)) -> (f32, f32) {
+        let shown = (self.view.visible_part(page))
+            .unwrap_or(accent_core::pdf::Rect::from_corners((0.0, 0.0), size));
+        (
+            (shown.left + shown.right) / 2.0,
+            (shown.top + shown.bottom) / 2.0,
+        )
     }
 
     /// The picture file `path` put onto `page` as a paste of it lands there, read on a worker:

@@ -234,10 +234,25 @@ pub(super) fn bench_pdf_picture(app: &Rc<App>, rel: &str) {
         let (count, before) = (filed(&path).len(), size());
         keys("key ctrl+c; sleep 0.3; key ctrl+v").await;
         let grew = size().saturating_sub(before);
+        // Other applications get its own pixels as the page shows it, turned, its clear half
+        // still clear.
+        let png = crate::clipboard::read(&reader.clipboard(), "image/png").await;
+        let png = png.and_then(|png| gdk::Texture::from_bytes(&glib::Bytes::from(&png)).ok());
+        let clear = png.as_ref().and_then(crate::look::pixels).map(|px| {
+            let clear = px
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] == 0)
+                .count();
+            (clear as f64 / (px.width * px.height) as f64 * 100.0).round()
+        });
         println!(
-            "bench picture copied +{} shared={} grew={grew}",
+            "bench picture copied +{} shared={} grew={grew} png={:?} clear_percent={clear:?}",
             filed(&path).len() - count,
-            grew < 4096
+            grew < 4096,
+            png.map(|png| (png.width(), png.height()))
         );
         // Cut and pasted, back where it was.
         let (was, count) = (held(), filed(&path).len());
@@ -433,6 +448,14 @@ async fn timed(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, path: &std::path::Path) 
     }
     let (copy_hold, _) = beat.stop();
     let copied = ours();
+    // What another application reading its PNG waits for: its own pixels, drawn then.
+    let asked = Instant::now();
+    let png = crate::clipboard::read(&clipboard, "image/png").await;
+    let png_ms = asked.elapsed().as_secs_f64() * 1e3;
+    let png = png.and_then(|png| gdk::Texture::from_bytes(&glib::Bytes::from(&png)).ok());
+    let png = png.map_or("none".to_string(), |p| {
+        format!("{}x{}", p.width(), p.height())
+    });
     let copy = path.with_file_name("picture-render.pdf");
     let _ = std::fs::write(&copy, &bytes);
     let tile = crate::work::off_thread("time a tile", move || {
@@ -476,7 +499,7 @@ async fn timed(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, path: &std::path::Path) 
         "bench picture render jpeg=4000x3000 jpeg_mb={megabytes:.1} dct_images={dct} \
          redraw_cpu_ms={with:.0} without_ms={without:.0} tile_ms={over:.0} \
          tile_cpu_ms={over_cpu:.0} clear_tile_ms={clear:.0} copied={copied} copy_hold_ms={copy_hold:.0} \
-         pasted={pasted} paste_hold_ms={paste_hold:.0}"
+         pasted={pasted} paste_hold_ms={paste_hold:.0} png={png} png_ms={png_ms:.0}"
     );
 }
 

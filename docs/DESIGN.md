@@ -1517,9 +1517,12 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A turn no `/Rect` can fit turns another editor's as a picture, its appearance a copy of its stream whose `/Matrix` puts it where the turn does (ISO 32000-1 §12.5.5), the stream it had left in the file.
 - Cut, Copy, Paste, Duplicate and Delete are Select's commands, on the ring's outer orbit while it holds something, Paste while there is something to paste, in the page's menu, whose secondary click picks the stroke under it first, and in the palette.
   A copy goes onto the system clipboard as plain geometry in a format of our own (`application/x-accent-pdf-ink`, JSON), a picture with its image's bytes in base64, beside its texts as plain text, so any PDF tab takes it, and a paste draws it again as strokes, texts and pictures of ours, which Select then holds.
+  Other applications get a picture of it too, a PNG and after it an SVG that cairo draws as the file draws it, the PNG at twice 96 pixels an inch as a diagram's Export as PNG is drawn, and a picture copied alone at its own pixels as the page shows it (user decision 2026-11-03).
+  A note and a diagram still paste a copy holding texts as its text, which they read before any picture.
   Another editor's stroke is copied stroke by stroke along its `/InkList`, so one without an `/InkList` stays out of a copy, and a cut leaves it on the page.
   A paste lands where the copy came from, a step down and right for each paste of it after the first, as draw.io's does, and a cut's first in its place, wherever the pointer is (user decision 2026-11-03): one centred on the pointer put the ring's Paste under the ring.
   The menu's Paste lands on the page it was opened on, `Ctrl+V`, the ring's and the palette's on the page being read, and none off the paper.
+  Text another application copied pastes as a text of ours in the Text tool's size and colour, landing as a pasted picture lands (below), a tab as four spaces and what Helvetica cannot set left out, as typing leaves it out.
   A paste with another tool in hand picks Select up.
   Duplicate pastes a copy a step down and right without touching the clipboard, and the copies are held, so another Duplicate steps on from them.
   A move, a stretch, a turn, a delete, a cut, a paste and a duplicate are each one step for Undo, however many strokes they take.
@@ -1538,7 +1541,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A recolour is one step for Undo, which puts another editor's stroke back as it was.
 - **Pictures come onto the page from the clipboard and from a drop** (user decisions 2026-11-03): Paste takes another application's picture when the clipboard holds no drawing of ours, and image files or an image dropped from another application, or an image's row from the Files tree, land on the page under the pointer.
   A pasted picture lands in the middle of what is on screen of its page, stepping on as a copy does, and a dropped one centred under the pointer, each further one a step on from it, at its natural size of 96 pixels an inch, shrunk to fit half the page each way and never enlarged, and none off the paper.
-  The clipboard is read in that order, our drawing, then a JPEG's bytes, then any image GDK decodes, and text on it is no picture.
+  The clipboard is read in that order, our drawing, then a JPEG's bytes, then any image GDK decodes, and last text, which a copy from a browser or an office suite carries beside its picture.
   A JPEG offered beside a PNG is passed over: such a source encodes both from its pixels, GTK's for every image it copies, and its JPEG would lose detail and every clear pixel.
   Insert Picture…, in the page's menu after Select's commands and in the palette, chooses an image file and lands it as a pasted picture lands, on the menu's page or the page being read.
   It is a `/Stamp` of ours (ISO 32000-1 §12.5.6.12) whose appearance paints one image XObject into the unit square, its form's `/Matrix` putting that where the picture is, so every reader draws it, and a move, a stretch or a turn writes that small form again and never the image.
@@ -2649,7 +2652,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 - Go to Source (the page's menu) and Show in PDF (a `.tex` tab's menu) are in the palette too, unbound: Ctrl+click is Go to Source's pointer, and no free chord says either.
 - Select's Cut Selection `Ctrl+X`, Copy Selection `Ctrl+C`, Paste into PDF `Ctrl+V`, Duplicate Selection `Ctrl+D` and Delete Selection `Delete` or `Backspace` are the tab's own keys, as Copy is, and `Ctrl+D` is Duplicate Line's chord, which a PDF in front leaves to the page.
   Select All Drawings is `Ctrl+A` while Select is in hand, and in the palette.
-  Paste into PDF pastes another application's picture too.
+  Paste into PDF pastes another application's picture or text too.
   While Select holds something the arrows move it a point, ten with Shift, each press a step for Undo, and `Escape` lets go of it, the arrows paging again, once it has put away the ring's Colour swatches if they were out.
   With Select in hand Ctrl+click adds a stroke or lets go of it, Ctrl+drag copies what Select holds and Shift+drag keeps a move to one axis, and Go to Source is the page's menu's.
   The six Recolour Selection commands are in the palette, unbound.

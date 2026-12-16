@@ -83,6 +83,27 @@ impl Picture {
         }
     }
 
+    /// Its pixels as straight RGBA8, for one whose samples are deflated: `None` for a JPEG, which
+    /// its reader decodes, and for samples or a mask that do not inflate to its size.
+    pub fn rgba(&self) -> Option<Vec<u8>> {
+        let n = self.width as usize * self.height as usize;
+        let channels = if self.gray { 1 } else { 3 };
+        let inflate = |bytes: &[u8], size: usize| {
+            let read = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, size).ok();
+            read.filter(|read| read.len() == size)
+        };
+        let colour = inflate(&self.data, n * channels).filter(|_| !self.jpeg)?;
+        let alpha = match &self.alpha {
+            Some(alpha) => inflate(alpha, n)?,
+            None => vec![255; n],
+        };
+        let pixels = colour.chunks_exact(channels).zip(alpha);
+        Some(match self.gray {
+            true => pixels.flat_map(|(c, a)| [c[0], c[0], c[0], a]).collect(),
+            false => pixels.flat_map(|(c, a)| [c[0], c[1], c[2], a]).collect(),
+        })
+    }
+
     /// What tells two pictures apart, so a picture pasted again shares the image it was written
     /// as: everything it holds, hashed.
     pub(super) fn key(&self) -> blake3::Hash {
@@ -447,17 +468,21 @@ mod tests {
         assert_eq!(Picture::jpeg(b"\x89PNG\r\n\x1a\n".to_vec()), None);
     }
 
-    /// Opaque pixels go as RGB alone; one translucent pixel gives the picture its alpha.
+    /// Opaque pixels go as RGB alone; one translucent pixel gives the picture its alpha. Both
+    /// read back as the pixels they were, and a JPEG is left to its reader.
     #[test]
     fn pixels_get_a_mask_only_when_translucent() {
         let opaque = Picture::pixels(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255]);
         assert_eq!(inflated(&opaque.data), [255, 0, 0, 0, 0, 255]);
+        assert_eq!(opaque.rgba().unwrap(), [255, 0, 0, 255, 0, 0, 255, 255]);
         assert_eq!(
             (opaque.alpha, opaque.jpeg, opaque.gray),
             (None, false, false)
         );
         let clear = Picture::pixels(2, 1, &[255, 0, 0, 255, 0, 0, 0, 0]);
+        assert_eq!(clear.rgba().unwrap(), [255, 0, 0, 255, 0, 0, 0, 0]);
         assert_eq!(inflated(&clear.alpha.unwrap()), [255, 0]);
+        assert_eq!(Picture::jpeg(RED_JPEG.to_vec()).unwrap().rgba(), None);
     }
 
     /// Past the cap a picture is scaled down to it, each pixel its box's average, the colour of a

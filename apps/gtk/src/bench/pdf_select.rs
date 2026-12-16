@@ -3,9 +3,10 @@
 //! move by a line lying along the box's edge and its Undo, a press wobbling within a click's few
 //! pixels, a move held at the view's bottom edge, which scrolls on and carries them onto the next
 //! page, and the same with Ctrl for copies, each undone, a Ctrl+drag's copies and a Shift+drag
-//! along one axis, each undone, a copy pasted a step off it, lassos drawn from a stroke not held,
-//! with and without Ctrl, a pick and a delete, Ctrl+click, a cut pasted in place, a click away
-//! and Escape, a group stretched by its corner, a duplicate and the arrows, the
+//! along one axis, each undone, a copy pasted a step off it with its PNG and SVG for other
+//! applications, lassos drawn from a stroke not held, with and without Ctrl, a pick and a
+//! delete, Ctrl+click, a cut pasted in place, text pasted as a text of ours and into a Text box,
+//! a click away and Escape, a group stretched by its corner, a duplicate and the arrows, the
 //! lines and the text recoloured through the ring's Colour and through the
 //! palette's Recolour Selection, each against the file. Pictures of the lasso, the group and the
 //! Colour swatches, light and dark, go to `$TMPDIR`. Then a line drawn with Shift keeps to 45°,
@@ -350,11 +351,19 @@ pub(super) fn bench_pdf_select(app: &Rc<App>, arg: &str) {
         // copies are then held as.
         let copied = reader.picked_box().map(|(_, b, _)| b);
         super::git::xtest(&format!("focus; {}; key ctrl+c", to((300.0, 500.0)))).await;
-        let mime = reader
-            .clipboard()
-            .formats()
-            .contain_mime_type("application/x-accent-pdf-ink");
-        println!("bench select copied mime={mime}");
+        let clipboard = reader.clipboard();
+        let mime = (clipboard.formats()).contain_mime_type("application/x-accent-pdf-ink");
+        // A picture of it for other applications, the PNG at twice 96 pixels an inch.
+        let png = crate::clipboard::read(&clipboard, "image/png").await;
+        let png = png.and_then(|png| gdk::Texture::from_bytes(&glib::Bytes::from(&png)).ok());
+        // The two lines' box: 100 points across and 60 down, and the 2 point width round them.
+        let px = |side: f32| (side * 2.0 * 96.0 / 72.0).round() as i32;
+        let want = (px(102.0), px(LEFT[1] - LEFT[0] + 2.0));
+        let png = png.map(|png| (png.width(), png.height()));
+        let sized = png == Some(want);
+        let svg = crate::clipboard::read(&clipboard, "image/svg+xml").await;
+        let svg = svg.is_some_and(|svg| String::from_utf8_lossy(&svg).contains("<svg"));
+        println!("bench select copied mime={mime} png={png:?} png_sized={sized} svg={svg}");
         super::git::xtest("key ctrl+v").await;
         save().await;
         let on_paper = reader.picked_box().is_some_and(|(page, b, _)| {
@@ -464,6 +473,46 @@ pub(super) fn bench_pdf_select(app: &Rc<App>, arg: &str) {
         undo(false).await;
         undo(false).await;
         println!("bench select cut_undone {}", filed(&path) == drawn);
+
+        // Text from another application pastes as a text of ours, held, in the middle of what is
+        // on screen of the page, a tab as four spaces and what Helvetica cannot set left out;
+        // one Undo takes it off. Into a Text box being typed, Ctrl+V pastes into the box.
+        reader.clipboard().set_text("Pasted\ttext\r\nline \u{2713}");
+        super::git::xtest(&format!("{}; key ctrl+v", to((300.0, 600.0)))).await;
+        save().await;
+        let said = |path: &std::path::Path| -> Vec<String> {
+            let doc = pdf::PdfDoc::open(path).ok();
+            let texts = doc.and_then(|d| d.texts(0).ok()).unwrap_or_default();
+            texts.into_iter().map(|t| t.typed.text).collect()
+        };
+        let centred =
+            reader
+                .picked_box()
+                .zip(reader.visible_part(0))
+                .is_some_and(|((_, b, _), v)| {
+                    let middle = |a: f32, b: f32| (a + b) / 2.0;
+                    (middle(b.left, b.right) - middle(v.left, v.right)).abs() < 1.0
+                        && (middle(b.top, b.bottom) - middle(v.top, v.bottom)).abs() < 1.0
+                });
+        println!(
+            "bench select text_pasted said={:?} picked={} centred={centred}",
+            said(&path),
+            picked()
+        );
+        undo(false).await;
+        println!("bench select text_paste_undone {}", filed(&path) == drawn);
+        app.pdf_mode(pdfview::Mode::Text);
+        glib::timeout_future(Duration::from_millis(300)).await;
+        super::git::xtest(&format!(
+            "{}; key ctrl+v; sleep 0.2; key Escape",
+            click((300.0, 450.0))
+        ))
+        .await;
+        save().await;
+        println!("bench select text_box_pasted said={:?}", said(&path));
+        undo(false).await;
+        app.pdf_mode(pdfview::Mode::Select);
+        glib::timeout_future(Duration::from_millis(300)).await;
 
         // A click on the paper lets go, and Escape then puts the tool down.
         super::git::xtest(&click((300.0, 700.0))).await;

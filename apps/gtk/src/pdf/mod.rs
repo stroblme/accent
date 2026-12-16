@@ -7,7 +7,8 @@
 //! `field` the form fields a reader fills in; `comment` shows annotations, and `loupe` enlarges
 //! the line a finger or a pen selects on.
 //! `drop` and the thumbnail strip (`crate::organize`) edit pages, and `drop` and `clipboard` put
-//! pictures from outside on them, read by `pictures`; `elsewhere` reads the pages of other PDFs
+//! pictures from outside on them, read by `pictures`, a copy offering others the picture
+//! `copied` draws of it; `elsewhere` reads the pages of other PDFs
 //! a link preview shows; `export` writes print/export copies,
 //! `source` supplies SyncTeX, and `window` integrates PDF tabs and commands with the app.
 //!
@@ -16,6 +17,7 @@
 pub mod cache;
 mod clipboard;
 mod comment;
+mod copied;
 mod disk;
 mod drop;
 mod elsewhere;
