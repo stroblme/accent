@@ -2,6 +2,7 @@
 //! file tree.
 
 use super::*;
+use crate::chrome::wire_chrome;
 use crate::save::SavesModel;
 use crate::statusbar::window::wire_statusbar;
 
@@ -918,48 +919,7 @@ pub fn wire_window(app: &Rc<App>) {
         }
     ));
 
-    // Chrome comes back on pointer motion, on Escape and whenever focus moves; hover alone must
-    // never be the way back, or a keyboard-only user is stuck (DESIGN.md).
-    //
-    // GTK also emits `motion` when the widget under a *stationary* pointer changes, which typing
-    // does every time the text reflows past it, Return most of all. So compare against the last
-    // position and ignore an event that did not actually move the pointer, or the chrome pops
-    // back on the first newline.
-    let motion = gtk::EventControllerMotion::new();
-    let last: Cell<Option<(f64, f64)>> = Cell::new(None);
-    motion.connect_motion(glib::clone!(
-        #[weak]
-        app,
-        move |_, x, y| {
-            if last.replace(Some((x, y))) != Some((x, y)) {
-                app.show_chrome();
-                app.hover_status(Some((x, y)));
-            }
-        }
-    ));
-    motion.connect_leave(glib::clone!(
-        #[weak]
-        app,
-        move |_| app.hover_status(None)
-    ));
-    app.window.add_controller(motion);
-    // A wheel or touchpad scroll is the reader looking around the document rather than writing
-    // in it, so the chrome comes back — a touchpad scroll need not move the pointer at all.
-    // Capture phase, so a scroller that takes the event on its way down cannot hide it; the
-    // event goes on to it untouched. The keyboard's scroll chords are actions and stay typing.
-    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
-    scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
-    scroll.connect_scroll(glib::clone!(
-        #[weak]
-        app,
-        #[upgrade_or]
-        glib::Propagation::Proceed,
-        move |_, _, _| {
-            app.show_chrome();
-            glib::Propagation::Proceed
-        }
-    ));
-    app.window.add_controller(scroll);
+    wire_chrome(app);
 
     // A step through the document fades the chrome as typing does, heard here before the view
     // it goes to can take it: a column of carets and a PDF's own keys both use up the arrows.
@@ -1062,28 +1022,6 @@ pub fn wire_window(app: &Rc<App>) {
         }
     ));
     app.window.add_controller(escape);
-    // But not from one cell of the notebook in front into another, which is a step through it as
-    // Down is through a note, or a chord's, Run Cell and Advance's or Insert Cell Below's.
-    let focused: RefCell<Option<glib::WeakRef<gtk::Widget>>> = RefCell::default();
-    app.window.connect_notify_local(
-        Some("focus-widget"),
-        glib::clone!(
-            #[weak]
-            app,
-            move |window, _| {
-                let now = gtk::prelude::GtkWindowExt::focus(window);
-                let was = focused.replace(now.as_ref().map(|w| w.downgrade()));
-                let in_cell = |w: Option<gtk::Widget>| {
-                    let notebook = app.active_notebook();
-                    w.zip(notebook)
-                        .is_some_and(|(w, nb)| nb.popup_in(&w).is_some())
-                };
-                if !(in_cell(was.and_then(|w| w.upgrade())) && in_cell(now)) {
-                    app.show_chrome();
-                }
-            }
-        ),
-    );
     // A note presented rendered keeps the keyboard on its page: a jump within the note, as Back
     // and Forward make, would otherwise hand it to the editor hidden under the page.
     app.window.connect_notify_local(
