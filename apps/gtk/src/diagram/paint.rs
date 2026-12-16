@@ -720,95 +720,110 @@ pub fn prim(
             snapshot.restore();
             cache.painted(index, frame, block, *anchor, *rotation);
         }
-        Prim::Image {
-            rect,
-            source,
-            keep_aspect,
-            crop,
-            rotation,
-            flip_h,
-            flip_v,
-            opacity,
-            snap,
-            ..
-        } => {
-            // A stencil's picture moves with its lines, where an SVG's copy is drawn too.
-            let over = cache.over(*snap, frame);
-            let r = frame.rect(rect).translate(over, over);
-            // A cropped picture fills the box it was cropped from, clipped to the cell's.
-            let whole = crop.map_or(r, |c| frame.rect(&c.picture).translate(over, over));
-            let picture = match source {
-                ImageSource::DataUri(uri) => cache.picture(index, uri, widget),
-                ImageSource::Url(src) if is_file(src) => cache.file_picture(index, src, widget),
-                ImageSource::Url(url) if cache.web.get() => cache.web_picture(index, url, widget),
-                ImageSource::Url(_) => None,
-            };
-            placed(snapshot, r.centre(), *rotation, (*flip_h, *flip_v), || {
-                with_opacity(snapshot, *opacity, || match &picture {
-                    Some(p) => {
-                        let t = &p.texture;
-                        let dest = match keep_aspect {
-                            true => fitted(t.width() as f64, t.height() as f64, &whole),
-                            false => whole,
-                        };
-                        if let Some(c) = crop {
-                            let (rx, ry) = (c.radius.0 * frame.scale, c.radius.1 * frame.scale);
-                            let corner = graphene::Size::new(rx as f32, ry as f32);
-                            snapshot.push_rounded_clip(&gsk::RoundedRect::new(
-                                grect(&r),
-                                corner,
-                                corner,
-                                corner,
-                                corner,
-                            ));
-                        }
-                        tint.picture(|| p.document()).under(snapshot, || {
-                            match (&p.svg, cache.out.get(), cache.canvas.get()) {
-                                (Some(svg), Some(Out::Pdf | Out::Svg), _) => {
-                                    svg.vectors(&snapshot.append_cairo(&grect(&dest)), &dest)
-                                }
-                                (Some(svg), Some(Out::Png(pixels)), _) => {
-                                    svg.at_pixels(snapshot, t, &dest, &r, pixels / frame.scale)
-                                }
-                                (Some(svg), _, Some(canvas)) => {
-                                    let flips = (*flip_h, *flip_v);
-                                    let need = sharp::want(&dest, *rotation, flips, &canvas);
-                                    if svg.paint(snapshot, t, &dest, need, canvas.frame)
-                                        && let Some((want, _)) = need
-                                    {
-                                        cache.wants.borrow_mut().push((svg.clone(), want));
-                                    }
-                                }
-                                (None, Some(Out::Pdf | Out::Svg), _) => {
-                                    let cr = snapshot.append_cairo(&grect(&dest));
-                                    own_pixels(&cr, t, &dest, p.jpeg.as_ref())
-                                }
-                                _ => snapshot.append_scaled_texture(
-                                    t,
-                                    gsk::ScalingFilter::Linear,
-                                    &grect(&dest),
-                                ),
-                            }
-                        });
-                        if crop.is_some() {
-                            snapshot.pop();
-                        }
-                    }
-                    // Nothing in an output, which keeps the file's own look, where the canvas
-                    // shows the box in the theme's (user decision 2026-12-07).
-                    None if cache.out.get().is_some() => {}
-                    None => {
-                        let edge = theme::at(widget.color(), theme::PAGE_EDGE_ALPHA * 3.0);
-                        let stroke = gsk::Stroke::new(1.0);
-                        stroke.set_dash(&[4.0, 4.0]);
-                        let builder = gsk::PathBuilder::new();
-                        builder.add_rect(&grect(&r));
-                        snapshot.append_stroke(&builder.to_path(), &stroke, &edge);
-                    }
-                })
-            });
-        }
+        Prim::Image { .. } => image(snapshot, widget, index, prim, frame, cache, tint),
     }
+}
+
+/// Paint picture `prim`, `index` being its place in the display list.
+fn image(
+    snapshot: &gtk::Snapshot,
+    widget: &gtk::Widget,
+    index: usize,
+    prim: &Prim,
+    frame: &Frame,
+    cache: &Cache,
+    tint: Tint,
+) {
+    let Prim::Image {
+        rect,
+        source,
+        keep_aspect,
+        crop,
+        rotation,
+        flip_h,
+        flip_v,
+        opacity,
+        snap,
+        ..
+    } = prim
+    else {
+        return;
+    };
+    // A stencil's picture moves with its lines, where an SVG's copy is drawn too.
+    let over = cache.over(*snap, frame);
+    let r = frame.rect(rect).translate(over, over);
+    // A cropped picture fills the box it was cropped from, clipped to the cell's.
+    let whole = crop.map_or(r, |c| frame.rect(&c.picture).translate(over, over));
+    let picture = match source {
+        ImageSource::DataUri(uri) => cache.picture(index, uri, widget),
+        ImageSource::Url(src) if is_file(src) => cache.file_picture(index, src, widget),
+        ImageSource::Url(url) if cache.web.get() => cache.web_picture(index, url, widget),
+        ImageSource::Url(_) => None,
+    };
+    placed(snapshot, r.centre(), *rotation, (*flip_h, *flip_v), || {
+        with_opacity(snapshot, *opacity, || match &picture {
+            Some(p) => {
+                let t = &p.texture;
+                let dest = match keep_aspect {
+                    true => fitted(t.width() as f64, t.height() as f64, &whole),
+                    false => whole,
+                };
+                if let Some(c) = crop {
+                    let (rx, ry) = (c.radius.0 * frame.scale, c.radius.1 * frame.scale);
+                    let corner = graphene::Size::new(rx as f32, ry as f32);
+                    snapshot.push_rounded_clip(&gsk::RoundedRect::new(
+                        grect(&r),
+                        corner,
+                        corner,
+                        corner,
+                        corner,
+                    ));
+                }
+                tint.picture(|| p.document()).under(snapshot, || {
+                    match (&p.svg, cache.out.get(), cache.canvas.get()) {
+                        (Some(svg), Some(Out::Pdf | Out::Svg), _) => {
+                            svg.vectors(&snapshot.append_cairo(&grect(&dest)), &dest)
+                        }
+                        (Some(svg), Some(Out::Png(pixels)), _) => {
+                            svg.at_pixels(snapshot, t, &dest, &r, pixels / frame.scale)
+                        }
+                        (Some(svg), _, Some(canvas)) => {
+                            let flips = (*flip_h, *flip_v);
+                            let need = sharp::want(&dest, *rotation, flips, &canvas);
+                            if svg.paint(snapshot, t, &dest, need, canvas.frame)
+                                && let Some((want, _)) = need
+                            {
+                                cache.wants.borrow_mut().push((svg.clone(), want));
+                            }
+                        }
+                        (None, Some(Out::Pdf | Out::Svg), _) => {
+                            let cr = snapshot.append_cairo(&grect(&dest));
+                            own_pixels(&cr, t, &dest, p.jpeg.as_ref())
+                        }
+                        _ => snapshot.append_scaled_texture(
+                            t,
+                            gsk::ScalingFilter::Linear,
+                            &grect(&dest),
+                        ),
+                    }
+                });
+                if crop.is_some() {
+                    snapshot.pop();
+                }
+            }
+            // Nothing in an output, which keeps the file's own look, where the canvas
+            // shows the box in the theme's (user decision 2026-12-07).
+            None if cache.out.get().is_some() => {}
+            None => {
+                let edge = theme::at(widget.color(), theme::PAGE_EDGE_ALPHA * 3.0);
+                let stroke = gsk::Stroke::new(1.0);
+                stroke.set_dash(&[4.0, 4.0]);
+                let builder = gsk::PathBuilder::new();
+                builder.add_rect(&grect(&r));
+                snapshot.append_stroke(&builder.to_path(), &stroke, &edge);
+            }
+        })
+    });
 }
 
 /// Draw a grid of `step` (`geometry::grid_step`) over `area` in page units
