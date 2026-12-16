@@ -17,6 +17,7 @@ mod sheet;
 mod table;
 mod text;
 mod view;
+mod window;
 
 pub(crate) use figure::Drawing;
 #[cfg(feature = "bench")]

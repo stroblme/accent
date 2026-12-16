@@ -752,12 +752,6 @@ impl App {
             .set_title(Some(name.as_deref().unwrap_or("Accent")));
     }
 
-    fn clear_preview(&self) {
-        if let Some(preview) = self.preview.borrow().as_ref() {
-            preview.render("", "");
-        }
-    }
-
     /// Restyle custom-painted content after theme or accent changes, before the next paint.
     ///
     /// AdwStyleManager notifies before installing new CSS, so synchronous colour reads still
