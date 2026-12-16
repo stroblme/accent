@@ -10,7 +10,9 @@ mod catalog;
 pub use applies::Front;
 pub use catalog::ACTIONS;
 
-/// The sidebar's panes by name, for [`applies::Context::sidebar`].
+/// The sidebar's panes by name, for [`applies::Context::sidebar`], each with a `win.pane-*`
+/// command that, like the pane's other commands, applies only where the window has the pane.
+/// Code and Ports have no such command, so they are not listed.
 const PANES: [&str; 7] = [
     "files",
     "search",
