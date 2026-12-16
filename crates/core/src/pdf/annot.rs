@@ -41,9 +41,14 @@ pub fn highlight_quads(
     let mut out = LinkHighlights::new();
     for (at, link) in links.iter().enumerate() {
         let page = link.page;
-        let found = glyphs
-            .entry(page)
-            .or_insert_with(|| doc.page_text(page).unwrap_or_default());
+        // A page pdfium would not read is searched as one without text this time but not kept
+        // so, or the next ask, a selection's as well, would find it empty.
+        if !glyphs.contains_key(&page)
+            && let Ok(text) = doc.page_text(page)
+        {
+            glyphs.insert(page, text);
+        }
+        let found = glyphs.get(&page).map_or(&[][..], Vec::as_slice);
         let quads = selection_quads(found, link.selection)
             .map(|(_, quads)| quads)
             .or_else(|| {

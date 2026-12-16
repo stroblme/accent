@@ -116,6 +116,26 @@ fn a_note_link_lands_by_its_numbers_then_its_text() {
     );
 }
 
+/// A page pdfium would not read is not kept as one without text: the page's glyphs, which the
+/// selection's `Request::Text` reads from the same cache, are read again on the next ask.
+#[test]
+fn a_page_that_would_not_read_is_not_kept_empty() {
+    let Some((_d, doc)) = open_tiny() else {
+        return;
+    };
+    let past_the_last = crate::index::PdfLink {
+        src_rel_path: "Note.md".to_string(),
+        byte_start: 0,
+        page: 9,
+        selection: [0, 0, 0, 5],
+        alias: None,
+    };
+    assert!(doc.page_text(9).is_err());
+    let mut glyphs = std::collections::HashMap::new();
+    assert!(highlight_quads(&doc, &mut glyphs, &[past_the_last]).is_empty());
+    assert!(!glyphs.contains_key(&9), "{glyphs:?}");
+}
+
 #[test]
 fn link_with_alias_quotes_the_text_on_one_line() {
     let link = "[[a.pdf#page=1&selection=0,0,0,5]]";
