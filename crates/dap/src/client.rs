@@ -14,7 +14,7 @@ use accent_lsp::{codec, runtime};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::process::ChildStderr;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -78,25 +78,7 @@ struct Inner {
 impl Client {
     /// Start `argv` in `cwd` and talk to it over its stdio.
     pub fn spawn(argv: &[String], cwd: &Path) -> std::io::Result<(Client, Incomings)> {
-        let Some((exe, args)) = argv.split_first() else {
-            return Err(std::io::Error::other("no debug adapter command"));
-        };
-        // `tokio::process` registers the child with the reactor, so the spawn has to happen
-        // inside the runtime even though this function is not async.
-        let _guard = runtime().enter();
-        let mut child = tokio::process::Command::new(exe)
-            .args(args)
-            .current_dir(cwd)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        let (Some(stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            return Err(std::io::Error::other("the debug adapter has no stdio"));
-        };
+        let (child, stdin, stdout, stderr) = codec::spawn(argv, cwd, "debug adapter")?;
         let (client, incomings) = Client::wire(stdout, stdin, Some(stderr));
         *lock(&client.child) = Some(child);
         Ok((client, incomings))
@@ -127,7 +109,7 @@ impl Client {
 
         // Adapters log freely on stderr; a full pipe would block them, so it is always drained.
         let drained = stderr.map(|stderr| runtime().spawn(drain(inner.clone(), stderr)));
-        runtime().spawn(write_loop(outbox, writer));
+        runtime().spawn(codec::write_loop(outbox, writer));
         runtime().spawn(read_loop(inner.clone(), reader, incoming, drained));
 
         let client = Client {
@@ -227,12 +209,8 @@ impl Client {
     pub async fn shutdown(&self) {
         lock(&self.inner.out).take();
         let child = lock(&self.child).take();
-        let Some(mut child) = child else { return };
-        if tokio::time::timeout(Duration::from_secs(1), child.wait())
-            .await
-            .is_err()
-        {
-            let _ = child.start_kill();
+        if let Some(child) = child {
+            codec::reap(child).await;
         }
     }
 }
@@ -271,20 +249,6 @@ impl Drop for Waiter<'_> {
     }
 }
 
-async fn write_loop(
-    mut outbox: mpsc::UnboundedReceiver<Vec<u8>>,
-    mut writer: impl AsyncWrite + Unpin,
-) {
-    while let Some(bytes) = outbox.recv().await {
-        if writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err() {
-            break;
-        }
-    }
-    // An in-process adapter reads the end only once it is said: half of a stream it holds the
-    // other half of stays open as it is dropped.
-    let _ = writer.shutdown().await;
-}
-
 async fn drain(inner: Arc<Inner>, stderr: ChildStderr) {
     codec::lines(stderr, |line| {
         tracing::debug!(target: "accent_dap::stderr", "{line}");
@@ -295,24 +259,15 @@ async fn drain(inner: Arc<Inner>, stderr: ChildStderr) {
 
 async fn read_loop(
     inner: Arc<Inner>,
-    reader: impl AsyncRead + Unpin,
+    mut reader: impl AsyncRead + Unpin,
     incoming: mpsc::UnboundedSender<Incoming>,
     drained: Option<JoinHandle<()>>,
 ) {
-    let mut reader = BufReader::new(reader);
-    loop {
-        match codec::read(&mut reader).await {
-            Ok(Some(body)) => match serde_json::from_slice(&body) {
-                Ok(message) => route(&inner, message, &incoming),
-                Err(e) => tracing::warn!("unreadable message from the debug adapter: {e}"),
-            },
-            Ok(None) => break,
-            Err(e) => {
-                tracing::debug!("the debug adapter's output ended: {e}");
-                break;
-            }
-        }
-    }
+    // Lent, so the adapter's stdout stays open through the wait below.
+    codec::read_messages(&mut reader, "debug adapter", |message| {
+        route(&inner, message, &incoming)
+    })
+    .await;
     // An adapter that dies says why on stderr, which closes with stdout. Its last line is read in
     // before anyone hears of the end, briefly, since a child of the adapter may hold the pipe.
     if let Some(drained) = drained {

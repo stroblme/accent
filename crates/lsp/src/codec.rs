@@ -1,7 +1,11 @@
 //! LSP `Content-Length` framing for JSON bodies. Accept extra `Content-Type` headers, LF line
-//! endings, and case-insensitive header names. A server's stderr is read here too, as bounded.
+//! endings, and case-insensitive header names. The language and debug clients start, write to
+//! and read their server's process here too, its stderr as bounded.
 
 use std::io;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
 
 /// Maximum announced body length, checked before allocation to bound malformed-message memory
 /// use. Four times accent-core's 16 MiB text limit leaves room for a whole JSON-escaped
@@ -17,7 +21,14 @@ const MAX_HEADERS: u64 = 8 * 1024;
 /// output into records.
 const MAX_LINE: u64 = 48 * 1024;
 
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
+use serde_json::Value;
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
+};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
+use tokio::sync::mpsc;
+
+use crate::runtime::runtime;
 
 /// Read one message body, or `None` for EOF between messages. EOF inside headers or a body is an
 /// error because the message is incomplete.
@@ -92,6 +103,83 @@ pub fn frame(body: &[u8]) -> Vec<u8> {
     let mut out = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
     out.extend_from_slice(body);
     out
+}
+
+/// Start `argv` in `cwd` with its stdio piped to us, killed once dropped. `who` names it in the
+/// errors, as `"language server"`.
+pub fn spawn(
+    argv: &[String],
+    cwd: &Path,
+    who: &str,
+) -> io::Result<(Child, ChildStdin, ChildStdout, ChildStderr)> {
+    let Some((exe, args)) = argv.split_first() else {
+        return Err(io::Error::other(format!("no {who} command")));
+    };
+    // `tokio::process` registers the child with the reactor, so the spawn has to happen
+    // inside the runtime even though this function is not async.
+    let _guard = runtime().enter();
+    let mut child = tokio::process::Command::new(exe)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        return Err(io::Error::other(format!("the {who} has no stdio")));
+    };
+    Ok((child, stdin, stdout, stderr))
+}
+
+/// Write each framed message from `outbox` until it closes or `writer` fails.
+pub async fn write_loop(
+    mut outbox: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut writer: impl AsyncWrite + Unpin,
+) {
+    while let Some(bytes) = outbox.recv().await {
+        if writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err() {
+            break;
+        }
+    }
+    // An in-process peer reads the end only once it is said: half of a stream it holds the
+    // other half of stays open as it is dropped.
+    let _ = writer.shutdown().await;
+}
+
+/// Hand each message on `reader` to `route` until it ends or stops making sense. `who` names the
+/// other end in the log.
+pub async fn read_messages(
+    reader: impl AsyncRead + Unpin,
+    who: &str,
+    mut route: impl FnMut(Value),
+) {
+    let mut reader = BufReader::new(reader);
+    loop {
+        match read(&mut reader).await {
+            Ok(Some(body)) => match serde_json::from_slice(&body) {
+                Ok(message) => route(message),
+                Err(e) => tracing::warn!("unreadable message from the {who}: {e}"),
+            },
+            Ok(None) => break,
+            Err(e) => {
+                tracing::debug!("the {who}'s output ended: {e}");
+                break;
+            }
+        }
+    }
+}
+
+/// Give `child` a second to exit, then kill it, so an end leaves no process behind.
+pub async fn reap(mut child: Child) {
+    if tokio::time::timeout(Duration::from_secs(1), child.wait())
+        .await
+        .is_err()
+    {
+        let _ = child.start_kill();
+    }
 }
 
 #[cfg(test)]

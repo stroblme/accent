@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::runtime::runtime;
@@ -86,26 +86,7 @@ impl Client {
         cwd: &Path,
         configuration: Value,
     ) -> std::io::Result<(Client, Notifications)> {
-        let Some((exe, args)) = argv.split_first() else {
-            return Err(std::io::Error::other("no language server command"));
-        };
-        // `tokio::process` registers the child with the reactor, so the spawn has to happen
-        // inside the runtime even though this function is not async.
-        let _guard = runtime().enter();
-        let mut child = tokio::process::Command::new(exe)
-            .args(args)
-            .current_dir(cwd)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        let (Some(stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            return Err(std::io::Error::other("the language server has no stdio"));
-        };
-
+        let (child, stdin, stdout, stderr) = codec::spawn(argv, cwd, "language server")?;
         // Servers log freely on stderr; a full pipe would block them, so it is always drained.
         runtime().spawn(codec::lines(stderr, |line| {
             tracing::debug!(target: "accent_lsp::stderr", "{line}");
@@ -135,7 +116,7 @@ impl Client {
             command: tokio::sync::Mutex::new(()),
         });
 
-        runtime().spawn(write_loop(outbox, writer));
+        runtime().spawn(codec::write_loop(outbox, writer));
         runtime().spawn(read_loop(inner.clone(), reader, notifier));
 
         let client = Client {
@@ -372,12 +353,8 @@ impl Client {
         let _ = self.notify("exit", Value::Null);
 
         let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let Some(mut child) = child else { return };
-        if tokio::time::timeout(Duration::from_secs(1), child.wait())
-            .await
-            .is_err()
-        {
-            let _ = child.start_kill();
+        if let Some(child) = child {
+            codec::reap(child).await;
         }
     }
 }
@@ -507,36 +484,15 @@ impl Drop for Cancel {
     }
 }
 
-async fn write_loop(
-    mut outbox: mpsc::UnboundedReceiver<Vec<u8>>,
-    mut writer: impl AsyncWrite + Unpin,
-) {
-    while let Some(bytes) = outbox.recv().await {
-        if writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err() {
-            break;
-        }
-    }
-}
-
 async fn read_loop(
     inner: Arc<Inner>,
     reader: impl AsyncRead + Unpin,
     notifier: mpsc::UnboundedSender<Notification>,
 ) {
-    let mut reader = BufReader::new(reader);
-    loop {
-        match codec::read(&mut reader).await {
-            Ok(Some(body)) => match serde_json::from_slice(&body) {
-                Ok(message) => route(&inner, message, &notifier),
-                Err(e) => tracing::warn!("unreadable message from the language server: {e}"),
-            },
-            Ok(None) => break,
-            Err(e) => {
-                tracing::debug!("the language server's output ended: {e}");
-                break;
-            }
-        }
-    }
+    codec::read_messages(reader, "language server", |message| {
+        route(&inner, message, &notifier)
+    })
+    .await;
     // The server is gone. Everyone still waiting is told at once by having their sender dropped,
     // rather than each of them spending the full deadline.
     inner.dead.store(true, Ordering::SeqCst);
@@ -629,7 +585,7 @@ mod tests {
     }
     use crate::types::Position;
     use std::time::Instant;
-    use tokio::io::{AsyncBufRead, ReadHalf, WriteHalf, split};
+    use tokio::io::{AsyncBufRead, AsyncWriteExt, BufReader, ReadHalf, WriteHalf, split};
 
     type Duplex = tokio::io::DuplexStream;
 
