@@ -603,12 +603,6 @@ impl PdfView {
         picked.as_ref().map(|s| (s.page, s.ids()))
     }
 
-    /// The box of what the Select tool holds on its page, if anything.
-    pub fn picked_bounds(&self) -> Option<(usize, accent_core::pdf::Rect)> {
-        let picked = self.imp().picked.borrow();
-        picked.as_ref().map(|s| (s.page, s.bounds()))
-    }
-
     /// Hold `items` of `page`, which the render thread is about to draw under their ids: what a
     /// paste leaves picked. The page's list read before they land is of the page without them.
     pub fn pick(&self, page: usize, items: Vec<Picked>) {
