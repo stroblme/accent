@@ -192,7 +192,7 @@ impl PdfTab {
     }
 
     /// A press on the page: drop the selection, and follow a link if there is one under it and
-    /// no form field over it, which takes the click instead.
+    /// no form field over it, which takes the click instead, the press then ending its click.
     pub(super) fn click(self: &Rc<Self>, view: &PdfView, x: f64, y: f64) {
         self.clear_selection();
         self.unfocus_field();
@@ -202,6 +202,7 @@ impl PdfTab {
         let Some(target) = self.link_at(view, x, y) else {
             return;
         };
+        view.end_click();
         match target {
             LinkTarget::Page { page, top } => {
                 self.jumping();

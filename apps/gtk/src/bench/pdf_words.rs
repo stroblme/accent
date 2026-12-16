@@ -8,8 +8,10 @@
 //! The find's matches as the window draws them at 300 %, light and dark, against the editor's
 //! `search-match` colour, pictured under `ACCENT_BENCH_SHOTS=<dir>` beside a note's matches. Last
 //! Ctrl+F over a note presented takes the preview's selection, a table cell's, which Ctrl+Shift+F
-//! takes too, a diagram label's being edited and a notebook output's. Writes and removes
-//! `words-drill.pdf`, `words-drill.md`, `words-drill.drawio` and `words-drill.ipynb`.
+//! takes too, a diagram label's being edited and a notebook output's. Then a double and a triple
+//! click on a link select nothing where it led (`link_clicks`). Writes and removes
+//! `words-drill.pdf`, `words-drill.md`, `words-drill.drawio`, `words-drill.ipynb` and
+//! `words-link.pdf`.
 
 use super::pdf::opened;
 use super::*;
@@ -19,6 +21,7 @@ const NAME: &str = "words-drill.pdf";
 const NOTE: &str = "words-drill.md";
 const DIAGRAM: &str = "words-drill.drawio";
 const NOTEBOOK: &str = "words-drill.ipynb";
+const LINK: &str = "words-link.pdf";
 const FIRST: &str = "alpha beta_gamma delta, e.g. done";
 const SECOND: &str = "second line here";
 /// What a word is in a note and on the page, the double click aimed at the glyph that follows.
@@ -48,15 +51,45 @@ fn objects() -> Vec<String> {
     ]
 }
 
+/// Two A4 pages of Helvetica 14: on the first a line that links to the top of the second, on
+/// the second ten lines of words down from where the link stands, so a press there after the
+/// jump is on a word.
+fn link_objects() -> Vec<String> {
+    let first = "BT /F1 14 Tf 60 700 Td (GOTO GOTO GOTO GOTO GOTO) Tj ET".to_string();
+    let lines = (0..10).map(|n| format!("0 -16 Td (alpha bravo charlie delta {n}) Tj "));
+    let second = format!("BT /F1 14 Tf 60 780 Td {} ET", lines.collect::<String>());
+    let page = |content: usize, annots: &str| {
+        format!(
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]\
+             /Resources<</Font<</F1 5 0 R>>>>/Contents {content} 0 R{annots}>>"
+        )
+    };
+    vec![
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>".to_string(),
+        page(6, "/Annots[8 0 R]"),
+        page(7, ""),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_string(),
+        format!("<</Length {}>>stream\n{first}\nendstream", first.len()),
+        format!("<</Length {}>>stream\n{second}\nendstream", second.len()),
+        "<</Type/Annot/Subtype/Link/Rect[50 690 400 720]/Border[0 0 0]/Dest[4 0 R/XYZ 0 842 0]>>"
+            .to_string(),
+    ]
+}
+
 pub(super) fn run(app: &Rc<App>) {
-    let paths = [NAME, NOTE, DIAGRAM, NOTEBOOK].map(|name| app.root().join(name));
+    let paths = [NAME, NOTE, DIAGRAM, NOTEBOOK, LINK].map(|name| app.root().join(name));
     let note = "alpha beta alpha gamma alpha\n\nisn\u{2019}t 3.14 a,b e.g. beta_gamma\n\n| head |\n| --- |\n| omega psi |\n";
     let diagram = r#"<mxfile host="accent"><diagram name="Page-1" id="p"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="z" value="zeta eta" style="rounded=0;" parent="1" vertex="1"><mxGeometry x="40" y="40" width="160" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
     let notebook = r#"{"cells":[{"cell_type":"code","execution_count":1,"metadata":{},"outputs":[{"name":"stdout","output_type":"stream","text":["kappa lambda\n"]}],"source":["print('kappa lambda')"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}"#;
     let written = std::fs::write(&paths[0], accent_pdf::fixtures::document_of(&objects()))
         .and_then(|()| std::fs::write(&paths[1], note))
         .and_then(|()| std::fs::write(&paths[2], diagram))
-        .and_then(|()| std::fs::write(&paths[3], notebook));
+        .and_then(|()| std::fs::write(&paths[3], notebook))
+        .and_then(|()| {
+            let link = accent_pdf::fixtures::document_of(&link_objects());
+            std::fs::write(&paths[4], link)
+        });
     if let Err(e) = written {
         println!("bench words wrote=false {e}");
         return bench_quit(app);
@@ -65,6 +98,7 @@ pub(super) fn run(app: &Rc<App>) {
     glib::spawn_future_local(async move {
         let pdf_words = drill(&app).await;
         surfaces(&app, &pdf_words).await;
+        link_clicks(&app).await;
         for path in paths {
             let _ = std::fs::remove_file(path);
         }
@@ -510,6 +544,57 @@ async fn surfaces(app: &Rc<App>, pdf_words: &[String]) {
     buffer.select_range(&buffer.iter_at_offset(6), &buffer.iter_at_offset(12));
     super::git::xtest("key ctrl+f").await;
     println!("bench words notebook seeded query={:?}", bar.query_text());
+}
+
+/// A double and a triple click on a link, at a hand's pace, follow it to the second page and
+/// select nothing there, the press that followed it ending its click (user decision
+/// 2026-12-16); a double click there afterwards selects the word under it.
+async fn link_clicks(app: &Rc<App>) {
+    let Some(pdf) = opened(app, LINK).await else {
+        return println!("bench words link no_tab");
+    };
+    let view = pdf.views()[0].clone();
+    let Some(reader) = view.downcast_ref::<pdfview::PdfView>().cloned() else {
+        return;
+    };
+    pdf.set_zoom(pdfview::PdfZoom::Scale(1.0));
+    let top = || {
+        pdf.scroll_to(pdfview::Anchor {
+            page: 0,
+            u: 0.0,
+            v: 0.0,
+        })
+    };
+    top();
+    glib::timeout_future(Duration::from_secs(1)).await;
+    // The middle of the link's line, 700 points up the page.
+    let Some(r) = reader.widget_rect(0, &Rect::from_corners((200.0, 137.0), (200.0, 137.0))) else {
+        return println!("bench words link no_rect");
+    };
+    let aim = aim_at(app, &reader, (r.x() as f32, r.y() as f32));
+    let focus = view.upcast_ref::<gtk::Widget>();
+    let selected = || pdf.selection_in(focus).unwrap_or_default();
+    let mut clicked = Vec::new();
+    for presses in [2, 3] {
+        top();
+        glib::timeout_future(Duration::from_millis(600)).await;
+        let click = vec!["down; up"; presses].join("; sleep 0.12; ");
+        super::git::xtest(&format!("sleep 1; {aim}; focus; {click}")).await;
+        glib::timeout_future(Duration::from_millis(600)).await;
+        clicked.push(format!(
+            "page={} selected={:?}",
+            pdf.current_page() + 1,
+            selected()
+        ));
+    }
+    super::git::xtest(&format!("sleep 1; {aim}; down; up; sleep 0.12; down; up")).await;
+    let _ = until("words", "link after", 3000, || !selected().is_empty()).await;
+    println!(
+        "bench words link double {} triple {} after={:?}",
+        clicked[0],
+        clicked[1],
+        selected()
+    );
 }
 
 /// The XTEST step that moves the pointer to `(x, y)` of `widget`.

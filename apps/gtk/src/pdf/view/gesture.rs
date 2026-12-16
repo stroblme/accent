@@ -227,7 +227,10 @@ impl PdfView {
                     {
                         f(&obj, x, y);
                     }
-                    if let Some(f) = obj.imp().on_clicked.borrow().as_ref() {
+                    // Not where a link pressed has led.
+                    if !obj.imp().linked.get()
+                        && let Some(f) = obj.imp().on_clicked.borrow().as_ref()
+                    {
                         f(&obj, x, y, drag.current_event_state());
                     }
                 }
@@ -263,6 +266,16 @@ impl PdfView {
             obj,
             move |gesture, presses, x, y| {
                 obj.grab_focus();
+                // A press that followed a link ends its click: the rest of a double or triple
+                // click does nothing where the link led ([`PdfView::end_click`]).
+                if presses == 1 {
+                    obj.imp().linked.set(false);
+                } else if obj.imp().linked.get() {
+                    if presses >= 3 {
+                        gesture.reset();
+                    }
+                    return;
+                }
                 // A double click selects the word under it and a triple click the line, and a
                 // drag on from either grows by words or lines; a fourth press starts over, as
                 // in GTK's text view.
@@ -360,9 +373,10 @@ impl PdfView {
         match mode {
             Mode::Text => {}
             Mode::Read => {
-                // A shaky click is no selection. And the strip selects nothing: a drag there
-                // moves the page, which is its drag source's to claim (`organize.rs`).
-                if !imp.moved.get() || imp.thumbnails.get() {
+                // A shaky click is no selection, nor a drag on from a press that followed a
+                // link. And the strip selects nothing: a drag there moves the page, which is
+                // its drag source's to claim (`organize.rs`).
+                if !imp.moved.get() || imp.thumbnails.get() || imp.linked.get() {
                     return;
                 }
                 if let Some(gesture) = gesture {

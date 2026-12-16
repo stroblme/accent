@@ -321,6 +321,12 @@ impl PdfView {
         *self.imp().on_pressed.borrow_mut() = Some(Box::new(f));
     }
 
+    /// The press under way followed a link: the rest of its click does nothing (user decision
+    /// 2026-12-16), so a double click on a link follows it and selects nothing where it led.
+    pub fn end_click(&self) {
+        self.imp().linked.set(true);
+    }
+
     /// Report primary-click release and modifiers only after ruling out a drag. Highlight
     /// navigation must not fire when selection starts inside one; links retain press-time
     /// handling.
@@ -1106,6 +1112,9 @@ mod imp {
         /// What that drag's selection takes in at each end: a word after a double click, a line
         /// after a triple, as the click gesture counts the presses.
         pub unit: Cell<crate::pdf::Unit>,
+        /// Whether the press that began this click followed a link, so the rest of the click
+        /// does nothing where the link led: its drag, its release, a second or a third press.
+        pub linked: Cell<bool>,
         /// How far that drag has gone from its press, and whether Shift is held, while it scrolls
         /// the view at its edge: what each frame of that scroll takes up again
         /// ([`super::PdfView::edge_scroll`]).
@@ -1257,6 +1266,7 @@ mod imp {
                 slop: Cell::new(0.0),
                 moved: Cell::new(false),
                 unit: Cell::default(),
+                linked: Cell::new(false),
                 reach: Cell::new(None),
                 ticking: Cell::new(false),
                 mode: Cell::new(super::Mode::default()),

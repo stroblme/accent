@@ -371,8 +371,9 @@ drill_pdf_turned() {
 # paints them in, light and dark, and dims the current one on a page left white under the dark
 # theme. Then over a presented note a double click selects a word of the preview and of a table
 # cell, and Ctrl+F takes the preview's selection rather than its hidden editor's and the cell's,
-# which Ctrl+Shift+F takes too, a diagram label's being edited and a notebook output's (DESIGN.md,
-# PDF and Find bar).
+# which Ctrl+Shift+F takes too, a diagram label's being edited and a notebook output's. Last a
+# double and a triple click on a link follow it and select nothing where it led (DESIGN.md, PDF
+# and Find bar).
 drill_pdf_words() {
 	test -e "$pdfium" || { echo "SKIPPED the PDF words drill: no libpdfium"; return 0; }
 	launch 120 ACCENT_BENCH_PDF=words >"$dir/words"
@@ -396,7 +397,8 @@ drill_pdf_words() {
 		'bench words cell seeded query="psi"' \
 		'bench words cell search Some("omega")' \
 		'bench words diagram seeded query="eta"' \
-		'bench words notebook seeded query="lambda"'
+		'bench words notebook seeded query="lambda"' \
+		'bench words link double page=2 selected="" triple page=2 selected="" after="delta"'
 	# The page's own word rule is held. The note's double click beside it is GTK's and Pango's, whose
 	# word breaks differ between releases (Fedora 44 selects nothing on `a,b`), so it is only printed.
 	grep -qx 'bench words rule isn .* pdf="isn"' "$dir/words" &&

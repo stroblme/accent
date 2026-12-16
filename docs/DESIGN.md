@@ -1438,6 +1438,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
 - A drag selects the text under it, across page breaks as readily as within a page.
   A double click selects the word under it and a triple click its line, as in a note, and a drag on from either grows by words or by lines as GTK's text view does.
   A word is a run of letters, digits and underscores, as GtkSourceView reads one in `isn't` and `beta_gamma`, the run between two words is selected whole, a line is one as pdfium reads the page out, and a fourth press starts over.
+  **A press that follows a link ends its click** (user decision 2026-12-16), so a second or third press, a drag on from it and its release do nothing where the link led, and a double click on a link follows it and selects nothing there, where Papers, Evince and pdf.js select the word that comes under the pointer.
   The selection is its glyphs' boxes filled in the accent as one shape, so no seam shows where two of them meet or overlap, not even in the loupe at twice the scale.
 - A page turned by `/Rotate`, or shown from a box whose corner is not 0 0, is read and written as it is shown, every point between the page's own space and the view going through one transform, pdfium's page matrix with its y turned down (`Space`).
   So its text, selection and search marks, a note's highlights, other readers' comments and the drawing tools are where pdfium draws them, and what the tools write shows in the same place in poppler too.
