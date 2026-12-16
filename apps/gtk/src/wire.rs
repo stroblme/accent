@@ -963,8 +963,6 @@ pub fn wire_window(app: &Rc<App>) {
     ));
 }
 
-/// Consume Escape to leave presentation before other handlers. Otherwise reveal
-/// chrome and let focused handlers continue. Return whether the event was consumed.
 /// The shell holding the keyboard and where the press was, for a press in the active window
 /// that lands outside the shell's tab: the start of a click on chrome ([`wire_window`]).
 fn shell_left(app: &App, event: &gdk::Event) -> Option<(gtk::Widget, (f64, f64))> {
@@ -980,6 +978,8 @@ fn shell_left(app: &App, event: &gdk::Event) -> Option<(gtk::Widget, (f64, f64))
     (tab(&target) != tab(&shell)).then_some((shell, (x, y)))
 }
 
+/// Consume Escape to leave presentation before other handlers. Otherwise reveal
+/// chrome and let focused handlers continue. Return whether the event was consumed.
 pub fn escape_first(app: &Rc<App>) -> bool {
     if app.presenting.get().is_none() {
         app.show_chrome();

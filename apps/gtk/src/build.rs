@@ -1450,6 +1450,31 @@ thread_local! {
     static FONT: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
 }
 
+/// Register embedded icons and GtkSourceView language specifications and style schemes.
+///
+/// GResources make icons available before installation while retaining normal theme lookup
+/// for Adwaita names.
+pub(crate) fn install_icons() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Err(e) = gio::resources_register_include!("accent.gresource") {
+            tracing::warn!("icons: {e}");
+            return;
+        }
+        // Ahead of GtkSourceView's own, so our copies of its specs are the ones read (the
+        // first file of an id wins), and before any tab asks for a language: the path cannot change
+        // once read.
+        sourceview5::LanguageManager::default()
+            .prepend_search_path("resource:///io/github/stroblme/Accent/language-specs/");
+        sourceview5::StyleSchemeManager::default()
+            .append_search_path("resource:///io/github/stroblme/Accent/styles/");
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
+        gtk::IconTheme::for_display(&display).add_resource_path("/io/github/stroblme/Accent/icons");
+    });
+}
+
 /// Install application CSS for focus mode, compact chrome and editor theme integration.
 ///
 /// Focus mode uses opacity to preserve layout, focus and accessibility. Hidden bars remove
@@ -1504,31 +1529,6 @@ thread_local! {
 // black, a dark band on a dark theme. Only its label is dimmed: a dimmed backing would let the
 // title show through. It fades in, and goes at once as the pointer leaves, with the row's tint,
 // which libadwaita does not fade: a fade out would leave a tinted patch behind the pointer.
-/// Register embedded icons and GtkSourceView language specifications and style schemes.
-///
-/// GResources make icons available before installation while retaining normal theme lookup
-/// for Adwaita names.
-pub(crate) fn install_icons() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        if let Err(e) = gio::resources_register_include!("accent.gresource") {
-            tracing::warn!("icons: {e}");
-            return;
-        }
-        // Ahead of GtkSourceView's own, so our copies of its specs are the ones read (the
-        // first file of an id wins), and before any tab asks for a language: the path cannot change
-        // once read.
-        sourceview5::LanguageManager::default()
-            .prepend_search_path("resource:///io/github/stroblme/Accent/language-specs/");
-        sourceview5::StyleSchemeManager::default()
-            .append_search_path("resource:///io/github/stroblme/Accent/styles/");
-        let Some(display) = gdk::Display::default() else {
-            return;
-        };
-        gtk::IconTheme::for_display(&display).add_resource_path("/io/github/stroblme/Accent/icons");
-    });
-}
-
 fn install_chrome_css() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
