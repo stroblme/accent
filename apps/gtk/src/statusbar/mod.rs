@@ -12,6 +12,8 @@ use accent_api::link::Stop;
 use gtk::glib;
 use gtk::prelude::*;
 
+pub(crate) mod window;
+
 /// The vault's line while a stopped walk leaves the index partial.
 pub const PAUSED: &str = "Indexing paused";
 /// The line while the tab in front is a PDF still being opened.
@@ -114,7 +116,7 @@ impl Bar {
         busy.set_visible_child(&progress);
         busy.set_visible(false);
         // The control for the line beside it. No action name: nothing else offers a Stop, so it
-        // would be an action for one button, and the window wires it in `wire_window`.
+        // would be an action for one button, and the window wires it in `wire_statusbar`.
         let index_label = label(false);
         let index = bar_button(&index_label, None, "");
         // A copy's Stop needs nothing from the window, so it is wired here.

@@ -1010,113 +1010,6 @@ impl App {
         sidebar.follow_outline(&tab.rel(), row, shown);
     }
 
-    /// The file's own facts in the status bar: what it is, whether it is saved, and its one
-    /// count — a note's words, a code tab's diagnostics, a PDF's page.
-    fn sync_status(&self) {
-        let doc = self.active_doc();
-        let (kind, facts) = match &doc {
-            Some(Doc::Text(tab)) => match tab.flavour() {
-                editor::Flavour::Note(syntax) => (
-                    Some(match syntax {
-                        accent_core::note::Syntax::Markdown => "Markdown".to_string(),
-                        accent_core::note::Syntax::Org => "Org".to_string(),
-                    }),
-                    Some(statusbar::words_label(tab.words())),
-                ),
-                // A code tab counts what is wrong with it instead: words are a prose fact.
-                editor::Flavour::Code => (
-                    Some(statusbar::code_label(
-                        tab.language().as_deref(),
-                        &tab.encoding_label(),
-                    )),
-                    diagnostics::counts(&tab.diagnostics()),
-                ),
-                editor::Flavour::Csv(delim) => (
-                    Some(statusbar::code_label(
-                        Some(if delim == Some(b'\t') { "TSV" } else { "CSV" }),
-                        &tab.encoding_label(),
-                    )),
-                    None,
-                ),
-            },
-            // Where the reader is, in the slot a note fills with its word count — and what the
-            // pointer is doing to the page, while it is doing anything but reading.
-            Some(Doc::Pdf(pdf)) => {
-                let facts = match (pdf.page_label(), pdf.mode_label()) {
-                    (Some(page), Some(mode)) => Some(format!("{page} · {mode}")),
-                    (page, mode) => page.or_else(|| mode.map(str::to_string)),
-                };
-                (Some("PDF".to_string()), facts)
-            }
-            Some(Doc::Diagram(d)) => (Some("Diagram".to_string()), d.facts()),
-            // A notebook's cells, and after them what is wrong with its code, in every cell.
-            Some(Doc::Notebook(n)) => (
-                Some(n.kind_label()),
-                Some(match n.diagnostics_counts() {
-                    Some(counts) => format!("{} · {counts}", n.facts()),
-                    None => n.facts(),
-                }),
-            ),
-            Some(Doc::Image(_)) => (Some("Image".to_string()), None),
-            Some(Doc::Terminal(_)) => (Some("Terminal".to_string()), None),
-            Some(Doc::Rendered(_)) => (Some("Preview".to_string()), None),
-            Some(Doc::Graph(g)) => (Some("Graph".to_string()), Some(g.facts())),
-            Some(Doc::Status(_) | Doc::Loading(_)) | Some(Doc::Diff(_)) | None => (None, None),
-        };
-        self.statusbar.set_kind(kind.as_deref());
-        let starting = doc
-            .as_ref()
-            .and_then(Doc::language_document)
-            .and_then(|doc| doc.starting());
-        self.statusbar.set_starting(starting.as_deref());
-        self.statusbar
-            .set_checking(self.active().and_then(|tab| tab.lang.checking.get()));
-        self.statusbar
-            .set_front(self.active().map(|tab| tab.rel()).as_deref());
-        // The count of what is wrong with a document is also the switch that keeps it out of the
-        // text, and a PDF's page count opens the page commands for that page; every other count
-        // is a readout with nothing to press.
-        let hidden = match &doc {
-            Some(Doc::Text(tab)) if tab.flavour() == editor::Flavour::Code && facts.is_some() => {
-                Some(tab.diagnostics_hidden())
-            }
-            Some(Doc::Notebook(n)) if n.diagnostics_counts().is_some() => {
-                Some(n.diagnostics_hidden())
-            }
-            _ => None,
-        };
-        let press = match (&doc, hidden) {
-            (_, Some(true)) => Some("Show these in the text"),
-            (_, Some(false)) => Some("Hide these in the text; the pointer still shows them"),
-            (Some(Doc::Pdf(pdf)), None) if pdf.page_count() > 0 => Some("Add or delete a page"),
-            (Some(Doc::Diagram(_)), None) => Some("Go to, add or delete a page"),
-            _ => None,
-        };
-        self.statusbar.set_facts(facts.as_deref(), press);
-        // Only a text tab has a buffer that can be ahead of the disk; the dot is the tab's own,
-        // so one symbol means "unsaved" in both places.
-        self.statusbar.set_unsaved(match &doc {
-            Some(Doc::Text(t)) => t.save.modified.get(),
-            Some(Doc::Diagram(d)) => d.save.modified.get(),
-            Some(Doc::Notebook(n)) => n.save.modified.get(),
-            _ => false,
-        });
-        self.sync_selection();
-        self.sync_branch();
-        self.sync_details();
-    }
-
-    /// The status bar's count of what is selected in the text tab in front, or nothing where
-    /// nothing is.
-    fn sync_selection(&self) {
-        let chars = match self.active_doc() {
-            Some(Doc::Text(tab)) => tab.selected_chars(),
-            _ => 0,
-        };
-        let text = (chars > 0).then(|| statusbar::characters_label(chars));
-        self.statusbar.set_selected(text.as_deref());
-    }
-
     /// Restyle custom-painted content after theme or accent changes, before the next paint.
     ///
     /// AdwStyleManager notifies before installing new CSS, so synchronous colour reads still
@@ -1201,18 +1094,6 @@ impl App {
             true => self.open_terminal_named(named),
             false => self.open_path(named),
         }
-    }
-
-    /// Show the active file's repository branch, including nested repositories, dimmed while that
-    /// repository is fetched; comparisons retain the prior readout.
-    fn sync_branch(&self) {
-        let Some(git) = self.git.get() else {
-            return;
-        };
-        let key = self.active_doc().and_then(|d| d.file());
-        self.statusbar
-            .set_branch(git.branch_label(key.as_deref()).as_deref());
-        self.statusbar.set_fetching(git.fetching(key.as_deref()));
     }
 
     /// Follow the focused shell without opening a vault or index on its directory.
@@ -1369,20 +1250,6 @@ impl App {
                 tab.set_head(head);
             }
         });
-    }
-
-    /// Tell the status bar whether the active tab is a PDF still being opened: not one whose bytes
-    /// are on their way, which the status bar counts, nor one whose fetch failed.
-    fn sync_opening(self: &Rc<Self>) {
-        let opening = self
-            .active_doc()
-            .and_then(|doc| doc.pdf().cloned())
-            .is_some_and(|pdf| {
-                pdf.opening()
-                    && !pdf.fetch_failed()
-                    && !self.fetching.borrow().contains_key(&pdf.key())
-            });
-        self.statusbar.set_opening(opening);
     }
 
     /// Toggle the shared Minimap preference in every window, as Preferences does.

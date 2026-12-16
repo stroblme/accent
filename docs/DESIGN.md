@@ -3094,7 +3094,7 @@ In a bibliography list, `Ctrl+Z` undoes and `Ctrl+Shift+Z` / `Ctrl+Y` redoes thr
 | Palette query | 50 ms | `palette/mod.rs::DEBOUNCE` |
 | Search progress pulse | 80 ms | `sidebar/search.rs::PULSE` |
 | Connection progress pulse | 80 ms | `connect.rs::PULSE` |
-| A copy's count on the status bar, by file or by byte | 200 ms | `statusbar.rs::TICK` |
+| A copy's count on the status bar, by file or by byte | 200 ms | `statusbar/mod.rs::TICK` |
 | Automatic reconnect | after 1, 2, 4, 8, 16 s, then every 30 s, for 10 min; the banner's count ticks every 1 s | `reconnect.rs::backoff`, `GIVE_UP` |
 | Preview re-render, a note's word count | 300 ms | `main.rs::RENDER` |
 | The graph's crossfade between two pictures, and its lit node held once the pointer leaves it | 150 ms | `graph/view.rs::FADE_MS`, `LINGER` |

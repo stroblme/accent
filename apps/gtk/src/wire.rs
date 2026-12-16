@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::save::SavesModel;
+use crate::statusbar::window::wire_statusbar;
 
 /// Everything one pane's tab view has to answer for. Called for the pane the window is built with
 /// and for every pane a split adds, so a new pane behaves exactly like the first one.
@@ -690,16 +691,7 @@ fn wire_empty_drop(app: &Rc<App>) {
 }
 
 pub fn wire_window(app: &Rc<App>) {
-    // The bottom bar of an `AdwToolbarView` is a `GtkWindowHandle`, so a secondary press anywhere
-    // in it asks the shell for the window menu — Restore / Minimize / Maximize / Close under a
-    // footer that is one line of the document's own facts. Claim the press and do nothing with it.
-    // Only button 3: dragging the window by the bar is button 1 and is left alone.
-    let quiet = gtk::GestureClick::new();
-    quiet.set_button(gdk::BUTTON_SECONDARY);
-    quiet.connect_pressed(|gesture, _, _, _| {
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-    });
-    app.statusbar.widget().add_controller(quiet);
+    wire_statusbar(app);
     wire_empty_drop(app);
 
     // Find searches the column the keyboard is in (user decision 2026-11-06): the keyboard moved
@@ -740,128 +732,6 @@ pub fn wire_window(app: &Rc<App>) {
         }
     });
 
-    // Stop / Resume beside the indexing readout. Both are round trips on a remote vault, whose
-    // walk runs on the host, so neither is made on the main loop.
-    //
-    // Resume says so at once — a walk is starting, and a second press would post a second one.
-    // Stop does not: the walk runs until the batch it is on commits, and it is still Stop until
-    // the worker answers with a reconcile that says it stopped.
-    app.statusbar.index_control().connect_clicked(glib::clone!(
-        #[weak]
-        app,
-        move |_| {
-            let (Some(vault), weak) = (app.vault().cloned(), Rc::downgrade(&app)) else {
-                return;
-            };
-            let resume = app.statusbar.indexing() == statusbar::Indexing::Paused;
-            if resume {
-                app.statusbar.set_indexing(statusbar::Indexing::Running);
-            }
-            glib::spawn_future_local(async move {
-                let asked = crate::work::attempt("reach the vault", move || match resume {
-                    true => vault.resume_indexing(),
-                    false => vault.stop_indexing(),
-                })
-                .await;
-                if let (Err(why), Some(app)) = (asked, weak.upgrade()) {
-                    app.toast(&why);
-                }
-            });
-        }
-    ));
-
-    // The PDF text line's Stop, a round trip on a remote vault too. The line goes at once: the
-    // pass ends with the page it is on, and says so.
-    app.statusbar
-        .pdf_text_control()
-        .connect_clicked(glib::clone!(
-            #[weak]
-            app,
-            move |_| {
-                let (Some(vault), weak) = (app.vault().cloned(), Rc::downgrade(&app)) else {
-                    return;
-                };
-                app.statusbar.set_pdf_text(None);
-                glib::spawn_future_local(async move {
-                    let asked =
-                        crate::work::attempt("reach the vault", move || vault.stop_pdf_text())
-                            .await;
-                    if let (Err(why), Some(app)) = (asked, weak.upgrade()) {
-                        app.toast(&why);
-                    }
-                });
-            }
-        ));
-
-    // The diagnostic count is also the switch that keeps what it counts out of the text: the
-    // squiggles, the gutter marks and the messages at the ends of the lines all go, while the
-    // count itself and the hover stay, so a diagnostic that is in the way is still readable by
-    // pointing at its line. Per tab, as everything else in that corner of the bar is.
-    //
-    // A PDF's page count opens the page commands instead, acting on the page it names: the same
-    // three the page's own menu offers. Parented on the button, as the zoom's menu is below, and
-    // opening upwards, the bar being the window's bottom edge.
-    app.statusbar.facts_control().connect_clicked(glib::clone!(
-        #[weak]
-        app,
-        move |button| {
-            if app.active_pdf().is_some() {
-                let menu = gio::Menu::new();
-                for action in pdftab::PAGE_ACTIONS {
-                    menu.append(Some(label_of(action)), Some(action));
-                }
-                bar_menu(&app, button, &menu);
-                return;
-            }
-            // A diagram's goes to a page too, which its `Ctrl+G` (Group) does not.
-            if app.active_diagram().is_some() {
-                let menu = gio::Menu::new();
-                let go = "win.diagram-go-to-page";
-                menu.append(Some(label_of(go)), Some(go));
-                let pages = gio::Menu::new();
-                for action in [
-                    "win.diagram-add-page-before",
-                    "win.diagram-add-page-after",
-                    "win.diagram-delete-page",
-                ] {
-                    pages.append(Some(label_of(action)), Some(action));
-                }
-                menu.append_section(None, &pages);
-                bar_menu(&app, button, &menu);
-                return;
-            }
-            if let Some(notebook) = app.active_notebook() {
-                notebook.hide_diagnostics(!notebook.diagnostics_hidden());
-                return app.sync_status();
-            }
-            let Some(tab) = app.active() else {
-                return;
-            };
-            tab.hide_diagnostics(!tab.diagnostics_hidden());
-            // For the tooltip, which now offers the other half.
-            app.sync_status();
-        }
-    ));
-
-    // Right-click over the zoom readout: a PDF's two fitting modes, which otherwise live only in
-    // the palette. Parented on the status bar's own button rather than in a header bar, so the
-    // popover has a plain widget to hang off, and opening upwards as the page count's does.
-    //
-    // The claim comes before anything else and happens whatever the tab is. `GtkButton`'s own
-    // gesture is primary-only, so without it the press bubbled past the readout into the window
-    // handle above and the shell's window menu took the pointer over our popover.
-    let fit = gtk::GestureClick::new();
-    fit.set_button(gdk::BUTTON_SECONDARY);
-    fit.connect_pressed(glib::clone!(
-        #[weak]
-        app,
-        move |gesture, _, _, _| {
-            gesture.set_state(gtk::EventSequenceState::Claimed);
-            fit_menu(&app);
-        }
-    ));
-    app.statusbar.zoom().add_controller(fit);
-
     // F10's menu hangs from the main header bar, hidden while presenting, so the keyboard GTK
     // gives its button back as it closes reaches nothing: what is presented takes it instead.
     app.menu.connect_active_notify(glib::clone!(
@@ -882,45 +752,6 @@ pub fn wire_window(app: &Rc<App>) {
             });
         }
     ));
-
-    // While presenting, a press GTK aims at the document although the status bar is up where
-    // it lands (`App::bar_widget_at` says when) goes to the bar instead: a click activates the
-    // control there, a right-click on the zoom readout opens its menu. On the content, in the
-    // capture phase, so it sees only presses aimed past the bar, and before the document does.
-    let stray = gtk::GestureClick::builder()
-        .button(0)
-        .propagation_phase(gtk::PropagationPhase::Capture)
-        .build();
-    stray.connect_pressed(glib::clone!(
-        #[weak]
-        app,
-        move |gesture, _, x, y| {
-            let Some(picked) = gesture
-                .widget()
-                .and_then(|content| app.bar_widget_at(&content, x, y))
-            else {
-                return;
-            };
-            gesture.set_state(gtk::EventSequenceState::Claimed);
-            let zoom = app.statusbar.zoom();
-            match gesture.current_button() {
-                // The label under the pointer has no activation; the button around it has.
-                gdk::BUTTON_PRIMARY => {
-                    let bar = app.statusbar.widget();
-                    let _ = std::iter::successors(Some(picked), |w| w.parent())
-                        .take_while(|w| w != bar)
-                        .find(|w| w.activate());
-                }
-                gdk::BUTTON_SECONDARY if picked == *zoom || picked.is_ancestor(zoom) => {
-                    fit_menu(&app)
-                }
-                _ => {}
-            }
-        }
-    ));
-    if let Some(content) = app.toolbar.content() {
-        content.add_controller(stray);
-    }
 
     app.sidebar_column.connect_visible_notify(glib::clone!(
         #[weak]
@@ -1406,48 +1237,6 @@ pub fn dismiss(app: &App) -> bool {
         }
         None => false,
     }
-}
-
-/// A PDF's and a diagram's two fitting modes, off the zoom readout; nothing for any other tab.
-fn fit_menu(app: &Rc<App>) {
-    let actions = match (app.active_pdf(), app.active_diagram()) {
-        (Some(_), _) => ["win.pdf-fit-width", "win.pdf-fit-page"],
-        (None, Some(_)) => ["win.diagram-fit-width", "win.diagram-fit-height"],
-        (None, None) => return,
-    };
-    let menu = gio::Menu::new();
-    for action in actions {
-        menu.append(Some(label_of(action)), Some(action));
-    }
-    bar_menu(app, app.statusbar.zoom(), &menu);
-}
-
-/// Open status menus upward. Keep the presentation status bar visible while open;
-/// recheck pointer hover on close (`App::hover_status`), and give the keyboard back to where it
-/// was.
-fn bar_menu(app: &Rc<App>, host: &impl IsA<gtk::Widget>, menu: &gio::Menu) {
-    let had = app.focused().map(|w| w.downgrade());
-    let popover = crate::widgets::popup_menu(host, menu, None);
-    popover.set_position(gtk::PositionType::Top);
-    popover.connect_closed(glib::clone!(
-        #[weak]
-        app,
-        move |_| {
-            app.hover_status(app.pointer());
-            // GTK hands the keyboard to the button the menu hangs from once `closed` is over,
-            // past `popup_menu`'s giving it back, and under F5 the button goes with the bar.
-            let (app, had) = (Rc::downgrade(&app), had.clone());
-            glib::idle_add_local_once(move || {
-                let Some(app) = app.upgrade() else { return };
-                let bar = app.statusbar.widget();
-                if app.focused().is_some_and(|f| f.is_ancestor(bar))
-                    && let Some(had) = had.and_then(|w| w.upgrade())
-                {
-                    had.grab_focus();
-                }
-            });
-        }
-    ));
 }
 
 /// What a tab's menu names of `doc`'s file: a preview tab's note, a terminal editor's file, and
