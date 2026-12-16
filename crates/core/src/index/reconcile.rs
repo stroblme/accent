@@ -85,35 +85,7 @@ impl Index {
         }
         let linked = self.linked_outside(&canonical_root, dir)?;
         let t_scan = Instant::now();
-        // The scan writes nothing and has no total until it ends, which on a large vault over
-        // slow storage (Android's shared storage) is seconds. So it walks on a thread of its own,
-        // and this one says how many files it has found every [`SCAN_TICK`] until it answers.
-        let found = AtomicUsize::new(0);
-        let scan = std::thread::scope(|s| {
-            let (tx, rx) = mpsc::channel();
-            let found = &found;
-            let walk = s.spawn(move || {
-                let _ = tx.send(walk::scan_until(root, dir, &linked, opts, stop, found));
-            });
-            loop {
-                match rx.recv_timeout(SCAN_TICK) {
-                    Ok(scan) => break scan,
-                    Err(RecvTimeoutError::Timeout) => on_progress(
-                        self,
-                        Progress {
-                            phase: Phase::Scan,
-                            done: found.load(Ordering::Relaxed),
-                            total: 0,
-                        },
-                    ),
-                    // Only a walk that panicked hangs up without answering.
-                    Err(RecvTimeoutError::Disconnected) => {
-                        std::panic::resume_unwind(walk.join().unwrap_err())
-                    }
-                }
-            }
-        });
-        let mut scan = scan;
+        let mut scan = self.scan_reporting(root, dir, &linked, opts, stop, &mut on_progress);
         if let Some(top) = top {
             self.alias_held_outside(dir, &mut scan)?;
             scan.files.insert(0, top);
@@ -169,27 +141,8 @@ impl Index {
             },
         );
 
-        // One pass over `files` into memory. 47k rows of five integers is a few MB and turns the
-        // per-file diff into a hash lookup instead of a query.
-        let mut existing: HashMap<String, (i64, i64, i64, i64)> = HashMap::new();
+        let mut existing = self.indexed_stats(dir)?;
         let (lo, hi) = path::subtree_range(dir);
-        {
-            // Two statements, as one `?1 = '' OR …` would scan the table for a folder too.
-            let mut st = self.conn.prepare(match dir {
-                "" => "SELECT id, rel_path, mtime_ns, size, ino FROM files",
-                _ => {
-                    "SELECT id, rel_path, mtime_ns, size, ino FROM files
-                      WHERE rel_path = ?1 OR (rel_path >= ?2 AND rel_path < ?3)"
-                }
-            })?;
-            let mut rows = match dir {
-                "" => st.query([])?,
-                _ => st.query(params![dir, lo, hi])?,
-            };
-            while let Some(r) = rows.next()? {
-                existing.insert(r.get(1)?, (r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?));
-            }
-        }
 
         // Nothing to compare against: the cold build, which resolves its links in one pass at
         // the end rather than file by file. Never a folder's walk, the rest of the vault's links
@@ -342,6 +295,70 @@ impl Index {
         }
 
         Ok(stats)
+    }
+
+    /// [`walk::scan_until`] of `dir` on a thread of its own. The scan writes nothing and has no
+    /// total until it ends, which on a large vault over slow storage (Android's shared storage)
+    /// is seconds, so this thread says how many files it has found every [`SCAN_TICK`] until it
+    /// answers.
+    fn scan_reporting(
+        &mut self,
+        root: &Path,
+        dir: &str,
+        linked: &[PathBuf],
+        opts: &ScanOptions,
+        stop: &(dyn Fn() -> bool + Sync),
+        on_progress: &mut impl FnMut(&mut Index, Progress),
+    ) -> walk::ScanResult {
+        let found = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            let found = &found;
+            let walk = s.spawn(move || {
+                let _ = tx.send(walk::scan_until(root, dir, linked, opts, stop, found));
+            });
+            loop {
+                match rx.recv_timeout(SCAN_TICK) {
+                    Ok(scan) => break scan,
+                    Err(RecvTimeoutError::Timeout) => on_progress(
+                        self,
+                        Progress {
+                            phase: Phase::Scan,
+                            done: found.load(Ordering::Relaxed),
+                            total: 0,
+                        },
+                    ),
+                    // Only a walk that panicked hangs up without answering.
+                    Err(RecvTimeoutError::Disconnected) => {
+                        std::panic::resume_unwind(walk.join().unwrap_err())
+                    }
+                }
+            }
+        })
+    }
+
+    /// The rows at `dir` and under it as `(id, mtime_ns, size, ino)` by path, `""` being the whole
+    /// vault. One pass over `files` into memory: 47k rows of five integers is a few MB and turns
+    /// the per-file diff into a hash lookup instead of a query.
+    fn indexed_stats(&self, dir: &str) -> Result<HashMap<String, (i64, i64, i64, i64)>> {
+        let (lo, hi) = path::subtree_range(dir);
+        // Two statements, as one `?1 = '' OR …` would scan the table for a folder too.
+        let mut st = self.conn.prepare(match dir {
+            "" => "SELECT id, rel_path, mtime_ns, size, ino FROM files",
+            _ => {
+                "SELECT id, rel_path, mtime_ns, size, ino FROM files
+                  WHERE rel_path = ?1 OR (rel_path >= ?2 AND rel_path < ?3)"
+            }
+        })?;
+        let mut rows = match dir {
+            "" => st.query([])?,
+            _ => st.query(params![dir, lo, hi])?,
+        };
+        let mut existing = HashMap::new();
+        while let Some(r) = rows.next()? {
+            existing.insert(r.get(1)?, (r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?));
+        }
+        Ok(existing)
     }
 
     /// Set whether commits wait for disk sync. Initial indexing skips syncs for speed. It holds
