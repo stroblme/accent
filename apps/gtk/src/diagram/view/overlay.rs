@@ -175,7 +175,8 @@ impl DiagramView {
             overlay.anchors(pointer);
         }
         if let Some(drag) = drag.as_ref().filter(|_| imp.moved.get()) {
-            overlay.drag(self, drag, preview.as_ref(), pointer);
+            let dragged = imp.dragged.borrow();
+            overlay.drag(drag, &dragged, preview.as_ref(), pointer);
         }
     }
 }
@@ -397,23 +398,24 @@ impl Overlay<'_> {
         }
     }
 
-    /// What `drag`, past its slop, shows over the page with the pointer at `pointer`.
-    fn drag(&self, view: &DiagramView, drag: &Drag, preview: Option<&Preview>, pointer: Point) {
+    /// What `drag`, past its slop, shows over the page with the pointer at `pointer`, the edit it
+    /// asks for and the guides it snapped to being `dragged` ([`DiagramView::drag_edit`]).
+    fn drag(
+        &self,
+        drag: &Drag,
+        dragged: &(Option<Edit>, Vec<guide::Line>),
+        preview: Option<&Preview>,
+        pointer: Point,
+    ) {
         let (snapshot, frame, sheet, accent) = (self.snapshot, self.frame, self.sheet, self.accent);
-        let mods = view.imp().mods.get();
+        let (edit, lines) = dragged;
         match drag {
-            Drag::Move {
-                from,
-                ids,
-                bounds,
-                guides,
-                ..
-            } => {
-                let (d, lines) = view.move_delta(*from, pointer, bounds, guides, mods);
+            Drag::Move { ids, .. } => {
                 // A copy, or too many cells to show live: their box moves, dashed as draw.io's
                 // preview shape is (`mxGraphHandler.createPreviewShape`).
                 let moved = ids.iter().filter_map(|id| sheet.frame_of(id));
                 if matches!(preview, Some(Preview::Boxed { .. }))
+                    && let Some(Edit::Move { delta: d, .. } | Edit::Copy { delta: d, .. }) = edit
                     && let Some(r) = moved.reduce(|a, b| a.union(&b))
                 {
                     let builder = gsk::PathBuilder::new();
@@ -422,7 +424,7 @@ impl Overlay<'_> {
                     stroke.set_dash(&[3.0, 3.0]);
                     snapshot.append_stroke(&builder.to_path(), &stroke, &accent);
                 }
-                guide_lines(snapshot, frame, &lines, &accent);
+                guide_lines(snapshot, frame, lines, &accent);
             }
             Drag::Band { from, .. } => {
                 let r = frame.rect(&Rect::from_corners(*from, pointer));
@@ -438,20 +440,7 @@ impl Overlay<'_> {
                     self.outline(&frame.rect(rect));
                 }
             }
-            Drag::Resize {
-                from,
-                handle,
-                rect,
-                rotation,
-                guides,
-                fixed,
-                ..
-            } => {
-                let delta = Point::new(pointer.x - from.x, pointer.y - from.y);
-                let (_, lines) =
-                    view.resize_to(rect, *rotation, *handle, delta, guides, mods, *fixed);
-                guide_lines(snapshot, frame, &lines, &accent);
-            }
+            Drag::Resize { .. } => guide_lines(snapshot, frame, lines, &accent),
             Drag::Rotate { .. }
             | Drag::Connect { .. }
             | Drag::End { .. }

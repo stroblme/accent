@@ -172,12 +172,14 @@ impl DiagramView {
     /// what a Properties row holds.
     pub(super) fn update_preview(&self, sheet: &Sheet) {
         let imp = self.imp();
-        let edit = match imp.drag.borrow().as_ref() {
+        let dragged = match imp.drag.borrow().as_ref() {
             Some(drag) if imp.moved.get() => {
                 self.drag_edit(drag, imp.pointer.get(), imp.mods.get())
             }
-            _ => None,
+            _ => (None, Vec::new()),
         };
+        let edit = dragged.0.clone();
+        imp.dragged.replace(dragged);
         if let Some(f) = imp.on_drag.borrow().as_ref() {
             f(edit.as_ref());
         }

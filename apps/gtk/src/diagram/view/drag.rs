@@ -479,11 +479,18 @@ impl DiagramView {
     }
 
     /// What a move, a resize, a turn or a drawing asks for with the pointer at `p` and `mods`
-    /// held: the edit its release makes, and the one the live preview shows meanwhile. `None`
-    /// for any other drag.
-    pub(super) fn drag_edit(&self, drag: &Drag, p: Point, mods: Mods) -> Option<Edit> {
+    /// held: the edit its release makes, and the one the live preview shows meanwhile, `None`
+    /// for any other drag. Beside it the guides a move or a resize snapped to, which the overlay
+    /// draws.
+    pub(super) fn drag_edit(
+        &self,
+        drag: &Drag,
+        p: Point,
+        mods: Mods,
+    ) -> (Option<Edit>, Vec<guide::Line>) {
         let free = mods.free;
-        match drag {
+        let mut lines = Vec::new();
+        let edit = match drag {
             Drag::Draw { tool, from } => {
                 let snap = |q: Point| geometry::snap_point(q, self.grid(free));
                 let rect = Rect::from_corners(snap(*from), snap(p));
@@ -491,7 +498,10 @@ impl DiagramView {
             }
             // Each end on no shape dangles as an end dragged does, the second from the first.
             Drag::Connect { from } => {
-                let (sheet, scale) = (self.sheet()?, self.scale());
+                let Some(sheet) = self.sheet() else {
+                    return (None, lines);
+                };
+                let scale = self.scale();
                 let (mut source, mut target) =
                     sheet.connect_ends(*from, p, TOLERANCE / scale, HANDLE / scale);
                 if source.0.is_none() {
@@ -504,18 +514,18 @@ impl DiagramView {
                 let line = source.0.is_some() || target.0.is_some() || source.1 != target.1;
                 line.then_some(Edit::Connect { source, target })
             }
+            // A move of only pinned cells makes no edit, its guides showing all the same.
             Drag::Move {
                 from,
                 ids,
                 bounds,
                 guides,
                 ..
-            } if !ids.is_empty() => {
-                let (ids, delta) = (
-                    ids.clone(),
-                    self.move_delta(*from, p, bounds, guides, mods).0,
-                );
-                Some(match mods.copy {
+            } => {
+                let (delta, snapped) = self.move_delta(*from, p, bounds, guides, mods);
+                lines = snapped;
+                let ids = ids.clone();
+                (!ids.is_empty()).then_some(match mods.copy {
                     true => Edit::Copy { ids, delta },
                     false => Edit::Move { ids, delta },
                 })
@@ -530,8 +540,9 @@ impl DiagramView {
                 fixed,
             } => {
                 let delta = Point::new(p.x - from.x, p.y - from.y);
-                let (rect, _) =
+                let (rect, snapped) =
                     self.resize_to(rect, *rotation, *handle, delta, guides, mods, *fixed);
+                lines = snapped;
                 Some(Edit::Resize {
                     id: id.clone(),
                     rect,
@@ -540,7 +551,7 @@ impl DiagramView {
             }
             Drag::Rotate { id, rect } => {
                 let (id, degrees) = (id.clone(), self.turn_to(rect, p, mods));
-                Some(match self.sheet()?.is_edge(&id) {
+                self.sheet().map(|sheet| match sheet.is_edge(&id) {
                     true => Edit::Turn {
                         id,
                         centre: rect.centre(),
@@ -564,7 +575,9 @@ impl DiagramView {
                     _ => {
                         let scale = self.scale();
                         // The other handles a bend dropped on goes.
-                        let sheet = self.sheet()?;
+                        let Some(sheet) = self.sheet() else {
+                            return (None, lines);
+                        };
                         let others = [route.first(), route.last()].into_iter().flatten().copied();
                         let bends = sheet.knobs(id, route).into_iter().filter_map(|k| {
                             matches!(k.0, Knob::Bend(_))
@@ -599,7 +612,8 @@ impl DiagramView {
                 end: self.end_to(p, *other, *anchor, mods),
             }),
             _ => None,
-        }
+        };
+        (edit, lines)
     }
 
     /// Where the handle of edge `id`'s label sits on screen, routed along `route`: moved off
@@ -655,7 +669,8 @@ impl DiagramView {
     pub(super) fn end_drag(&self, drag: Drag, x: f64, y: f64, moved: bool, mods: Mods) {
         let p = self.page_at(x, y);
         let Some(sheet) = self.sheet() else { return };
-        if let Some(edit) = self.drag_edit(&drag, p, mods).filter(|_| moved) {
+        let (edit, _) = self.drag_edit(&drag, p, mods);
+        if let Some(edit) = edit.filter(|_| moved) {
             return self.emit(self.settled(&drag, edit, p, mods));
         }
         match drag {

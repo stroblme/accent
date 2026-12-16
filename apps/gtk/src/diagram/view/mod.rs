@@ -710,6 +710,9 @@ mod imp {
         pub editing: RefCell<Option<CellId>>,
         pub(super) drag: RefCell<Option<Drag>>,
         pub(super) preview: RefCell<Option<Preview>>,
+        /// What the drag under way asks for this frame and the guides it snapped to
+        /// ([`super::DiagramView::drag_edit`]), which the overlay draws.
+        pub(super) dragged: RefCell<(Option<Edit>, Vec<accent_drawio::guide::Line>)>,
         /// Whether the drag under way has gone past `slop`.
         pub moved: Cell<bool>,
         /// How far, in pixels, the press under way may travel and still be a click, more with a
@@ -769,6 +772,7 @@ mod imp {
                 editing: RefCell::new(None),
                 drag: RefCell::new(None),
                 preview: RefCell::new(None),
+                dragged: RefCell::new((None, Vec::new())),
                 moved: Cell::new(false),
                 slop: Cell::new(0.0),
                 pointer: Cell::new(Point::default()),
