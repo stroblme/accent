@@ -12,7 +12,6 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDecay
@@ -79,7 +78,6 @@ import io.github.stroblme.accent.PdfPlace
 import io.github.stroblme.accent.VaultModel
 import io.github.stroblme.accent.failure
 import io.github.stroblme.accent.ffi.Comment
-import io.github.stroblme.accent.ffi.Glyph
 import io.github.stroblme.accent.ffi.InkStyle
 import io.github.stroblme.accent.ffi.LinkTarget
 import io.github.stroblme.accent.ffi.Outline
@@ -417,23 +415,14 @@ private fun Pages(
     val colors = MaterialTheme.colorScheme
     val theme = remember(colors, inverted) { pageTheme(colors.surface.dark(), inverted) }
 
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    /** How far the pages are pushed sideways: 0 at fit width, negative once they are wider. */
-    var panX by remember { mutableFloatStateOf(0f) }
-    /** How much further apart the fingers have got since the pinch began; 1 while none is on. */
-    var live by remember { mutableFloatStateOf(1f) }
-    /** Where they were between them when it began, and how far they have moved since. */
-    var pivot by remember { mutableStateOf(Offset.Zero) }
-    var shift by remember { mutableStateOf(Offset.Zero) }
-
     val gap = with(density) { PAGE_GAP.toPx() }
     val pages = remember(doc) { Pagination(doc.sizes, gap) }
     // The room the column keeps above its first page, the bar's height, so the document opens
     // below the bar and that room scrolls away. State, since the tap and the gestures below
     // capture what they read once.
-    val room by rememberUpdatedState(clear)
-    val maxZoom = remember(viewport) { ceiling(viewport) }
+    val room = rememberUpdatedState(clear)
+    val view = rememberViewport(pages, list, room)
+    val maxZoom = remember(view.size) { ceiling(view.size) }
 
     /** Collect composed pages' `/Link` boxes for tap hit-testing above the pages. */
     val links = remember(doc) { mutableStateMapOf<Int, List<PdfLinkBox>>() }
@@ -445,33 +434,17 @@ private fun Pages(
     var shown by remember(doc) { mutableStateOf<List<Comment>?>(null) }
     val notesOn = remember(notes) { notes.groupBy { it.page.toInt() } }
     val openNote by rememberUpdatedState(onNote)
-    /** The glyphs of the pages a selection has needed, read once each. */
-    val glyphs = remember(doc) { mutableStateMapOf<Int, List<Glyph>>() }
-    var selection by remember(doc) { mutableStateOf<Selection?>(null) }
-    val chosen by remember(doc) { derivedStateOf { selection?.pieces(glyphs).orEmpty() } }
-    /** Pages whose glyphs are on their way, so a drag over one asks for them once. */
-    val asked = remember(doc) { mutableSetOf<Int>() }
-    /** The word a long press made, which the drag after it grows from. */
-    var word by remember(doc) { mutableStateOf<Selection?>(null) }
-    /** Show the menu for a user selection, but delay it for a linked selection until touched. */
-    var menu by remember(doc) { mutableStateOf(false) }
-    /** A finger is on a handle or still growing a long press's word. */
-    var dragging by remember(doc) { mutableStateOf(false) }
-    /** Where the loupe magnifies in the pages' box while a finger drags an end, else nothing. */
-    var loupe by remember(doc) { mutableStateOf(Offset.Unspecified) }
-    /** Where the loupe last began sliding onto a line the end moved to, and how far it has got. */
-    var slideFrom by remember(doc) { mutableStateOf(Offset.Unspecified) }
-    val sliding = remember(doc) { Animatable(1f) }
-    LaunchedEffect(sliding) {
+    val text = remember(doc) { TextSelection(doc, scope, density) }
+    LaunchedEffect(text.sliding) {
         var was = Offset.Unspecified
-        snapshotFlow { loupe }.collect { to ->
+        snapshotFlow { text.loupe }.collect { to ->
             if (slides(was, to)) {
                 // From wherever it is, half way through another slide included.
-                slideFrom = slid(slideFrom, was, sliding.value)
-                sliding.snapTo(0f)
-                launch { sliding.animateTo(1f, tween(LOUPE_SLIDE_MS, easing = LinearEasing)) }
+                text.slideFrom = slid(text.slideFrom, was, text.sliding.value)
+                text.sliding.snapTo(0f)
+                launch { text.sliding.animateTo(1f, tween(LOUPE_SLIDE_MS, easing = LinearEasing)) }
             } else if (!to.isSpecified) {
-                sliding.snapTo(1f)
+                text.sliding.snapTo(1f)
             }
             was = to
         }
@@ -479,19 +452,18 @@ private fun Pages(
     /** Where the pages' box is in the window, which is where the menu is placed from. */
     var origin by remember { mutableStateOf(Offset.Zero) }
     val haptics = LocalHapticFeedback.current
-    /** Back stack of page positions in points, independent of zoom. */
-    val back = remember(doc) { mutableStateListOf<Pair<Int, Float>>() }
     // [onTap] captures its predicate once, so what the predicate reads has to be state it can read
-    // again. The zoom, the pan, the viewport and the map above all are; the tool in hand is not.
+    // again. The viewport and the maps above all are; the tool in hand is not.
     val inHand by rememberUpdatedState(tool)
 
     /** Render scale and visible column region, following the screen while it moves. */
     var followed by remember { mutableStateOf(Followed(1f, IntRect.Zero)) }
-    LaunchedEffect(pages, viewport) {
+    LaunchedEffect(pages, view.size) {
         fun screen(): Followed {
-            val top = pages.above(list, viewport.width, zoom, room).roundToInt()
-            val left = (-panX).roundToInt()
-            return Followed(zoom, IntRect(left, top, left + viewport.width, top + viewport.height))
+            val top = view.above().roundToInt()
+            val left = (-view.panX).roundToInt()
+            val size = view.size
+            return Followed(view.zoom, IntRect(left, top, left + size.width, top + size.height))
         }
         snapshotFlow(::screen).following(RESHARPEN_MS, ::screen).collect { followed = it }
     }
@@ -499,145 +471,21 @@ private fun Pages(
     // Where the reader is, said as it changes: a backlink followed out of the document keeps it,
     // and Back opens the document there again, as it does from a highlight's note.
     val tell by rememberUpdatedState(onPlace)
-    LaunchedEffect(pages, viewport) {
-        val width = viewport.width
+    LaunchedEffect(pages, view.size) {
+        val width = view.size.width
         if (width == 0) return@LaunchedEffect
         snapshotFlow {
-            val (page, top) = pages.here(list, width, zoom)
-            PdfPlace(page, top, zoom, panX)
+            val (page, top) = pages.here(list, width, view.zoom)
+            PdfPlace(page, top, view.zoom, view.panX)
         }.collect { tell(it) }
-    }
-
-    /**
-     * Scroll [top] points down page [index] to where the room above the first page ends, a bar's
-     * height down the screen and so below the bar, using zoom-aware [Pagination].
-     */
-    fun goTo(index: Int, top: Float) {
-        val (row, into) = pages.to(index, top, viewport.width, zoom)
-        list.requestScrollToItem(row, into)
-    }
-
-    /** Bring [rect] on page [index] below the bar if needed; [jumped] records Back history. */
-    fun show(index: Int, rect: Rect, jumped: Boolean = false) {
-        val above = pages.above(list, viewport.width, zoom, room)
-        val to = pages.reveal(index, rect, above, panX, viewport, zoom, clear) ?: return
-        if (jumped) back += pages.here(list, viewport.width, zoom)
-        panX = to.panX
-        val (row, into) = pages.scrolled(to.above, viewport.width, zoom, room)
-        list.requestScrollToItem(row, into)
-    }
-
-    /**
-     * Perform [goTo] and record the previous position for Back; ordinary scrolling adds no history.
-     */
-    fun jump(index: Int, top: Float) {
-        back += pages.here(list, viewport.width, zoom)
-        goTo(index, top)
     }
 
     /** Follow an internal or external link without changing chrome visibility. */
     fun follow(target: LinkTarget) {
         when (target) {
-            is LinkTarget.Page -> jump(target.page.toInt(), target.top ?: 0f)
+            is LinkTarget.Page -> view.jump(target.page.toInt(), target.top ?: 0f)
             is LinkTarget.Uri -> leave(context, target.uri, onSay)
         }
-    }
-
-    /** Read a page's glyphs if they are not here and not on their way. */
-    fun need(page: Int) {
-        if (page in glyphs || !asked.add(page)) return
-        scope.launch { glyphs[page] = doc.glyphs(page) }
-    }
-
-    fun select(to: Selection) {
-        for (page in to.from.page..to.to.page) need(page)
-        selection = to
-    }
-
-    /** Where a point on the screen falls in the text: a page, and the glyph nearest it there. */
-    fun caretAt(at: Offset): Caret? {
-        val above = pages.above(list, viewport.width, zoom, room)
-        val land = pages.on(at.x - panX, at.y + above, viewport.width, zoom) ?: return null
-        val on = glyphs[land.page] ?: return null.also { need(land.page) }
-        return nearest(on, land.point)?.let { Caret(land.page, it) }
-    }
-
-    /** A long press: the word under the finger, once its page's glyphs are here. */
-    fun pressed(at: Offset) {
-        val above = pages.above(list, viewport.width, zoom, room)
-        val land = pages.on(at.x - panX, at.y + above, viewport.width, zoom) ?: return
-        scope.launch {
-            val on = glyphs[land.page] ?: doc.glyphs(land.page).also { glyphs[land.page] = it }
-            val glyph = nearest(on, land.point) ?: return@launch
-            val range = wordAt(on, glyph)
-            word = Selection(Caret(land.page, range.first), Caret(land.page, range.last))
-                .also { select(it) }
-            menu = true
-        }
-    }
-
-    /** Where the loupe magnifies for an end dragged to [caret] under a finger at [x]. */
-    fun loupeFor(caret: Caret, x: Float): Offset {
-        val on = glyphs[caret.page] ?: return Offset.Unspecified
-        val width = viewport.width
-        val page = doc.sizes.getOrNull(caret.page) ?: return Offset.Unspecified
-        val scale = width * zoom / page.width
-        val reach = with(density) { LOUPE.width.toPx() } / 2 / scale
-        val at = loupeAt(on, caret.glyph, (x - panX) / scale, reach) ?: return Offset.Unspecified
-        val above = pages.above(list, width, zoom, room)
-        return pages.screen(caret.page, at.x, at.y, above, panX, width, zoom)
-    }
-
-    /** Screen positions of selection handles, unavailable during a live pinch. */
-    fun anchors(): Pair<Offset, Offset>? {
-        if (live != 1f) return null
-        val first = chosen.firstOrNull { it.boxes.isNotEmpty() } ?: return null
-        val last = chosen.lastOrNull { it.boxes.isNotEmpty() } ?: return null
-        val (a, b) = first.boxes.first() to last.boxes.last()
-        val above = pages.above(list, viewport.width, zoom, room)
-        return pages.screen(first.page, a.left, a.bottom, above, panX, viewport.width, zoom) to
-            pages.screen(last.page, b.right, b.bottom, above, panX, viewport.width, zoom)
-    }
-
-    /** Return the stationary endpoint when a handle is pressed, preferring the nearer handle. */
-    fun heldAt(at: Offset): Caret? {
-        val (start, end) = anchors() ?: return null
-        val now = selection ?: return null
-        val r = with(density) { HANDLE.toPx() }
-        val reach = with(density) { HANDLE_REACH.toPx() }
-        val toStart = (at - (start + Offset(-r, r))).getDistance()
-        val toEnd = (at - (end + Offset(r, r))).getDistance()
-        return when {
-            minOf(toStart, toEnd) > reach -> null
-            toStart < toEnd -> now.to
-            else -> now.from
-        }
-    }
-
-    /** The window rectangle the menu keeps clear of: what is on screen of the selection. */
-    fun menuAround(): AndroidRect? {
-        if (live != 1f) return null
-        val above = pages.above(list, viewport.width, zoom, room)
-        var box: Rect? = null
-        val width = viewport.width
-        for (piece in chosen) for (glyph in piece.boxes) {
-            val a = pages.screen(piece.page, glyph.left, glyph.top, above, panX, width, zoom)
-            val b = pages.screen(piece.page, glyph.right, glyph.bottom, above, panX, width, zoom)
-            val onScreen = Rect(a.x, a.y, b.x, b.y)
-            box = box?.union(onScreen) ?: onScreen
-        }
-        val on = box ?: return null
-        val left = maxOf(on.left, 0f)
-        val top = maxOf(on.top, clear)
-        val right = minOf(on.right, viewport.width.toFloat())
-        val bottom = minOf(on.bottom, viewport.height.toFloat())
-        if (left >= right || top >= bottom) return null
-        return AndroidRect(
-            (origin.x + left).toInt(),
-            (origin.y + top).toInt(),
-            (origin.x + right).toInt(),
-            (origin.y + bottom).toInt(),
-        )
     }
 
     fun clip(text: String) {
@@ -647,39 +495,21 @@ private fun Pages(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) onSay("Copied")
     }
 
-    /** Put the selection on the clipboard and let it go, as a copy from a text view does. */
-    fun copy() {
-        chosen.text().takeIf { it.isNotEmpty() }?.let(::clip)
-        selection = null
-    }
-
-    /** Copy one selection link per page and clear the selection; note links create highlights. */
-    fun copyLink() {
-        val pieces = chosen
-        selection = null
-        scope.launch {
-            val links = pieces.mapNotNull { doc.link(linkName, it.page, it.start, it.end) }
-            if (links.isNotEmpty()) clip(links.joinToString("\n"))
-        }
-    }
-
     /** Handle selections, PDF links, highlights, and comments before chrome toggling. */
     fun claimed(at: Offset): Boolean {
-        if (selection != null) {
-            if (heldAt(at) == null) selection = null
+        if (text.selection != null) {
+            if (text.heldAt(at, view) == null) text.selection = null
             return true
         }
-        if (inHand != Tool.Read || viewport.width == 0) return false
-        val scrolled = pages.above(list, viewport.width, zoom, room)
-        val land = pages.on(at.x - panX, at.y + scrolled, viewport.width, zoom) ?: return false
+        if (inHand != Tool.Read || view.size.width == 0) return false
+        val land = view.land(at) ?: return false
         val slop = TAP_SLOP / land.scale
         hit(links[land.page].orEmpty(), land.point, slop)?.let {
             follow(it.target)
             return true
         }
         markAt(marks[land.page].orEmpty(), land.point, slop)?.let {
-            val (page, top) = pages.here(list, viewport.width, zoom)
-            openNote(it.link, PdfPlace(page, top, zoom, panX))
+            openNote(it.link, view.place())
             return true
         }
         val under = commentsAt(comments[land.page].orEmpty(), land.point, slop)
@@ -693,41 +523,38 @@ private fun Pages(
     // quotes, shown as the selection. Once — after that the column is wherever the reader takes
     // it.
     var opened by remember(doc) { mutableStateOf(false) }
-    LaunchedEffect(viewport) {
+    LaunchedEffect(view.size) {
         val place = opening ?: return@LaunchedEffect
-        if (opened || viewport.width == 0) return@LaunchedEffect
+        if (opened || view.size.width == 0) return@LaunchedEffect
         opened = true
-        zoom = place.zoom.coerceIn(MIN_ZOOM, maxZoom)
-        panX = holdXAt(place.panX, viewport.width, zoom)
+        view.zoom = place.zoom.coerceIn(MIN_ZOOM, maxZoom)
+        view.panX = holdXAt(place.panX, view.size.width, view.zoom)
         // Numbers written against another engine's reading of the page point at nothing here, and
         // the page they name is still where the reader wanted to be — the desktop's rule.
         val found = place.selection?.let { doc.locate(place.page, it) }
         if (found == null || found.quads.isEmpty()) {
-            goTo(place.page, place.top)
+            view.goTo(place.page, place.top)
             return@LaunchedEffect
         }
-        glyphs[place.page] = doc.glyphs(place.page)
+        text.glyphs[place.page] = doc.glyphs(place.page)
         val (start, end) = found.start.toInt() to found.end.toInt()
-        selection = Selection(Caret(place.page, start), Caret(place.page, end - 1))
-        menu = false
-        show(place.page, found.quads.reduce(Rect::union))
+        text.selection = Selection(Caret(place.page, start), Caret(place.page, end - 1))
+        text.menu = false
+        view.show(place.page, found.quads.reduce(Rect::union), clear)
     }
 
     // A bookmark is the same jump from further away: the panel that made it is gone by now, and
     // only the column knows how tall its rows are at the zoom in hand.
-    LaunchedEffect(wanted, viewport) {
+    LaunchedEffect(wanted, view.size) {
         val page = wanted ?: return@LaunchedEffect
-        if (viewport.width == 0) return@LaunchedEffect
-        jump(page, 0f)
+        if (view.size.width == 0) return@LaunchedEffect
+        view.jump(page, 0f)
         onWent()
     }
 
     // Composed before the Contents panel's handler, so an open panel is still what Back closes
     // first; with nothing left to retrace, Back falls through and leaves the document.
-    BackHandler(enabled = back.isNotEmpty()) {
-        val (page, top) = back.removeAt(back.lastIndex)
-        goTo(page, top)
-    }
+    BackHandler(enabled = view.back.isNotEmpty()) { view.retrace() }
     // The find: the whole document a page at a time, from the page under the middle of the screen
     // round to the one before it, so the match the reader lands on is found first — the first at or
     // after that page, as a note's find lands on the first after where it is. Typing again starts
@@ -741,42 +568,30 @@ private fun Pages(
         searched = false
         if (query.isBlank()) return@LaunchedEffect
         delay(FIND_AFTER_MS)
-        val middle = pages.above(list, viewport.width, zoom, room) + viewport.height / 2f
-        val reading = pages.at(middle, viewport.width, zoom).first
+        val middle = view.above() + view.size.height / 2f
+        val reading = pages.at(middle, view.size.width, view.zoom).first
         for (page in (reading until doc.pageCount) + (0 until reading)) {
             found = found.plus(page, doc.search(page, query))
             if (found.at == null) found.from(reading)?.let { first ->
                 found = found.copy(at = first)
-                found.hits[first].let { show(it.page, it.box, jumped = true) }
+                found.hits[first].let { view.show(it.page, it.box, clear, jumped = true) }
             }
         }
         searched = true
         // Nothing at or after the page being read: the first there is, round the end.
         if (found.at == null && found.hits.isNotEmpty()) {
             found = found.copy(at = 0)
-            found.hits[0].let { show(it.page, it.box, jumped = true) }
+            found.hits[0].let { view.show(it.page, it.box, clear, jumped = true) }
         }
     }
     fun step(forward: Boolean) {
         found = found.step(forward)
-        found.at?.let { found.hits[it] }?.let { show(it.page, it.box) }
+        found.at?.let { found.hits[it] }?.let { view.show(it.page, it.box, clear) }
     }
 
     // After the jumps', so a find open and then a selection are put away first.
     BackHandler(enabled = finding) { onFinding(false) }
-    BackHandler(enabled = selection != null) { selection = null }
-
-    /** Take what the fingers did to the layer and lay the column out that way. */
-    fun commit() {
-        val above = pages.above(list, viewport.width, zoom, room)
-        val to = pages.released(above, panX, pivot, shift, live, viewport.width, zoom, maxZoom)
-        zoom = to.zoom
-        panX = to.panX
-        val (page, into) = pages.scrolled(to.above, viewport.width, zoom, room)
-        list.requestScrollToItem(page, into)
-        live = 1f
-        shift = Offset.Zero
-    }
+    BackHandler(enabled = text.selection != null) { text.selection = null }
 
     Column(Modifier.fillMaxSize()) {
         Box(
@@ -784,16 +599,16 @@ private fun Pages(
                 .weight(1f)
                 .fillMaxWidth()
                 .clipToBounds()
-                .onSizeChanged { viewport = it }
+                .onSizeChanged { view.size = it }
                 .onGloballyPositioned { origin = it.positionInRoot() }
                 // The platform's text loupe over an end a finger drags, as a text view shows one.
                 .magnifier(
-                    sourceCenter = { slid(slideFrom, loupe, sliding.value) },
+                    sourceCenter = { slid(text.slideFrom, text.loupe, text.sliding.value) },
                     size = LOUPE,
                     cornerRadius = LOUPE_CORNER,
                 )
                 .onTap(chrome, claimed = ::claimed)
-                .pointerInput(doc, viewport) {
+                .pointerInput(doc, view.size) {
                     val decay = exponentialDecay<Float>()
                     // Not `live != 1f`: at either end of the zoom the layer is held at 1 while the
                     // fingers still move it.
@@ -806,17 +621,11 @@ private fun Pages(
                         onDown = { thrown?.cancel() },
                         onGesture = { centroid, pan, step ->
                             if (!pinching && step == 1f) {
-                                // One finger: the column scrolls and the pages slide, both at once.
-                                list.dispatchRawDelta(-pan.y)
-                                panX = holdXAt(panX + pan.x, viewport.width, zoom)
+                                view.drag(pan)
                                 chrome.scrolled(-pan.y)
                             } else {
-                                // Two: the layer below carries all of it until they are lifted,
-                                // from where they were before this event, as [shift] counts.
-                                if (!pinching) pivot = centroid - pan
+                                view.pinch(centroid, pan, step, maxZoom, began = !pinching)
                                 pinching = true
-                                live = (live * step).coerceIn(MIN_ZOOM / zoom, maxZoom / zoom)
-                                shift += pan
                             }
                         },
                         onEnd = { velocity ->
@@ -825,7 +634,7 @@ private fun Pages(
                                 // The one place the column is laid out again, on a list that has
                                 // not moved since the pinch began: where the reader was, plus what
                                 // the fingers did to it, is where they have to be put back.
-                                commit()
+                                view.commit(maxZoom)
                                 return@panZoom
                             }
                             thrown = scope.launch {
@@ -839,7 +648,7 @@ private fun Pages(
                                 launch {
                                     var last = 0f
                                     AnimationState(0f, velocity.x).animateDecay(decay) {
-                                        panX = holdXAt(panX + (value - last), viewport.width, zoom)
+                                        view.slide(value - last)
                                         last = value
                                     }
                                 }
@@ -851,32 +660,33 @@ private fun Pages(
                 // a press on a handle moves that end, and a long press selects the word under
                 // the finger and grows it as the finger moves on. Before either, a scroll or a
                 // pinch has already taken the gesture, which is what cancels a long press.
-                .pointerInput(doc, viewport, tool) {
+                .pointerInput(doc, view.size, tool) {
                     if (tool != Tool.Read) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val held = heldAt(down.position)
+                        val held = text.heldAt(down.position, view)
                         val press = if (held != null) down.also { it.consume() }
                         else awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
                         if (held == null) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             // Not the last press's word: this one's may still be on its way.
-                            word = null
-                            pressed(press.position)
+                            text.word = null
+                            view.land(press.position)?.let(text::press)
                         }
-                        menu = true
-                        dragging = true
+                        text.menu = true
+                        text.dragging = true
                         try {
                             drag(press.id) { change ->
                                 change.consume()
-                                val caret = caretAt(change.position) ?: return@drag
-                                if (held != null) select(Selection.between(held, caret))
-                                else word?.let { select(it.grownTo(caret)) }
-                                loupe = loupeFor(caret, change.position.x)
+                                val caret = view.land(change.position)?.let(text::caretAt)
+                                    ?: return@drag
+                                if (held != null) text.select(Selection.between(held, caret))
+                                else text.word?.let { text.select(it.grownTo(caret)) }
+                                text.loupe = text.loupeFor(caret, change.position.x, view)
                             }
                         } finally {
-                            dragging = false
-                            loupe = Offset.Unspecified
+                            text.dragging = false
+                            text.loupe = Offset.Unspecified
                         }
                     }
                 },
@@ -890,37 +700,38 @@ private fun Pages(
                     // As wide as the zoom makes it, and — while a pinch is shrinking the layer —
                     // tall enough that the rows to fill the screen are still composed.
                     .oversize(
-                        width = (viewport.width * zoom).toInt(),
-                        height = (viewport.height / live.coerceAtMost(1f)).toInt(),
+                        width = (view.size.width * view.zoom).toInt(),
+                        height = (view.size.height / view.live.coerceAtMost(1f)).toInt(),
                     )
                     .graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = live
-                        scaleY = live
-                        translationX = liveShift(pivot.x, live, panX, shift.x)
-                        translationY = liveShift(pivot.y, live, 0f, shift.y)
+                        scaleX = view.live
+                        scaleY = view.live
+                        translationX = liveShift(view.pivot.x, view.live, view.panX, view.shift.x)
+                        translationY = liveShift(view.pivot.y, view.live, 0f, view.shift.y)
                     },
                 // The column's position names the document pixel where this room ends.
-                contentPadding = PaddingValues(top = with(density) { room.toDp() }),
+                contentPadding = PaddingValues(top = with(density) { room.value.toDp() }),
                 verticalArrangement = Arrangement.spacedBy(PAGE_GAP),
             ) {
                 items(doc.pageCount) { index ->
                     val size = doc.sizes.getOrNull(index)
-                    if (size != null && viewport.width > 0) {
+                    val width = view.size.width
+                    if (size != null && width > 0) {
                         Page(
                             doc = doc,
                             index = index,
                             pageWidth = size.width,
                             pageHeight = size.height,
-                            shownPx = (viewport.width * zoom).toInt(),
-                            renderPx = (viewport.width * followed.zoom).toInt(),
-                            fitPx = viewport.width,
+                            shownPx = (width * view.zoom).toInt(),
+                            renderPx = (width * followed.zoom).toInt(),
+                            fitPx = width,
                             // The followed screen in this page's own pixels: a page is exactly as
                             // wide as the column, so the only difference is where the page starts
                             // down it.
                             window = followed.window.translate(
                                 0,
-                                -pages.top(index, viewport.width, followed.zoom).roundToInt(),
+                                -pages.top(index, width, followed.zoom).roundToInt(),
                             ),
                             theme = theme,
                             tool = tool,
@@ -928,7 +739,7 @@ private fun Pages(
                             comments = comments,
                             notes = notesOn[index].orEmpty(),
                             marks = marks,
-                            chosen = chosen.firstOrNull { it.page == index }?.boxes.orEmpty(),
+                            chosen = text.chosen.firstOrNull { it.page == index }?.boxes.orEmpty(),
                             hits = found.hits.filter { it.page == index }.map { it.box },
                             current = found.at?.let { found.hits[it] }
                                 ?.takeIf { it.page == index }?.box,
@@ -939,14 +750,21 @@ private fun Pages(
             // Over the pages rather than on them, where no page's edge can cut one off.
             val grip = colors.primary
             Canvas(Modifier.matchParentSize()) {
-                val (start, end) = anchors() ?: return@Canvas
+                val (start, end) = text.anchors(view) ?: return@Canvas
                 handle(start, HANDLE.toPx(), toRight = false, grip)
                 handle(end, HANDLE.toPx(), toRight = true, grip)
             }
         }
         SelectionMenu(
-            around = { if (selection != null && menu && !dragging) menuAround() else null },
-            actions = listOf("Copy" to ::copy, "Copy link" to ::copyLink),
+            around = {
+                if (text.selection != null && text.menu && !text.dragging) {
+                    text.menuAround(view, origin, clear)
+                } else null
+            },
+            actions = listOf(
+                "Copy" to { text.copyText(::clip) },
+                "Copy link" to { text.copyLinks(linkName, ::clip) },
+            ),
         )
         shown?.let { Comments(it) { shown = null } }
         // Below the pages rather than over them, as a note's is: a bar over the foot of the screen
@@ -973,7 +791,7 @@ private fun Modifier.oversize(width: Int, height: Int) = layout { measurable, co
 }
 
 /** Sideways travel is bounded by how much wider than the screen the pages have become. */
-private fun holdXAt(p: Float, width: Int, zoom: Float) = p.coerceIn(-width * (zoom - 1f), 0f)
+internal fun holdXAt(p: Float, width: Int, zoom: Float) = p.coerceIn(-width * (zoom - 1f), 0f)
 
 /** Translation that keeps [pivot] under moving fingers as scale [live] and pan change. */
 internal fun liveShift(pivot: Float, live: Float, base: Float, shift: Float): Float =
@@ -1136,7 +954,7 @@ internal data class Reveal(val above: Float, val panX: Float)
 internal data class Landing(val page: Int, val point: Point, val scale: Float)
 
 private val PAGE_GAP = 8.dp
-private const val MIN_ZOOM = 1f
+internal const val MIN_ZOOM = 1f
 
 /** Maximum zoom relative to fit width; large pages use visible tiles beyond [WHOLE_PAGE_PX]. */
 private const val MAX_ZOOM = 8f
@@ -1388,15 +1206,15 @@ private fun DrawScope.handle(at: Offset, r: Float, toRight: Boolean, colour: Col
 }
 
 /** How big a selection handle is drawn, and how far from its middle a finger still takes it. */
-private val HANDLE = 10.dp
-private val HANDLE_REACH = 24.dp
+internal val HANDLE = 10.dp
+internal val HANDLE_REACH = 24.dp
 
 /**
  * The loupe: the platform text magnifier's size (`Magnifier.createBuilderWithOldMagnifierDefaults`,
  * whose zoom, lift and shade the builder's defaults are too) and its corner, the device dialogs'
  * 28 dp, which is the theme's pill step as well.
  */
-private val LOUPE = DpSize(100.dp, 48.dp)
+internal val LOUPE = DpSize(100.dp, 48.dp)
 private val LOUPE_CORNER = 28.dp
 
 /** How long the loupe takes to slide onto another line: the platform text magnifier's. */

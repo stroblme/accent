@@ -1,17 +1,29 @@
 package io.github.stroblme.accent.ui
 
+import android.graphics.Rect as AndroidRect
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.unit.Density
+import io.github.stroblme.accent.PdfModel
 import io.github.stroblme.accent.ffi.Glyph
 import io.github.stroblme.accent.ffi.Point
 import io.github.stroblme.accent.ffi.Rect
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /*
  * The text on a PDF's pages, as a selection sees it: runs of glyphs in the order pdfium reads
  * them, which is also the order the core's selection links count in. Plain arithmetic over the
- * core's glyphs, so it is tested without a device.
+ * core's glyphs, so it is tested without a device, and the [TextSelection] a reader makes on it.
  */
 
 /** Selection endpoint at [glyph] on [page]. */
@@ -181,3 +193,153 @@ internal fun Selection.grownTo(caret: Caret): Selection = when {
 
 /** Join selected text with a line break at each page boundary. */
 internal fun List<Piece>.text(): String = joinToString("\n") { it.text }
+
+/**
+ * The text a reader selects on [doc]'s pages, with the menu and the loupe over it. All of it is
+ * snapshot state, since the tap and the gestures over the pages capture the holder once and read
+ * it again at every event.
+ */
+@Stable
+internal class TextSelection(
+    private val doc: PdfModel,
+    private val scope: CoroutineScope,
+    private val density: Density,
+) {
+    /** The glyphs of the pages a selection has needed, read once each. */
+    val glyphs = mutableStateMapOf<Int, List<Glyph>>()
+    var selection by mutableStateOf<Selection?>(null)
+    val chosen by derivedStateOf { selection?.pieces(glyphs).orEmpty() }
+
+    /** Pages whose glyphs are on their way, so a drag over one asks for them once. */
+    private val asked = mutableSetOf<Int>()
+
+    /** The word a long press made, which the drag after it grows from. */
+    var word by mutableStateOf<Selection?>(null)
+
+    /** Show the menu for a user selection, but delay it for a linked selection until touched. */
+    var menu by mutableStateOf(false)
+
+    /** A finger is on a handle or still growing a long press's word. */
+    var dragging by mutableStateOf(false)
+
+    /** Where the loupe magnifies in the pages' box while a finger drags an end, else nothing. */
+    var loupe by mutableStateOf(Offset.Unspecified)
+
+    /** Where the loupe last began sliding onto a line the end moved to, and how far it has got. */
+    var slideFrom by mutableStateOf(Offset.Unspecified)
+    val sliding = Animatable(1f)
+
+    /** Read a page's glyphs if they are not here and not on their way. */
+    private fun need(page: Int) {
+        if (page in glyphs || !asked.add(page)) return
+        scope.launch { glyphs[page] = doc.glyphs(page) }
+    }
+
+    fun select(to: Selection) {
+        for (page in to.from.page..to.to.page) need(page)
+        selection = to
+    }
+
+    /** Where a point that [land]ed on the pages falls in the text: the glyph nearest it there. */
+    fun caretAt(land: Landing): Caret? {
+        val on = glyphs[land.page] ?: return null.also { need(land.page) }
+        return nearest(on, land.point)?.let { Caret(land.page, it) }
+    }
+
+    /** A long press that [land]ed on the pages: the word under it, once its glyphs are here. */
+    fun press(land: Landing) {
+        scope.launch {
+            val on = glyphs[land.page] ?: doc.glyphs(land.page).also { glyphs[land.page] = it }
+            val glyph = nearest(on, land.point) ?: return@launch
+            val range = wordAt(on, glyph)
+            word = Selection(Caret(land.page, range.first), Caret(land.page, range.last))
+                .also { select(it) }
+            menu = true
+        }
+    }
+
+    /** Where the loupe magnifies for an end dragged to [caret] under a finger at [x]. */
+    fun loupeFor(caret: Caret, x: Float, view: Viewport): Offset {
+        val on = glyphs[caret.page] ?: return Offset.Unspecified
+        val width = view.size.width
+        val page = doc.sizes.getOrNull(caret.page) ?: return Offset.Unspecified
+        val scale = width * view.zoom / page.width
+        val reach = with(density) { LOUPE.width.toPx() } / 2 / scale
+        val at = loupeAt(on, caret.glyph, (x - view.panX) / scale, reach)
+            ?: return Offset.Unspecified
+        return view.screen(caret.page, at.x, at.y, view.above())
+    }
+
+    /** Screen positions of selection handles, unavailable during a live pinch. */
+    fun anchors(view: Viewport): Pair<Offset, Offset>? {
+        if (view.live != 1f) return null
+        val first = chosen.firstOrNull { it.boxes.isNotEmpty() } ?: return null
+        val last = chosen.lastOrNull { it.boxes.isNotEmpty() } ?: return null
+        val (a, b) = first.boxes.first() to last.boxes.last()
+        val above = view.above()
+        return view.screen(first.page, a.left, a.bottom, above) to
+            view.screen(last.page, b.right, b.bottom, above)
+    }
+
+    /** Return the stationary endpoint when a handle is pressed, preferring the nearer handle. */
+    fun heldAt(at: Offset, view: Viewport): Caret? {
+        val (start, end) = anchors(view) ?: return null
+        val now = selection ?: return null
+        val r = with(density) { HANDLE.toPx() }
+        val reach = with(density) { HANDLE_REACH.toPx() }
+        val toStart = (at - (start + Offset(-r, r))).getDistance()
+        val toEnd = (at - (end + Offset(r, r))).getDistance()
+        return when {
+            minOf(toStart, toEnd) > reach -> null
+            toStart < toEnd -> now.to
+            else -> now.from
+        }
+    }
+
+    /**
+     * The window rectangle the menu keeps clear of: what is on screen of the selection, below a
+     * bar [clear] pixels high, in the pages' box at [origin] in the window.
+     */
+    fun menuAround(view: Viewport, origin: Offset, clear: Float): AndroidRect? {
+        if (view.live != 1f) return null
+        val above = view.above()
+        var box: Rect? = null
+        for (piece in chosen) for (glyph in piece.boxes) {
+            val a = view.screen(piece.page, glyph.left, glyph.top, above)
+            val b = view.screen(piece.page, glyph.right, glyph.bottom, above)
+            val onScreen = Rect(a.x, a.y, b.x, b.y)
+            box = box?.union(onScreen) ?: onScreen
+        }
+        val on = box ?: return null
+        val left = maxOf(on.left, 0f)
+        val top = maxOf(on.top, clear)
+        val right = minOf(on.right, view.size.width.toFloat())
+        val bottom = minOf(on.bottom, view.size.height.toFloat())
+        if (left >= right || top >= bottom) return null
+        return AndroidRect(
+            (origin.x + left).toInt(),
+            (origin.y + top).toInt(),
+            (origin.x + right).toInt(),
+            (origin.y + bottom).toInt(),
+        )
+    }
+
+    /** [clip] the selection's text and let it go, as a copy from a text view does. */
+    fun copyText(clip: (String) -> Unit) {
+        chosen.text().takeIf { it.isNotEmpty() }?.let(clip)
+        selection = null
+    }
+
+    /**
+     * [clip] one selection link per page, naming the document [linkName], and clear the selection;
+     * note links create highlights.
+     */
+    fun copyLinks(linkName: String, clip: (String) -> Unit) {
+        val pieces = chosen
+        selection = null
+        scope.launch {
+            val links = pieces.mapNotNull { doc.link(linkName, it.page, it.start, it.end) }
+            if (links.isNotEmpty()) clip(links.joinToString("\n"))
+        }
+    }
+}
