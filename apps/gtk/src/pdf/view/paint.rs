@@ -351,7 +351,8 @@ impl imp::PdfView {
             }
             snapshot.append_fill(&path.to_path(), gsk::FillRule::Winding, &colour);
         }
-        if let Some(s) = self.picked.borrow().as_ref().filter(|s| s.page == index) {
+        // On the page a move is carrying it onto, which its map draws it into.
+        if let Some(s) = self.picked.borrow().as_ref().filter(|s| s.onto == index) {
             paint_selection(snapshot, s, rect, layout, &accent);
         }
         if let Some(lasso) = self.lasso.borrow().as_ref().filter(|l| l.page == index) {

@@ -1444,7 +1444,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   So its text, selection and search marks, a note's highlights, other readers' comments and the drawing tools are where pdfium draws them, and what the tools write shows in the same place in poppler too.
   Typed text is set upright as the page is shown and carries the page's turn as its `/Rotate`, as pdf.js writes it, and a comment that does not turn with the page (NoRotate, as a sticky note's icon) answers upright from the corner its top left turns to, where pdfium draws it.
 - A drag within 20 px of the view's edge, or past it, scrolls the view a frame at a time and faster the nearer it gets, as a diagram's canvas does, whether it selects text, moves a selection's handle, draws a stroke or a shape, or under Select moves, stretches, turns or lassos, and what it drags stays under the pointer as the page moves.
-  A stroke and a Select drag keep to their page, so they scroll the view only until that page's edge is in view, where what they drag stops too.
+  A stroke, a lasso and a Select stretch or turn keep to their page, so they scroll the view only until that page's edge is in view, where what they drag stops too, while a Select move goes on with the pointer from page to page.
 - A secondary click on the page: Go to Source on a LaTeX build (SyncTeX, below), Copy and Copy Link to Selection while something is selected, Select's commands (below) and Insert Picture…, then Add Page Before, Add Page After, Delete Page and Export Highlights — window actions in sections, the terminal's idiom, so the palette lists them and they can be rebound.
 - **A highlight is a link** (Architecture): Copy Link to Selection puts `[[paper.pdf#page=1&selection=0,6,0,15|the quoted text]]` on the clipboard, one per page the drag covered, and pasting it into a note makes the highlight, painted in the accent at alpha 0.2 over the search's matches and under the selection.
   Clicking one opens the note holding it; following one from a note goes to the page and shows the selection.
@@ -1507,6 +1507,8 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   Select All Drawings holds every stroke, text and picture of ours on the page being read, another editor's strokes staying out of it, and picks Select up as a paste does.
 - What Select holds shows one box round it all with eight handles and the diagram's ring beyond the top-right corner, and a dashed box round each item when there are two or more.
   A drag inside the box moves the lot, stopping at the paper's edge and with Shift keeping to the axis it goes furthest along, an edge stretches one axis, a corner scales both alike, and the ring turns them about their middle, freely, or in steps of 15° with Shift.
+  A move goes onto the page the press point is dragged over, in the gap below a page still that page's as a text selection's drag reads it, and stops at that paper's edges, so over the gap it waits at the bottom of the page above until the pointer reaches the next.
+  Let go there, it lands on that page where it shows, as a cut and a paste would put it, that page's turn and crop included, and with Ctrl its copies do while it stays, each as one step for Undo.
   Away from its middle handle an edge gives way to what lies along it, so a click on a stroke there takes the stroke, and a drag from it moves what is held when the stroke is among it.
   With a picture among them every handle keeps the proportions, an edge scaling both axes about the opposite edge's middle, and while the hand is on it the picture shows as its outline filled as a highlight is.
   A text only moves, its corner going where the others take it, since its size is the Text tool's and an editor typing into a turned one would set it upright again, so texts alone show their box without handles or ring.
@@ -1523,7 +1525,7 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A move, a stretch, a turn, a delete, a cut, a paste and a duplicate are each one step for Undo, however many strokes they take.
   Undo puts every stroke and text back in its place among the page's annotations, after a delete, a cut or an erase as after a move, so a stroke drawn under another comes back under it.
   Each is written in one go and pdfium opened again once, its Undo and Redo too, so moving 20 strokes on a page of a 2069-page document takes 7 ms of the render thread, where opening it after each stroke took 95 ms.
-  Select holds one page at a time, and a cut pasted on another page is how a drawing moves between pages.
+  Select holds one page at a time, and a drawing moves between pages by a drag over the page break or a cut pasted on the other page.
 - **Colour recolours what Select holds** (user decisions 2026-11-04), a command on the ring's orbit beside Cut while Select holds a stroke or a text a recolour reaches.
   Clicking it puts the pen's six swatches in the commands' place with the one everything held shares checked, each where the other tools have it, as Colour sits on the last width's slot and the commands on the colours' (user decision 2026-11-05).
   A swatch recolours what is held and brings the commands back, while Colour again or `Escape` brings them back without a change.

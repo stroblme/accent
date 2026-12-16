@@ -130,6 +130,17 @@ impl PdfTab {
             self,
             move |page, ids, matrix| tab.ask(Request::Transform { page, ids, matrix })
         ));
+        view.connect_carry(glib::clone!(
+            #[weak(rename_to = tab)]
+            self,
+            move |page, ids, onto, matrix, copy| tab.ask(Request::Carry {
+                page,
+                ids,
+                onto,
+                matrix,
+                copy,
+            })
+        ));
         view.connect_duplicate(glib::clone!(
             #[weak(rename_to = tab)]
             self,

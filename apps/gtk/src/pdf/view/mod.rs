@@ -402,6 +402,13 @@ impl PdfView {
         self.imp().picked.borrow().as_ref().map(|s| s.matrix)
     }
 
+    /// The page the drag under way is carrying what the Select tool holds onto. Only
+    /// `ACCENT_BENCH_PDF=select:` asks.
+    #[cfg(feature = "bench")]
+    pub fn picked_onto(&self) -> Option<usize> {
+        self.imp().picked.borrow().as_ref().map(|s| s.onto)
+    }
+
     /// How many lists of a page the render thread has sent the tools. Only
     /// `ACCENT_BENCH_PDF=pen:` reads it.
     #[cfg(feature = "bench")]
@@ -575,6 +582,16 @@ impl PdfView {
         *self.imp().on_duplicate.borrow_mut() = Some(Box::new(f));
     }
 
+    /// Called with a page, the ids of strokes, texts and pictures on it, the page a drag carried
+    /// them onto, the map from the one page's points into the other's, and whether Ctrl left them
+    /// where they were and carried their copies.
+    pub fn connect_carry(
+        &self,
+        f: impl Fn(usize, Vec<u32>, usize, accent_core::pdf::Matrix, bool) + 'static,
+    ) {
+        *self.imp().on_carry.borrow_mut() = Some(Box::new(f));
+    }
+
     /// Called whenever what the Select tool holds changes.
     pub fn connect_picked(&self, f: impl Fn() + 'static) {
         *self.imp().on_picked.borrow_mut() = Some(Box::new(f));
@@ -637,6 +654,14 @@ impl PdfView {
     pub fn drop_picked(&self) -> Option<(usize, Vec<u32>)> {
         let selection = self.imp().picked.take()?;
         let (page, ids) = (selection.page, selection.ids());
+        self.unlist(page, &ids);
+        self.relisted(page);
+        self.picked_changed();
+        Some((page, ids))
+    }
+
+    /// Take the strokes, texts and pictures `ids` off `page`'s lists.
+    fn unlist(&self, page: usize, ids: &[u32]) {
         if let Some(list) = self.imp().inks.borrow_mut().get_mut(&page) {
             list.retain(|(id, _)| !ids.contains(id));
         }
@@ -646,9 +671,33 @@ impl PdfView {
         if let Some(list) = self.imp().pictures.borrow_mut().get_mut(&page) {
             list.retain(|(id, _)| !ids.contains(id));
         }
-        self.relisted(page);
+    }
+
+    /// Carry what the Select tool holds onto `onto` by `m`, from its page's points into that
+    /// page's, or with `copy` its copies, and send it to the tab. It is held on `onto` at once,
+    /// where the render thread will draw it, under its old names until that gives the new ones
+    /// ([`PdfView::redrawn`]), and a move takes it off its page's lists, as a cut does.
+    fn carry_picked(&self, onto: usize, m: accent_core::pdf::Matrix, copy: bool) {
+        let Some(s) = self.imp().picked.take() else {
+            return;
+        };
+        let (page, ids) = (s.page, s.ids());
+        // One request, counted once by the render thread (`render::relists`), changes both pages.
+        match copy {
+            true => self.relisted(onto),
+            false => {
+                self.unlist(page, &ids);
+                self.relisted(page);
+                let sent = self.imp().erases.get();
+                self.imp().last_erase.borrow_mut().insert(onto, sent);
+            }
+        }
+        let items = s.items.iter().map(|item| item.under(m)).collect();
+        self.imp().picked.replace(Some(Selection::of(onto, items)));
         self.picked_changed();
-        Some((page, ids))
+        if let Some(f) = self.imp().on_carry.borrow().as_ref() {
+            f(page, ids, onto, m, copy);
+        }
     }
 
     /// The colours of what the Select tool holds that a recolour reaches, one each.
@@ -1059,6 +1108,8 @@ mod imp {
     type Transform = Box<dyn Fn(usize, Vec<u32>, accent_core::pdf::Matrix)>;
     /// A page, the ids of strokes and texts on it, and how far across and down to copy them.
     type Duplicate = Box<dyn Fn(usize, Vec<u32>, (f32, f32))>;
+    /// A page, the ids on it, the page to carry them onto, the map there, and whether to copy.
+    type Carry = Box<dyn Fn(usize, Vec<u32>, usize, accent_core::pdf::Matrix, bool)>;
     /// Where the Text tool pressed, and the text of ours there.
     type Type = Box<dyn Fn(usize, (f32, f32), Option<NamedText>)>;
     /// Whether the pen's eraser end came to the page, or another hand after it.
@@ -1229,6 +1280,7 @@ mod imp {
         pub on_erased: RefCell<Option<Box<dyn Fn()>>>,
         pub on_transform: RefCell<Option<Transform>>,
         pub on_duplicate: RefCell<Option<Duplicate>>,
+        pub on_carry: RefCell<Option<Carry>>,
         pub on_picked: RefCell<Option<Box<dyn Fn()>>>,
         pub on_type: RefCell<Option<Type>>,
         pub on_tile: RefCell<Option<Page>>,
@@ -1325,6 +1377,7 @@ mod imp {
                 on_erased: RefCell::new(None),
                 on_transform: RefCell::new(None),
                 on_duplicate: RefCell::new(None),
+                on_carry: RefCell::new(None),
                 on_picked: RefCell::new(None),
                 on_type: RefCell::new(None),
                 on_tile: RefCell::new(None),

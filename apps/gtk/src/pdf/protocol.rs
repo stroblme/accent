@@ -303,6 +303,17 @@ pub enum Request {
         matrix: pdf::Matrix,
         names: Vec<u32>,
     },
+    /// Draw strokes, texts and pictures of a page, named by their ids, onto the page `onto` under
+    /// `matrix`, which takes them from the one page's points into the other's, and take them off
+    /// their page unless `copy`, as one step: a drag of a selection over a page break. The copies'
+    /// names go back as [`Reply::Redrawn`] of `onto`.
+    Carry {
+        page: usize,
+        ids: Vec<u32>,
+        onto: usize,
+        matrix: pdf::Matrix,
+        copy: bool,
+    },
     /// Fill in the form field `field`, the terminal field's object, with `value`, as one step.
     Fill {
         field: pdf::Ref,

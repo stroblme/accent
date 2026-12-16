@@ -383,7 +383,8 @@ use user_commands::bench_commands;
 ///   typed again and sized again, moved, erased and emptied, with Undo, against the file,
 ///   pictured into `$TMPDIR`; writes the file),
 ///   `select:<rel_path>[,<n>]` (the Select tool through XTEST: a lasso, moves, a wobbling press, a
-///   move held at the view's edge, copy, cut, paste, duplicate, delete, the arrows, a corner and a
+///   move held at the view's edge carrying its drawing onto the next page, with Ctrl its copies,
+///   copy, cut, paste, duplicate, delete, the arrows, a corner and a
 ///   recolour through the ring's Colour and through the palette's Recolour Selection, with Undo, against the file, pictured light and dark into
 ///   `$TMPDIR`; with `n` strokes, the render thread's time to move and delete them all; then
 ///   another editor's stroke recoloured, in `select-foreign.pdf` beside it; writes both files),

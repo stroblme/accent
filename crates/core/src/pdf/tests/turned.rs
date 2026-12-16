@@ -440,3 +440,95 @@ fn a_highlight_exported_onto_a_turned_page_covers_its_quads() {
         assert_eq!(doc.add_highlights(&highlights).unwrap(), 0, "{case}");
     }
 }
+
+/// A line and a text carried from an upright page onto a turned one, by the drag's map from the
+/// first page's points into the second's, land where they were dropped as that page shows them,
+/// the line red where pdfium draws it, in one step: Undo puts the line back between the two it
+/// lay between and the text after them, and Redo carries both again, into the file saved too.
+#[test]
+fn a_selection_carried_onto_a_turned_page_lands_where_it_was_dropped() {
+    let [l, b, r, t] = SHOWN;
+    let red_ink = InkStyle {
+        width: 2.0,
+        rgba: [255, 0, 0, 255],
+        multiply: false,
+    };
+    let black = InkStyle {
+        rgba: [0, 0, 0, 255],
+        ..red_ink
+    };
+    let style = TextStyle {
+        size: 10.0,
+        rgb: [0, 0, 0],
+    };
+    for (rotate, crop) in TURNS {
+        let case = format!("/Rotate {rotate} crop={crop}");
+        let boxes = match crop {
+            true => format!("/MediaBox[0 0 600 500]/CropBox[{l} {b} {r} {t}]"),
+            false => format!("/MediaBox[{l} {b} {r} {t}]"),
+        };
+        let objs = [
+            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+            "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>".to_string(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 300]>>".to_string(),
+            format!("<</Type/Page/Parent 2 0 R{boxes}/Rotate {rotate}>>"),
+        ];
+        let Some((dir, mut doc)) = open_pdf(&pdf_of(&objs)) else {
+            return;
+        };
+        let mut ink = Ink::default();
+        for (y, style) in [(20.0, black), (40.0, red_ink), (60.0, black)] {
+            let line = Shape::Line {
+                a: (20.0, y),
+                b: (80.0, y),
+            };
+            let (_, at) = doc.add_shape(0, line, style).unwrap();
+            ink.drew(0, at);
+        }
+        let (_, at) = doc.add_text(0, (20.0, 80.0), "Hi", style).unwrap();
+        ink.drew(0, at);
+        let ids = |ink: &mut Ink, doc: &PdfDoc, page| -> Vec<u32> {
+            let inks = ink.named(doc, page).into_iter().map(|(id, _)| id);
+            inks.chain(ink.named_texts(doc, page).into_iter().map(|(id, _)| id))
+                .collect()
+        };
+        let starts = |doc: &PdfDoc, page| -> Vec<(i32, i32)> {
+            let inks = doc.inks(page).unwrap().into_iter().map(|i| i.points[0]);
+            let texts = doc.texts(page).unwrap().into_iter().map(|t| t.typed.at);
+            (inks.chain(texts))
+                .map(|(x, y)| (x.round() as i32, y.round() as i32))
+                .collect()
+        };
+        let before = starts(&doc, 0);
+        let carried = ids(&mut ink, &doc, 0)[1..].to_vec();
+        let m = [1.0, 0.0, 0.0, 1.0, 100.0, 50.0];
+        let (taken, _, renamed) = ink.carry(&mut doc, 0, &carried, 1, m, false).unwrap();
+        assert!(taken.is_some(), "{case}");
+        assert_eq!(renamed.len(), 3, "{case}: one name each, {renamed:?}");
+        assert_eq!(starts(&doc, 0), [(20, 20)], "{case}");
+        assert_eq!(
+            starts(&doc, 1),
+            [(120, 90), (120, 110), (120, 130)],
+            "{case}"
+        );
+        // The red line as the turned page shows it, at 2 px a point.
+        let image = doc.render_page(1, 2.0, Theme::Plain).unwrap();
+        let w = image.width as usize;
+        let reds = (image.data.as_chunks::<4>().0.iter().enumerate())
+            .filter(|(_, px)| red(**px))
+            .map(|(i, _)| ((i % w) as f32 / 2.0, (i / w) as f32 / 2.0));
+        let drawn = reds.map(|p| Rect::from_corners(p, p)).reduce(Rect::union);
+        let line = Rect::from_corners((119.0, 89.0), (181.0, 91.0));
+        assert!(near(drawn.unwrap(), line, 1.0), "{case}: {drawn:?}");
+
+        ink.walk(&mut doc, false);
+        assert_eq!(
+            starts(&doc, 0),
+            before,
+            "{case}: one Undo, each in its place"
+        );
+        assert!(starts(&doc, 1).is_empty(), "{case}");
+        ink.walk(&mut doc, true);
+        assert_eq!(starts(&reopen(&dir, &doc), 1).len(), 3, "{case}");
+    }
+}

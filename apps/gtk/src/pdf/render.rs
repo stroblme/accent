@@ -91,6 +91,7 @@ fn relists(request: &Request) -> bool {
             | Request::Delete { .. }
             | Request::Recolour { .. }
             | Request::Paste { .. }
+            | Request::Carry { .. }
             | Request::Clip {
                 how: Clipping::Cut,
                 ..
@@ -440,6 +441,28 @@ fn render_loop(
                         send(view, Reply::PageChanged(page, area, None));
                     }
                     Err(e) => tracing::warn!("pasting on page {page}: {e:#}"),
+                },
+                Request::Carry {
+                    page,
+                    ids,
+                    onto,
+                    matrix,
+                    copy,
+                } => match ink.carry(&mut doc, page, &ids, onto, matrix, copy) {
+                    Ok((taken, put, pieces)) => {
+                        ink.dirty = true;
+                        send(view, Reply::Redrawn { page: onto, pieces });
+                        if let Some(area) = taken {
+                            send(view, Reply::PageChanged(page, area, None));
+                        }
+                        send(view, Reply::PageChanged(onto, put, None));
+                    }
+                    // Nothing that would copy: both pages' lists go back as they are.
+                    Err(e) => {
+                        tracing::debug!("carrying from page {page} onto {onto}: {e:#}");
+                        send(view, listed(&mut ink, &doc, page, *erases));
+                        send(view, listed(&mut ink, &doc, onto, *erases));
+                    }
                 },
                 Request::Erase {
                     page,

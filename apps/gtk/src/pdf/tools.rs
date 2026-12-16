@@ -375,6 +375,20 @@ pub fn clamp_move(
     [m[0], m[1], m[2], m[3], dx, dy]
 }
 
+/// The translation `m` makes, cut back so that it takes `bounds` wholly onto a page of `size`, a
+/// box larger than the paper keeping its top-left corner on it: a selection carried onto another
+/// page, which starts off that page's paper, lands on it.
+pub fn clamp_onto(
+    bounds: accent_core::pdf::Rect,
+    m: accent_core::pdf::Matrix,
+    (width, height): (f32, f32),
+) -> accent_core::pdf::Matrix {
+    let along = |d: f32, low: f32, high: f32, extent: f32| d.min(extent - high).max(-low);
+    let dx = along(m[4], bounds.left, bounds.right, width);
+    let dy = along(m[5], bounds.top, bounds.bottom, height);
+    [m[0], m[1], m[2], m[3], dx, dy]
+}
+
 /// What an item the Select tool holds is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -515,6 +529,9 @@ pub struct Selection {
     pub handle: Option<Handle>,
     /// What the drag so far amounts to, painted over the page until the hand lets go.
     pub matrix: accent_core::pdf::Matrix,
+    /// The page a move is carrying it onto, `page` but while it is over another, `matrix` then
+    /// taking its items from `page`'s points into that page's.
+    pub onto: usize,
 }
 
 impl Selection {
@@ -525,6 +542,7 @@ impl Selection {
             items,
             handle: None,
             matrix: accent_core::pdf::IDENTITY,
+            onto: page,
         }
     }
 
@@ -714,6 +732,43 @@ mod tests {
         let over = Rect { left: -5.0, ..b };
         assert_eq!(clamp_move(over, by(-3.0, 0.0), page), by(0.0, 0.0));
         assert_eq!(clamp_move(over, by(3.0, 0.0), page), by(3.0, 0.0));
+    }
+
+    /// A selection carried onto another page lands wholly on its paper, coming from above, below
+    /// or beside it, and one larger than the paper with its top-left corner on it.
+    #[test]
+    fn a_carry_lands_on_the_paper_of_its_page() {
+        use accent_core::pdf::Rect;
+        let page = (100.0, 80.0);
+        let by = |dx: f32, dy: f32| [1.0, 0.0, 0.0, 1.0, dx, dy];
+        let at = |l: f32, t: f32, w: f32, h: f32| Rect {
+            left: l,
+            top: t,
+            right: l + w,
+            bottom: t + h,
+        };
+        // Dropped just past the page's top, its top above it; just short of the bottom, from the
+        // page below; and off to the side of a narrower page.
+        assert_eq!(
+            clamp_onto(at(10.0, -30.0, 40.0, 40.0), by(0.0, 5.0), page),
+            by(0.0, 30.0)
+        );
+        assert_eq!(
+            clamp_onto(at(10.0, 70.0, 40.0, 40.0), by(0.0, 0.0), page),
+            by(0.0, -30.0)
+        );
+        assert_eq!(
+            clamp_onto(at(90.0, 10.0, 40.0, 40.0), by(0.0, 0.0), page),
+            by(-30.0, 0.0)
+        );
+        assert_eq!(
+            clamp_onto(at(10.0, 10.0, 40.0, 40.0), by(5.0, 5.0), page),
+            by(5.0, 5.0)
+        );
+        assert_eq!(
+            clamp_onto(at(-20.0, 10.0, 140.0, 40.0), by(0.0, 0.0), page),
+            by(20.0, 0.0)
+        );
     }
 
     #[test]

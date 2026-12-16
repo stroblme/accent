@@ -323,6 +323,43 @@ impl Ink {
         Ok(area)
     }
 
+    /// The strokes, texts and pictures `ids` of `page` drawn again onto `onto` under `m`, which
+    /// takes them from `page`'s points into `onto`'s, and taken off `page` unless `copy`, as one
+    /// step: what a drag of a selection over a page break does, as a cut and a paste would. One
+    /// that will not copy stays where it is. The box they covered on `page`, unless `copy`, the
+    /// box they cover on `onto`, and the names of each one's copies, as [`Renamed`] names them.
+    pub fn carry(
+        &mut self,
+        doc: &mut PdfDoc,
+        page: usize,
+        ids: &[u32],
+        onto: usize,
+        m: pdf::Matrix,
+        copy: bool,
+    ) -> Result<(Option<pdf::Rect>, pdf::Rect, Vec<Renamed>)> {
+        let clipped = self.clips(doc, page, ids);
+        let clips: Vec<pdf::Clip> = clipped.iter().flat_map(|(_, c)| c.clone()).collect();
+        let names: Vec<u32> = clips.iter().map(|_| fresh_id()).collect();
+        // Put on first, so a failure loses nothing.
+        let put = self.paste(doc, onto, &clips, m, &names)?;
+        let mut names = names.into_iter();
+        let renamed = (clipped.iter())
+            .map(|(id, c)| (*id, names.by_ref().take(c.len()).collect()))
+            .collect::<Vec<Renamed>>();
+        if copy {
+            return Ok((None, put, renamed));
+        }
+        let carried: Vec<u32> = renamed.iter().map(|(id, _)| *id).collect();
+        let taken = self.delete(doc, page, &carried)?;
+        // The delete's steps join the paste's, so one Undo takes back both.
+        if let Some(delete) = self.done.pop()
+            && let Some(paste) = self.done.last_mut()
+        {
+            paste.extend(delete);
+        }
+        Ok((Some(taken), put, renamed))
+    }
+
     /// The changes made to the objects `ids` named on `page`, recorded as one step: the box
     /// they covered. One that could not be made is passed over; none made at all is refused.
     fn record_each(

@@ -11,8 +11,8 @@ use crate::pdf::geometry::page_at;
 use crate::pdf::protocol::{NamedInk, NamedPicture, Pass, fresh_id};
 use crate::pdf::tools::{
     HANDLE, Hand, Handle, Lasso, Mode, PICK_RADIUS, Picked, Selection, Stroke, clamp_move,
-    drag_matrix, drag_of, handle_at, lock_axis, on_knob, rotate_handle, shape_of, snap, snap_angle,
-    turn_matrix, width_of,
+    clamp_onto, drag_matrix, drag_of, handle_at, lock_axis, on_knob, rotate_handle, shape_of, snap,
+    snap_angle, turn_matrix, width_of,
 };
 use crate::pdf::{Span, Unit};
 use crate::scrollable::edge_speed;
@@ -467,13 +467,18 @@ impl PdfView {
         });
     }
 
-    /// The view's scroll `from` moved on `by`, for a drag that keeps to its page, a Select drag
-    /// or a stroke, only until that page's edge is in view: past it, what is dragged would stop
-    /// at the edge and the pointer go on without it.
+    /// The view's scroll `from` moved on `by`, for a drag that keeps to its page, a lasso, a
+    /// Select stretch or turn or a stroke, only until that page's edge is in view: past it, what
+    /// is dragged would stop at the edge and the pointer go on without it.
     fn kept_to_page(&self, (sx, sy): (f64, f64), (bx, by): (f64, f64)) -> (f64, f64) {
         let imp = self.imp();
         let lasso = imp.lasso.borrow().as_ref().map(|l| l.page);
-        let held = || (imp.picked.borrow().as_ref()).and_then(|s| s.handle.map(|_| s.page));
+        // A move carries what is held onto the page it is dragged to (`carried`).
+        let held = || {
+            let picked = imp.picked.borrow();
+            let s = picked.as_ref()?;
+            s.handle.filter(|h| *h != Handle::Move).map(|_| s.page)
+        };
         let stroke = || (imp.strokes.borrow().last()).and_then(|s| (!s.done).then_some(s.page));
         let page = lasso.or_else(held).or_else(stroke);
         let Some(r) = page.and_then(|page| imp.layout.borrow().pages.get(page).copied()) else {
@@ -581,6 +586,7 @@ impl PdfView {
         if let Some(s) = picked.as_mut() {
             s.handle = grab;
             s.matrix = accent_core::pdf::IDENTITY;
+            s.onto = s.page;
         }
         drop(picked);
         self.picked_changed();
@@ -693,14 +699,44 @@ impl PdfView {
                     None => s.matrix,
                 },
                 Handle::Move => {
-                    let size = self.page_size(s.page).unwrap_or((f32::MAX, f32::MAX));
                     let (dx, dy) = if snap { lock_axis(dx, dy) } else { (dx, dy) };
-                    clamp_move(b, drag_matrix(handle, b, dx, dy, keep), size)
+                    let (onto, (ox, oy)) = self.carried(s.page, (x, y), dy);
+                    s.onto = onto;
+                    let size = self.page_size(onto).unwrap_or((f32::MAX, f32::MAX));
+                    let off = [1.0, 0.0, 0.0, 1.0, ox, oy];
+                    // Carried, it starts off that page's paper, and lands wholly on it.
+                    let clamp = if onto == s.page {
+                        clamp_move
+                    } else {
+                        clamp_onto
+                    };
+                    let m = clamp(b.under(off), drag_matrix(handle, b, dx, dy, keep), size);
+                    [m[0], m[1], m[2], m[3], m[4] + ox, m[5] + oy]
                 }
                 _ => drag_matrix(handle, b, dx, dy, keep),
             };
         }
         self.queue_draw();
+    }
+
+    /// The page a move of a selection of `page`, pressed at `(x, y)` of the view and dragged `dy`
+    /// of `page`'s points down, carries it onto: the page that point of it is over now, in the gap
+    /// below a page still that page, as a text selection's drag takes one. And how far that page's
+    /// points are from `page`'s, the same scale holding every page.
+    fn carried(&self, page: usize, (x, y): (f64, f64), dy: f32) -> (usize, (f32, f32)) {
+        let (_, cy) = self.content_at(x, y);
+        let layout = self.imp().layout.borrow();
+        let onto = page_at(&layout, f64::from(cy + dy * layout.scale));
+        match (layout.pages.get(page), layout.pages.get(onto)) {
+            (Some(from), Some(to)) if onto != page => (
+                onto,
+                (
+                    (from.x - to.x) / layout.scale,
+                    (from.y - to.y) / layout.scale,
+                ),
+            ),
+            _ => (page, (0.0, 0.0)),
+        }
     }
 
     /// A point of the view in page `page`'s own points, wherever it is.
@@ -715,6 +751,7 @@ impl PdfView {
     /// everything, and a Ctrl+click on what is held of that alone. A drag of what is held goes
     /// to the tab, and its items keep painting where they will be until the page's fresh list
     /// confirms it; a move with Ctrl leaves them where they were and drops their copies there.
+    /// A move let go over another page carries them, or with Ctrl their copies, onto it.
     fn select_release(&self, moved: bool, copy: bool) {
         let let_go = self.imp().let_go.take();
         if let Some(lasso) = self.imp().lasso.take() {
@@ -741,13 +778,15 @@ impl PdfView {
             drop(picked);
             return self.picked_changed();
         }
-        let (m, handle) = {
+        let (m, handle, carried) = {
             let mut picked = self.imp().picked.borrow_mut();
             let Some(s) = picked.as_mut() else {
                 return;
             };
             let m = std::mem::replace(&mut s.matrix, accent_core::pdf::IDENTITY);
             let handle = s.handle.take();
+            let onto = std::mem::replace(&mut s.onto, s.page);
+            let carried = (onto != s.page).then_some(onto);
             if let Some(id) = let_go.filter(|_| !moved) {
                 s.items.retain(|item| item.id != id);
                 if s.items.is_empty() {
@@ -756,12 +795,13 @@ impl PdfView {
                 drop(picked);
                 return self.picked_changed();
             }
-            (m, handle)
+            (m, handle, carried)
         };
         // A click, however shaky, moves nothing, as a diagram's does.
-        match handle {
+        match (handle, carried) {
             _ if m == accent_core::pdf::IDENTITY || !moved => self.queue_draw(),
-            Some(Handle::Move) if copy => {
+            (Some(Handle::Move), Some(onto)) => self.carry_picked(onto, m, copy),
+            (Some(Handle::Move), None) if copy => {
                 if let Some((page, ids)) = self.picked()
                     && let Some(f) = self.imp().on_duplicate.borrow().as_ref()
                 {
