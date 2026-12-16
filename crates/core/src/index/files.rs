@@ -124,6 +124,27 @@ impl Index {
             .optional()?)
     }
 
+    /// The vault paths of `real`, a file outside the vault, under each folder linked in that holds
+    /// it, by the canonical path the folders' rows keep.
+    pub fn linked_paths(&self, real: &Path) -> Result<Vec<String>> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT rel_path, canonical FROM files WHERE kind = ?1")?;
+        let rows = st.query_map([FileKind::Dir.as_i64()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut paths = Vec::new();
+        for row in rows {
+            let (rel, canonical) = row?;
+            if let Ok(held) = real.strip_prefix(&canonical)
+                && let Some(path) = Path::new(&rel).join(held).to_str()
+            {
+                paths.push(path.to_string());
+            }
+        }
+        Ok(paths)
+    }
+
     /// The aliases of the rows at `rel` or under it, which those rows take with them as they go.
     pub fn aliases_under(&self, rel: &str) -> Result<Vec<String>> {
         let (lo, hi) = path::subtree_range(rel);

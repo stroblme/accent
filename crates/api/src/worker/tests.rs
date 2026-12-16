@@ -626,6 +626,54 @@ fn news_of_a_second_path_makes_it_an_alias() {
     worker.join().unwrap();
 }
 
+/// A link to a file the vault reaches through a folder linked in somewhere other than above the
+/// link is that file's second path, as the walk keeps it, though the batch names the link first.
+#[test]
+fn news_of_a_link_into_a_folder_linked_elsewhere_makes_it_an_alias() {
+    let outside = tempfile::tempdir().unwrap();
+    let outside_path = outside.path().canonicalize().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    std::fs::create_dir(root_path.join("notes")).unwrap();
+    std::os::unix::fs::symlink(&outside_path, root_path.join("linked")).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let db = cache.path().join("index.db");
+    let (tx, rx) = channel();
+    let (events, event_rx) = channel();
+    let worker = spawn(
+        root_path.clone(),
+        Index::open(&db).unwrap(),
+        rx,
+        tx.clone(),
+        events,
+        false,
+        Arc::new(AtomicU8::new(RUN)),
+        Arc::new(Ignored::new(PathBuf::new())),
+        None,
+    )
+    .unwrap();
+    assert!(wait_for(&event_rx, |e| matches!(e, Event::Reconciled(_)), BUDGET).is_some());
+
+    std::fs::write(outside_path.join("y.md"), "y\n").unwrap();
+    std::os::unix::fs::symlink(outside_path.join("y.md"), root_path.join("notes/x.md")).unwrap();
+    tx.send(Msg::Watched(vec![
+        VaultEvent::Changed(root_path.join("notes/x.md")),
+        VaultEvent::Changed(root_path.join("linked/y.md")),
+    ]))
+    .unwrap();
+    let (reply, settled) = channel();
+    tx.send(Msg::Settled(reply)).unwrap();
+    settled.recv_timeout(BUDGET).unwrap();
+    let ix = Index::open(&db).unwrap();
+    assert_eq!(ix.file_paths(false).unwrap(), ["linked/y.md"]);
+    assert_eq!(
+        ix.aliases().unwrap(),
+        [("linked/y.md".to_string(), "notes/x.md".to_string())]
+    );
+    tx.send(Msg::Shutdown).unwrap();
+    worker.join().unwrap();
+}
+
 /// Renaming or deleting either path through the vault does to that path what a file manager
 /// does: a link renamed is still the second path to its file, one deleted leaves the file, and
 /// the file renamed or deleted leaves the link leading nowhere, a link to nothing again.
