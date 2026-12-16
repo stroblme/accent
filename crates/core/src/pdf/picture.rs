@@ -117,6 +117,18 @@ impl Picture {
         }
     }
 
+    /// Whether this SVG's vectors come out smaller in the file than `pixels`, the same SVG drawn at
+    /// twice its size, which is what decides how it goes in (user decision 2026-12-16): the
+    /// vectors weigh the one-page PDF they are read from, its catalog and cross-reference a few
+    /// hundred bytes over what the file takes of it, with the source deflated beside them, and
+    /// the pixels their deflated samples and mask.
+    pub fn lighter_than(&self, pixels: &Picture) -> bool {
+        let drawn = self.drawn.as_ref().filter(|_| self.svg);
+        let vectors = drawn.map(|drawn| drawn.len() + deflate(&self.data).len());
+        let pixels = pixels.data.len() + pixels.alpha.as_ref().map_or(0, Vec::len);
+        vectors.is_some_and(|vectors| vectors < pixels)
+    }
+
     /// Its pixels as straight RGBA8, for one whose samples are deflated: `None` for a JPEG and an
     /// SVG, which their readers draw, and for samples or a mask that do not inflate to its size.
     pub fn rgba(&self) -> Option<Vec<u8>> {
@@ -665,6 +677,33 @@ mod tests {
         assert_eq!(picture_size((2000, 1000), a4), (297.5, 148.75));
         let (w, h) = picture_size((100, 4000), a4);
         assert!((h - 421.0).abs() < 1e-3 && (w - 10.525).abs() < 1e-3);
+    }
+
+    /// An SVG's vectors go in only where they, the source with them, weigh less than its pixels:
+    /// a source a deflate cannot squeeze tips vectors lighter than the pixels without it over.
+    #[test]
+    fn an_svg_is_vectors_only_where_they_weigh_less_than_its_pixels() {
+        let mut seed = 1u32;
+        let mut noise = |n: usize| -> Vec<u8> {
+            let mut byte = || {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as u8
+            };
+            (0..n).map(|_| byte()).collect()
+        };
+        // Some 3 KB of pixels a deflate cannot squeeze.
+        let rgba: Vec<u8> = noise(4 * 32 * 32)
+            .chunks(4)
+            .flat_map(|c| [c[0], c[1], c[2], 255])
+            .collect();
+        let pixels = Picture::pixels(32, 32, &rgba);
+        let small = Picture::svg(b"<svg/>".to_vec(), (16, 16), vec![0; 1000]);
+        let large = Picture::svg(b"<svg/>".to_vec(), (16, 16), vec![0; 4000]);
+        let heavy_source = Picture::svg(noise(3000), (16, 16), vec![0; 1000]);
+        assert!(small.lighter_than(&pixels));
+        assert!(!large.lighter_than(&pixels));
+        assert!(!heavy_source.lighter_than(&pixels));
+        assert!(!pixels.lighter_than(&pixels), "pixels are no vectors");
     }
 
     /// A picture goes through JSON as base64, and comes back as it was.

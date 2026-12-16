@@ -2,7 +2,7 @@
 //! the clipboard through XTEST, pasted again and undone, stretched by a corner and by an edge,
 //! turned by the ring with Shift, copied, cut and pasted again; a PNG and a JPEG, and an image
 //! itself, dropped as another application drops them; a PNG through Insert Picture…, past its
-//! dialog, and an SVG as its vectors, copied and pasted back; an image row dragged from the Files tree; an eraser pass over a picture; each against
+//! dialog, an SVG as its vectors, copied and pasted back, and one as pixels; an image row dragged from the Files tree; an eraser pass over a picture; each against
 //! the file. A held picture is pictured light and dark into `$TMPDIR`. Last, a 12-megapixel JPEG pasted as one: the render thread's time to draw
 //! the screen again over it, a tile's alone, and the main loop's longest hold as it is copied. Writes the file, and `picture-drill.png` into the
 //! vault.
@@ -32,10 +32,17 @@ fn half_red() -> gdk::Texture {
     gdk::MemoryTexture::new(200, 100, gdk::MemoryFormat::R8g8b8a8, &bytes, 800).upcast()
 }
 
-/// An SVG of 120 × 60 pixels: a red square, a blue one and a word.
-const SVG_DRILL: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'>\
-    <rect width='60' height='60' fill='#c00'/><rect x='60' width='60' height='60' fill='#00c'/>\
-    <text x='8' y='36' font-family='sans-serif' font-size='16' fill='#fff'>Vectors</text></svg>";
+/// An SVG of 600 × 300 pixels, a gradient and a ring, which weighs far less as vectors than as
+/// pixels.
+const SVG_DRILL: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='600' height='300'>\
+    <defs><linearGradient id='g'><stop offset='0' stop-color='#c00'/><stop offset='1' \
+    stop-color='#00c'/></linearGradient></defs><rect width='600' height='300' fill='url(#g)'/>\
+    <circle cx='300' cy='150' r='100' fill='none' stroke='#fff' stroke-width='8'/></svg>";
+
+/// An SVG of 40 × 40 pixels and a word, whose font weighs more as vectors than its pixels do.
+const SVG_WORD: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'>\
+    <rect width='40' height='40' fill='#c00'/><text x='4' y='26' font-family='sans-serif' \
+    font-size='14' fill='#fff'>Hi</text></svg>";
 
 /// A JPEG of `w` × `h` pixels, gradients with noise in them as a photo has, through gdk-pixbuf's
 /// own encoder; `None` where it has none.
@@ -331,9 +338,10 @@ pub(super) fn bench_pdf_picture(app: &Rc<App>, rel: &str) {
             filed(&path).len() == count
         );
 
-        // An SVG through Insert Picture… goes in as its vectors at its own size, a form with its
-        // source beside it, and offers other applications its own SVG and a PNG at its own pixels
-        // when copied; pasted back it shares the vectors written. One Undo each takes them off.
+        // An SVG through Insert Picture… that weighs less as vectors goes in as them at its own
+        // size, a form with its source beside it, and offers other applications its own SVG and a
+        // PNG at its own pixels when copied; pasted back it shares the vectors written. One Undo
+        // each takes them off. One whose vectors weigh more goes in as pixels, with no source.
         let svg = path.with_file_name("picture-drill.svg");
         let _ = std::fs::write(&svg, SVG_DRILL);
         let count = filed(&path).len();
@@ -384,6 +392,31 @@ pub(super) fn bench_pdf_picture(app: &Rc<App>, rel: &str) {
             "bench picture svg_undone filed={}",
             filed(&path).len() == count
         );
+        let images = || {
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            bytes
+                .windows(15)
+                .filter(|w| *w == b"/Subtype /Image")
+                .count()
+        };
+        let (had, kept) = (images(), sources());
+        let _ = std::fs::write(&svg, SVG_WORD);
+        pdf.insert_picture_file(svg.clone(), 0);
+        until("picture", "svg word inserted", 5000, || {
+            filed(&path).len() > count
+        })
+        .await;
+        save().await;
+        let (b, _) = held().unwrap_or((Rect::ZERO, 0));
+        println!(
+            "bench picture svg_as_pixels +{} size={:.0}x{:.0} images=+{} sources=+{}",
+            filed(&path).len() - count,
+            b.width(),
+            b.height(),
+            images() - had,
+            sources() - kept
+        );
+        run("win.pdf-undo").await;
         let _ = std::fs::remove_file(&svg);
 
         // An image row of the Files tree dragged onto the page: in as a picture, opening no tab.

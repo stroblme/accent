@@ -391,8 +391,8 @@ use user_commands::bench_commands;
 ///   another editor's stroke recoloured, in `select-foreign.pdf` beside it; writes both files),
 ///   `picture:<rel_path>` (pictures pasted from the clipboard through XTEST, again and undone,
 ///   stretched, turned, copied and cut; image files and an image dropped as another application
-///   drops them, an SVG inserted as its vectors, copied and pasted back, an image row dragged
-///   from the Files tree, an eraser pass; each against the file,
+///   drops them, an SVG inserted as its vectors, copied and pasted back, and one as pixels, an
+///   image row dragged from the Files tree, an eraser pass; each against the file,
 ///   a held picture pictured light and dark into `$TMPDIR`; then the render thread's time over a
 ///   12-megapixel JPEG and the main loop's longest hold as it is copied and pasted back
 ///   (`copy_hold_ms`, `pasted=`, `paste_hold_ms`); writes the file, and `picture-drill.png` into
