@@ -5,16 +5,22 @@
 //!
 //! The stamp's form paints the image into the unit square, and its `/Matrix` puts that where the
 //! picture is, so a move, a stretch or a turn writes the small form again and never the image.
+//!
+//! An SVG goes in as vectors: a form XObject in the image's place, painting the one page librsvg
+//! drew it onto through cairo, so it stays sharp at any zoom, with its source beside it as the
+//! form's associated file (ISO 32000-2 §14.13), which is what a copy carries.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
-use accent_pdf::{Content, Object, Ref, Stream, form};
+use accent_pdf::{Content, Dict, Object, Pdf, Ref, Stream, form};
 use serde::{Deserialize, Serialize};
 
 use super::annot::{OURS, PRINT};
-use super::cos::{Objects, dict, name, reals};
+use super::cos::{Objects, dict, name, reals, text};
 use super::doc::Space;
 use super::ink::{Matrix, apply, then};
+use super::pages::Copier;
 use super::{PdfDoc, Rect};
 use crate::{Error, Result};
 
@@ -46,6 +52,15 @@ pub struct Picture {
     /// A byte of alpha a pixel, deflated, where some pixel is translucent: the image's `/SMask`.
     #[serde(default, with = "base64_some")]
     pub alpha: Option<Vec<u8>>,
+    /// `data` is an SVG's source, `width` × `height` pixels at its own size, which goes in as
+    /// vectors.
+    #[serde(default)]
+    pub svg: bool,
+    /// An SVG's vectors as a one-page PDF the size of its pixels, drawn where it lands, which is
+    /// what the file takes. A copy carries the source alone: pasted into the document it came
+    /// from it shares the vectors already written, and anywhere else it is drawn again.
+    #[serde(skip)]
+    pub drawn: Option<Vec<u8>>,
 }
 
 impl Picture {
@@ -61,7 +76,24 @@ impl Picture {
             jpeg: true,
             data: bytes,
             alpha: None,
+            svg: false,
+            drawn: None,
         })
+    }
+
+    /// The SVG `source`, `width` × `height` pixels at its own size, and its vectors `drawn` as a
+    /// one-page PDF that size.
+    pub fn svg(source: Vec<u8>, (width, height): (u32, u32), drawn: Vec<u8>) -> Picture {
+        Picture {
+            width,
+            height,
+            gray: false,
+            jpeg: false,
+            data: source,
+            alpha: None,
+            svg: true,
+            drawn: Some(drawn),
+        }
     }
 
     /// Straight RGBA8 pixels, `width` × `height`, scaled down past [`MAX_SIDE`] and deflated,
@@ -80,11 +112,13 @@ impl Picture {
             jpeg: false,
             data: deflate(&rgb),
             alpha,
+            svg: false,
+            drawn: None,
         }
     }
 
-    /// Its pixels as straight RGBA8, for one whose samples are deflated: `None` for a JPEG, which
-    /// its reader decodes, and for samples or a mask that do not inflate to its size.
+    /// Its pixels as straight RGBA8, for one whose samples are deflated: `None` for a JPEG and an
+    /// SVG, which their readers draw, and for samples or a mask that do not inflate to its size.
     pub fn rgba(&self) -> Option<Vec<u8>> {
         let n = self.width as usize * self.height as usize;
         let channels = if self.gray { 1 } else { 3 };
@@ -92,7 +126,7 @@ impl Picture {
             let read = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, size).ok();
             read.filter(|read| read.len() == size)
         };
-        let colour = inflate(&self.data, n * channels).filter(|_| !self.jpeg)?;
+        let colour = inflate(&self.data, n * channels).filter(|_| !self.jpeg && !self.svg)?;
         let alpha = match &self.alpha {
             Some(alpha) => inflate(alpha, n)?,
             None => vec![255; n],
@@ -111,7 +145,7 @@ impl Picture {
         hasher
             .update(&self.width.to_le_bytes())
             .update(&self.height.to_le_bytes())
-            .update(&[u8::from(self.gray), u8::from(self.jpeg)])
+            .update(&[u8::from(self.gray), u8::from(self.jpeg), u8::from(self.svg)])
             .update(&(self.data.len() as u64).to_le_bytes())
             .update(&self.data);
         if let Some(alpha) = &self.alpha {
@@ -248,12 +282,17 @@ fn deflate(bytes: &[u8]) -> Vec<u8> {
 }
 
 impl Objects {
-    /// `picture` as an image XObject of the session, its mask one of its own: written once, a
-    /// picture written before being shared.
-    pub(super) fn put_picture(&mut self, picture: &Picture) -> Ref {
+    /// `picture` as an image XObject of the session, its mask one of its own, or an SVG as its
+    /// vectors ([`Objects::put_vectors`]): written once, a picture written before being shared.
+    pub(super) fn put_picture(&mut self, picture: &Picture) -> Result<Ref> {
         let key = picture.key();
         if let Some(&at) = self.pictures.get(&key) {
-            return at;
+            return Ok(at);
+        }
+        if picture.svg {
+            let at = self.put_vectors(picture)?;
+            self.pictures.insert(key, at);
+            return Ok(at);
         }
         let image = |gray: bool, filter: &[u8], raw: Vec<u8>| Stream {
             dict: dict([
@@ -283,7 +322,76 @@ impl Objects {
         }
         let at = self.update.add(Object::Stream(written));
         self.pictures.insert(key, at);
-        at
+        Ok(at)
+    }
+
+    /// An SVG's vectors as a form XObject painting its page's box into the unit square, as an
+    /// image fills it, so a stamp paints either alike: the page of `picture.drawn` with everything
+    /// it uses, and the SVG's source as its associated file.
+    fn put_vectors(&mut self, picture: &Picture) -> Result<Ref> {
+        let not_drawn = || Error::Invalid("an SVG with no vectors drawn".to_string());
+        let drawn = picture.drawn.clone().ok_or_else(not_drawn)?;
+        let pdf = Pdf::open(Arc::new(drawn))?;
+        let pages = pdf.pages()?;
+        let from = Objects::new(pdf, pages);
+        let page = from.page(0)?;
+        let media = from.inherited(page, b"MediaBox")?;
+        let b = media.and_then(|m| from.area(&m)).ok_or_else(not_drawn)?;
+        // Its corners as the page has them, y up: `area` reads a box without turning it.
+        let (x0, y0, w, h) = (b.left, b.top, b.width(), b.height());
+        let page = from.dict(page)?;
+        let Some(Object::Stream(content)) = (page.get(b"Contents"))
+            .map(|c| from.resolve(c))
+            .transpose()?
+        else {
+            return Err(not_drawn());
+        };
+        let mut copy = Copier::new(&from, &mut self.update);
+        let resources = match page.get(b"Resources") {
+            Some(resources) => copy.object(resources)?,
+            None => Object::Dict(Dict::default()),
+        };
+        let group = page.get(b"Group").map(|g| copy.object(g)).transpose()?;
+        copy.finish()?;
+        let mut vectors = dict([
+            (b"Type", name(b"XObject")),
+            (b"Subtype", name(b"Form")),
+            (b"BBox", reals([x0, y0, x0 + w, y0 + h])),
+            (
+                b"Matrix",
+                reals([1.0 / w, 0.0, 0.0, 1.0 / h, -x0 / w, -y0 / h]),
+            ),
+            (b"Resources", resources),
+        ]);
+        if let Some(group) = group {
+            vectors.set(b"Group", group);
+        }
+        for key in [b"Filter".as_slice(), b"DecodeParms"] {
+            if let Some(value) = content.dict.get(key) {
+                vectors.set(key, from.resolve(value)?);
+            }
+        }
+        let source = Stream {
+            dict: dict([
+                (b"Type", name(b"EmbeddedFile")),
+                (b"Subtype", name(b"image/svg+xml")),
+                (b"Filter", name(b"FlateDecode")),
+            ]),
+            raw: deflate(&picture.data),
+        };
+        let source = self.update.add(Object::Stream(source));
+        let spec = dict([
+            (b"Type", name(b"Filespec")),
+            (b"F", text("picture.svg")),
+            (b"UF", text("picture.svg")),
+            (b"AFRelationship", name(b"Source")),
+            (b"EF", Object::Dict(dict([(b"F", Object::Ref(source))]))),
+        ]);
+        vectors.set(b"AF", Object::Array(vec![Object::Dict(spec)]));
+        let raw = content.raw;
+        Ok(self
+            .update
+            .add(Object::Stream(Stream { dict: vectors, raw })))
     }
 
     /// A picture of ours painting `image` where `place` puts its unit square on page `page`,
@@ -356,13 +464,35 @@ impl Objects {
     }
 
     /// The image `image` of a picture of ours, as [`Picture`] holds it: its bytes as the file
-    /// has them, which is what a copy carries.
+    /// has them, or an SVG's source, which is what a copy carries.
     pub(super) fn picture_data(&self, image: Ref) -> Result<Picture> {
         let not_ours = || Error::Pdf(format!("object {} is no picture of ours", image.num));
         let Object::Stream(stream) = self.get(image)? else {
             return Err(not_ours());
         };
         let value = |key: &[u8]| stream.dict.get(key).and_then(|o| self.resolve(o).ok());
+        if value(b"Subtype") == Some(name(b"Form")) {
+            // The size its box was drawn at, and its source.
+            let b = value(b"BBox")
+                .and_then(|b| self.area(&b))
+                .ok_or_else(not_ours)?;
+            let spec = value(b"AF").and_then(|af| self.resolve(af.as_array()?.first()?).ok());
+            let file = (spec.as_ref().and_then(|s| s.as_dict()?.get(b"EF")))
+                .and_then(|ef| self.resolve(ef).ok()?.as_dict()?.get(b"F").cloned());
+            let Some(Object::Stream(source)) = file.and_then(|f| self.resolve(&f).ok()) else {
+                return Err(not_ours());
+            };
+            return Ok(Picture {
+                width: b.width().round() as u32,
+                height: b.height().round() as u32,
+                gray: false,
+                jpeg: false,
+                data: self.pdf.decode(&source)?,
+                alpha: None,
+                svg: true,
+                drawn: None,
+            });
+        }
         let size = |key: &[u8]| value(key)?.as_int().and_then(|n| u32::try_from(n).ok());
         let (Some(width), Some(height)) = (size(b"Width"), size(b"Height")) else {
             return Err(not_ours());
@@ -383,6 +513,8 @@ impl Objects {
             jpeg,
             data: stream.raw,
             alpha,
+            svg: false,
+            drawn: None,
         })
     }
 }

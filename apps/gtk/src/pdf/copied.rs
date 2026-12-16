@@ -11,6 +11,7 @@ use accent_core::pdf::{BASELINE, Clip, LEADING, PADDING, Picture, Rect};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{cairo, gdk, gio, glib};
+use librsvg_rebind::prelude::*;
 
 /// Pixels per page point of the PNG: twice 96 an inch, as a diagram's Export as PNG is drawn to
 /// be sharp on a display at twice the scale (`diagram::render::PNG_SCALE`).
@@ -163,9 +164,17 @@ fn draw(cr: &cairo::Context, clips: &[Clip], bounds: Rect, scale: f64) -> Option
                 }
             }
             Clip::Image { place, picture } => {
-                let image = surface_of(picture)?;
                 let [a, b, c, d, e, f] = place.map(f64::from);
                 cr.transform(cairo::Matrix::new(a, b, c, d, e, f));
+                // An SVG as vectors, from its source.
+                if picture.svg {
+                    let handle = librsvg_rebind::Handle::from_data(&picture.data).ok()?;
+                    let unit = librsvg_rebind::Rectangle::new(0.0, 0.0, 1.0, 1.0);
+                    handle.render_document(cr, &unit).ok()?;
+                    cr.restore().ok()?;
+                    continue;
+                }
+                let image = surface_of(picture)?;
                 cr.scale(
                     1.0 / f64::from(picture.width),
                     1.0 / f64::from(picture.height),

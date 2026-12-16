@@ -67,6 +67,13 @@ impl PdfDoc {
             return Err(Error::Invalid("nothing to paste".to_string()));
         }
         let space = self.space(page)?;
+        // Every picture first, so one that will not go in, an SVG without its vectors, fails the
+        // paste before any of it is written.
+        for clip in clips {
+            if let Clip::Image { picture, .. } = clip {
+                self.cos.put_picture(picture)?;
+            }
+        }
         let mut area: Option<Rect> = None;
         let mut objects = Vec::with_capacity(clips.len());
         for clip in clips {
@@ -84,7 +91,7 @@ impl PdfDoc {
                 }
                 // Moved by its place alone, its bytes not copied.
                 Clip::Image { place, picture } => {
-                    let image = self.cos.put_picture(picture);
+                    let image = self.cos.put_picture(picture)?;
                     (self.cos).put_stamp(page, space, image, then(*place, m), None)?
                 }
             };

@@ -2,7 +2,7 @@
 //! the clipboard through XTEST, pasted again and undone, stretched by a corner and by an edge,
 //! turned by the ring with Shift, copied, cut and pasted again; a PNG and a JPEG, and an image
 //! itself, dropped as another application drops them; a PNG through Insert Picture…, past its
-//! dialog; an image row dragged from the Files tree; an eraser pass over a picture; each against
+//! dialog, and an SVG as its vectors, copied and pasted back; an image row dragged from the Files tree; an eraser pass over a picture; each against
 //! the file. A held picture is pictured light and dark into `$TMPDIR`. Last, a 12-megapixel JPEG pasted as one: the render thread's time to draw
 //! the screen again over it, a tile's alone, and the main loop's longest hold as it is copied. Writes the file, and `picture-drill.png` into the
 //! vault.
@@ -31,6 +31,11 @@ fn half_red() -> gdk::Texture {
     let bytes = glib::Bytes::from_owned(data);
     gdk::MemoryTexture::new(200, 100, gdk::MemoryFormat::R8g8b8a8, &bytes, 800).upcast()
 }
+
+/// An SVG of 120 × 60 pixels: a red square, a blue one and a word.
+const SVG_DRILL: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'>\
+    <rect width='60' height='60' fill='#c00'/><rect x='60' width='60' height='60' fill='#00c'/>\
+    <text x='8' y='36' font-family='sans-serif' font-size='16' fill='#fff'>Vectors</text></svg>";
 
 /// A JPEG of `w` × `h` pixels, gradients with noise in them as a photo has, through gdk-pixbuf's
 /// own encoder; `None` where it has none.
@@ -325,6 +330,61 @@ pub(super) fn bench_pdf_picture(app: &Rc<App>, rel: &str) {
             "bench picture inserted_undone filed={}",
             filed(&path).len() == count
         );
+
+        // An SVG through Insert Picture… goes in as its vectors at its own size, a form with its
+        // source beside it, and offers other applications its own SVG and a PNG at its own pixels
+        // when copied; pasted back it shares the vectors written. One Undo each takes them off.
+        let svg = path.with_file_name("picture-drill.svg");
+        let _ = std::fs::write(&svg, SVG_DRILL);
+        let count = filed(&path).len();
+        pdf.insert_picture_file(svg.clone(), 0);
+        until("picture", "svg inserted", 5000, || {
+            filed(&path).len() > count
+        })
+        .await;
+        save().await;
+        let sources = || {
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            bytes
+                .windows(23)
+                .filter(|w| *w == b"/AFRelationship /Source")
+                .count()
+        };
+        let (b, n) = held().unwrap_or((Rect::ZERO, 0));
+        println!(
+            "bench picture svg_inserted +{} picked={n} size={:.0}x{:.0} sources={}",
+            filed(&path).len() - count,
+            b.width(),
+            b.height(),
+            sources()
+        );
+        // Told from the drill's earlier copy by text put on the clipboard first.
+        let clipboard = reader.clipboard();
+        clipboard.set_text("");
+        pdf.copy();
+        let ours = || (clipboard.formats()).contain_mime_type("application/x-accent-pdf-ink");
+        until("picture", "svg copied", 5000, ours).await;
+        let offered = crate::clipboard::read(&clipboard, "image/png").await;
+        let offered =
+            offered.and_then(|png| gdk::Texture::from_bytes(&glib::Bytes::from(&png)).ok());
+        let svg_out = crate::clipboard::read(&clipboard, "image/svg+xml").await;
+        let svg_out = svg_out.is_some_and(|svg| String::from_utf8_lossy(&svg).contains("<svg"));
+        run("win.pdf-paste").await;
+        let last = filed(&path).last().map(|p| p.bounds);
+        let size = last.map(|b| (b.width().round() as i32, b.height().round() as i32));
+        println!(
+            "bench picture svg_pasted +{} size={size:?} sources={} png={:?} svg={svg_out}",
+            filed(&path).len() - count,
+            sources(),
+            offered.map(|png| (png.width(), png.height()))
+        );
+        run("win.pdf-undo").await;
+        run("win.pdf-undo").await;
+        println!(
+            "bench picture svg_undone filed={}",
+            filed(&path).len() == count
+        );
+        let _ = std::fs::remove_file(&svg);
 
         // An image row of the Files tree dragged onto the page: in as a picture, opening no tab.
         let row = "picture-drill.png";

@@ -183,9 +183,10 @@ impl PdfTab {
                     return;
                 };
                 // Read on a worker: a picture's is megabytes of base64, and a 4.3 MB JPEG's 5.8 MB
-                // took 17 to 23 ms to read and hash (2026-12-12).
+                // took 17 to 23 ms to read and hash (2026-12-12); an SVG's vectors are drawn again.
                 let parse = move || {
-                    let clips: Vec<Clip> = serde_json::from_slice(&json)?;
+                    let mut clips: Vec<Clip> = serde_json::from_slice(&json)?;
+                    super::pictures::draw_vectors(&mut clips);
                     Ok::<_, serde_json::Error>((clips, hash(&json)))
                 };
                 let (clips, key) = match crate::work::off_thread("read the drawing", parse).await {

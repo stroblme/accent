@@ -1545,9 +1545,13 @@ Shared decisions are here; Android-specific decisions are in [MOBILE_DESIGN.md](
   A JPEG offered beside a PNG is passed over: such a source encodes both from its pixels, GTK's for every image it copies, and its JPEG would lose detail and every clear pixel.
   Insert Picture…, in the page's menu after Select's commands and in the palette, chooses an image file and lands it as a pasted picture lands, on the menu's page or the page being read.
   It is a `/Stamp` of ours (ISO 32000-1 §12.5.6.12) whose appearance paints one image XObject into the unit square, its form's `/Matrix` putting that where the picture is, so every reader draws it, and a move, a stretch or a turn writes that small form again and never the image.
-  A JPEG goes in as it is (`/DCTDecode`), turned the way its EXIF says through that matrix, and anything else is decoded by GDK, an SVG drawn at twice its size first, scaled down past 4096 pixels on its longer side and deflated as RGB, with a soft mask only where some pixel is translucent.
+  A JPEG goes in as it is (`/DCTDecode`), turned the way its EXIF says through that matrix, and anything else is decoded by GDK, scaled down past 4096 pixels on its longer side and deflated as RGB, with a soft mask only where some pixel is translucent.
+  An SVG goes in as vectors, which stay sharp at any zoom, librsvg drawing it at its own size onto a page of cairo's PDF surface, whose content and everything it uses become a form XObject in the image's place, with its source beside them as the form's associated file (ISO 32000-2 §14.13).
+  One that says no size of its own lands at its viewBox's, as GDK's loader read it, and one with neither is decoded by GDK at twice the size it lands at, as every SVG was before.
+  librsvg draws a filter's result, a blur or a shadow, as pixels at the SVG's own size, half as sharp zoomed in as those pixels were.
+  Against them a page of text came to 11 KB in the file where it took 213 KB and drew no slower, while a 30,000-point plot took 301 KB for 110 KB and its tiles four to six times as long, and a 48 px icon of gradients and filters 235 KB for 8 KB and its tiles six to twelve times as long, the source being about half of each (AMCOMP, 2026-12-16).
   A picture moves and turns in its place among the page's annotations, and a delete's Undo puts it back there, while a paste or a drop of several is one step.
-  A copy carries the image, so another PDF takes it, and pasted into the document it came from it shares the image already written, which nothing frees, as nothing frees a stroke.
+  A copy carries the image, an SVG its source, which another PDF draws again, and pasted into the document it came from it shares the image or the vectors already written, which nothing frees, as nothing frees a stroke.
   The eraser leaves pictures alone, another editor's stamps are theirs, and a picture is recoloured with the page.
   Reading, decoding and deflating run on a worker.
   The retained PDFium page shares a picture's decoded image across its tiles and zoom levels, as it does an image already in the page (PDF).

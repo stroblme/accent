@@ -414,6 +414,82 @@ fn a_picture_pasted_on_a_turned_page_shows_upright_where_it_was_put() {
     }
 }
 
+/// An SVG's vectors, here a page drawn red on its left half and blue on its right through a
+/// graphics state the copy brings along, pasted on a turned page show upright where they were put,
+/// after a save and a reopen too. A copy carries the SVG's source back out of the file, which
+/// pasted again shares the vectors written, while another document refuses it until they are
+/// drawn again.
+#[test]
+fn an_svg_pasted_as_vectors_shows_upright_where_it_was_put() {
+    let content = "/G gs 1 0 0 rg 0 0 20 20 re f 0 0 1 rg 20 0 20 20 re f";
+    let vectors = pdf_of(&[
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 40 20]/Contents 4 0 R\
+         /Resources<</ExtGState<</G 5 0 R>>>>/Group<</S/Transparency/CS/DeviceRGB>>>>"
+            .to_string(),
+        format!("<</Length {}>>stream\n{content}\nendstream", content.len()),
+        "<</Type/ExtGState/ca 1>>".to_string(),
+    ]);
+    let source = b"<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'/>".to_vec();
+    let picture = Picture::svg(source.clone(), (40, 20), vectors);
+    let place = [60.0, 0.0, 0.0, 30.0, 40.0, 50.0];
+    for (rotate, crop) in TURNS {
+        let case = format!("/Rotate {rotate} crop={crop}");
+        let Some((dir, mut doc)) = open_pdf(&turned(rotate, crop, false, &[], &[])) else {
+            return;
+        };
+        let clip = Clip::Image {
+            place,
+            picture: picture.clone(),
+        };
+        let (_, objects) = doc.paste(0, &[clip], IDENTITY).unwrap();
+        let back = reopen(&dir, &doc);
+        for doc in [&doc, &back] {
+            let left = Rect::from_corners((40.0, 50.0), (70.0, 80.0));
+            let right = Rect::from_corners((70.0, 50.0), (100.0, 80.0));
+            assert!(near(drawn(doc, red).unwrap(), left, 1.0), "{case}");
+            assert!(near(drawn(doc, blue).unwrap(), right, 1.0), "{case}");
+            let bounds = doc.pictures(0).unwrap()[0].bounds;
+            assert!(near(bounds, left.union(right), 0.01), "{case}: {bounds:?}");
+        }
+        let copied = doc.clip(0, objects[0]).unwrap();
+        let [Clip::Image { picture: again, .. }] = copied.as_slice() else {
+            panic!("{case}: {copied:?}");
+        };
+        let read = (
+            again.svg,
+            &again.data,
+            &again.drawn,
+            again.width,
+            again.height,
+        );
+        assert_eq!(read, (true, &source, &None, 40, 20), "{case}");
+        doc.paste(0, &copied, [1.0, 0.0, 0.0, 1.0, 0.0, 100.0])
+            .unwrap();
+        let space = doc.space(0).unwrap();
+        let annots = doc.cos.annots(0).unwrap();
+        let images: Vec<Ref> = (annots.iter())
+            .filter_map(|entry| Some(doc.cos.picture(entry, space)?.1))
+            .collect();
+        assert_eq!(images.len(), 2, "{case}");
+        assert_eq!(images[0], images[1], "{case}: one form for both");
+    }
+    let Some((_dir, mut other)) = open_tiny() else {
+        return;
+    };
+    let undrawn = Picture {
+        drawn: None,
+        ..picture
+    };
+    let clip = Clip::Image {
+        place,
+        picture: undrawn,
+    };
+    assert!(other.paste(0, &[clip], IDENTITY).is_err());
+    assert!(other.pictures(0).unwrap().is_empty());
+}
+
 /// A highlight exported onto a turned page covers its quads, is read back as them, and is not
 /// written twice.
 #[test]

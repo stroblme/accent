@@ -159,12 +159,7 @@ impl Objects {
     /// The pages `wanted` of `source` copied in at `at`, and how many.
     fn import(&mut self, source: &Objects, wanted: &[Ref], at: usize) -> Result<usize> {
         let root = self.flatten()?;
-        let mut copy = Copier {
-            from: source,
-            into: &mut self.update,
-            made: HashMap::new(),
-            todo: Vec::new(),
-        };
+        let mut copy = Copier::new(source, &mut self.update);
         // Numbered first, so a link from one page to another that comes too finds its copy.
         let pages: Vec<Ref> = (wanted.iter())
             .map(|&page| {
@@ -187,10 +182,7 @@ impl Objects {
             page.set(b"Parent", Object::Ref(root));
             copy.into.set(to, Object::Dict(page));
         }
-        while let Some((to, object)) = copy.todo.pop() {
-            let copied = copy.object(&object)?;
-            copy.into.set(to, copied);
-        }
+        copy.finish()?;
         let added = pages.len();
         self.repage(|all| {
             all.splice(at..at, pages);
@@ -200,7 +192,7 @@ impl Objects {
 }
 
 /// A deep copy of objects from one document into another's update, each copied once.
-struct Copier<'a> {
+pub(super) struct Copier<'a> {
     from: &'a Objects,
     into: &'a mut Update,
     /// Each object of `from` reached so far, and its number here.
@@ -209,9 +201,27 @@ struct Copier<'a> {
     todo: Vec<(Ref, Object)>,
 }
 
-impl Copier<'_> {
+impl<'a> Copier<'a> {
+    pub(super) fn new(from: &'a Objects, into: &'a mut Update) -> Copier<'a> {
+        Copier {
+            from,
+            into,
+            made: HashMap::new(),
+            todo: Vec::new(),
+        }
+    }
+
+    /// Every object reached so far copied too, and what it reaches.
+    pub(super) fn finish(mut self) -> Result<()> {
+        while let Some((to, object)) = self.todo.pop() {
+            let copied = self.object(&object)?;
+            self.into.set(to, copied);
+        }
+        Ok(())
+    }
+
     /// `object` with every reference in it leading to a copy, as [`Copier::dict`] says.
-    fn object(&mut self, object: &Object) -> Result<Object> {
+    pub(super) fn object(&mut self, object: &Object) -> Result<Object> {
         Ok(match object {
             Object::Ref(r) => self.reference(*r)?,
             Object::Array(items) => Object::Array(
