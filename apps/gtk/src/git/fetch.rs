@@ -117,7 +117,7 @@ impl Panel {
 /// Refresh results: all repository statuses, plus selected history and submodules. Optional
 /// fields distinguish unavailable answers from empty results, allowing the pane to retain prior
 /// data during failures.
-pub(super) struct Fetched {
+pub(super) struct Read {
     /// Which repository this was asked about. A chooser moved while the read was in flight makes
     /// the answer somebody else's: `apply` drops it rather than storing one repository's history
     /// under another's index, and the refresh the chooser scheduled is the one that lands.
@@ -145,14 +145,14 @@ pub(super) struct Fetched {
 /// against rather than looking for them again, `rows` how many commits of history the pane
 /// shows, and `recent` the git dirs picked, most recent first, which the repositories are sorted
 /// by ([`by_recent`]).
-pub(super) fn fetch(
+pub(super) fn read(
     vault: &Source,
     selected: usize,
     ask: &Ask,
     known: Vec<Repo>,
     rows: usize,
     recent: &[String],
-) -> Option<Fetched> {
+) -> Option<Read> {
     let depth = ask.depth();
     // A refusal is not "there are no repositories": on `Err` the pane keeps the ones it had,
     // which is what a remote whose link dropped mid-refresh needs.
@@ -273,7 +273,7 @@ pub(super) fn fetch(
     if let Some(slot) = statuses.get_mut(at) {
         *slot = status;
     }
-    Some(Fetched {
+    Some(Read {
         selected,
         rows,
         repos,

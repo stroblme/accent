@@ -288,16 +288,16 @@ impl Panel {
         };
         let panel = self.clone();
         glib::spawn_future_local(async move {
-            let fetched = crate::work::off_thread("git", move || {
-                fetch::fetch(&vault, selected, &ask, known, rows, &recent)
+            let read = crate::work::off_thread("git", move || {
+                fetch::read(&vault, selected, &ask, known, rows, &recent)
             })
             .await;
             let (wanted, again) = panel.refresh_gate.borrow_mut().finish(n);
             if wanted
                 && generation == panel.source_generation.get()
-                && let Some(Some(fetched)) = fetched
+                && let Some(Some(read)) = read
             {
-                panel.apply(fetched);
+                panel.apply(read);
             }
             if wanted {
                 panel.shown_up_to(n);
@@ -309,15 +309,15 @@ impl Panel {
         });
     }
 
-    fn apply(self: &Rc<Self>, fetched: fetch::Fetched) {
+    fn apply(self: &Rc<Self>, read: fetch::Read) {
         // The chooser moved while git was answering, so this is the old repository's answer.
         // Dropping it is safe: changing the selection scheduled a refresh of its own.
-        if self.state.borrow().selected != fetched.selected {
+        if self.state.borrow().selected != read.selected {
             return;
         }
         // A refusal is not an answer: where git could not be asked, the pane keeps what it had
         // rather than emptying itself. Only the fields the last refresh really learned move.
-        let repos = match fetched.repos {
+        let repos = match read.repos {
             Some(repos) => repos,
             None => self.state.borrow().repos.clone(),
         };
@@ -336,13 +336,13 @@ impl Panel {
         self.chooser.set_visible(repos.len() > 1);
 
         let selected = clamp(self.state.borrow().selected, repos.len());
-        let status_kept = match fetched.selected_asked {
-            true => fetched.statuses.get(selected).is_some_and(Option::is_none),
+        let status_kept = match read.selected_asked {
+            true => read.statuses.get(selected).is_some_and(Option::is_none),
             false => self.state.borrow().status_kept,
         };
         let statuses = {
             let state = self.state.borrow();
-            merge_statuses(&repos, fetched.statuses, &state.repos, &state.statuses)
+            merge_statuses(&repos, read.statuses, &state.repos, &state.statuses)
         };
         let heads: HashMap<PathBuf, String> = repos
             .iter()
@@ -368,21 +368,18 @@ impl Panel {
         // commit list from `--all` exactly as it was — same oids, same order — so without this
         // the marks would survive the pull that cleared them.
         // A refresh that did not read the history has nothing to say about it.
-        let moved = match &fetched.commits {
+        let moved = match &read.commits {
             Some(commits) => {
                 let state = self.state.borrow();
                 !same_head(&state.commits, commits)
-                    || fetched
-                        .incoming
-                        .as_ref()
-                        .is_some_and(|i| state.incoming != *i)
+                    || read.incoming.as_ref().is_some_and(|i| state.incoming != *i)
             }
             None => false,
         };
-        let page = moved.then(|| fetched.commits.clone().unwrap_or_default());
-        let read_history = fetched.commits.is_some();
+        let page = moved.then(|| read.commits.clone().unwrap_or_default());
+        let read_history = read.commits.is_some();
         // A refused log leaves the rows on screen, and where it is a first load there are none.
-        let failed = (fetched.log_refused).filter(|_| self.state.borrow().commits.is_empty());
+        let failed = (read.log_refused).filter(|_| self.state.borrow().commits.is_empty());
 
         {
             let mut state = self.state.borrow_mut();
@@ -392,16 +389,16 @@ impl Panel {
             state.repos = repos;
             state.statuses = statuses;
             state.status_kept = status_kept;
-            if let (true, Some(commits)) = (moved, fetched.commits) {
+            if let (true, Some(commits)) = (moved, read.commits) {
                 state.commits = commits;
             }
-            if let Some(branches) = fetched.branches {
+            if let Some(branches) = read.branches {
                 state.branches = branches;
             }
-            if let Some(submodules) = fetched.submodules {
+            if let Some(submodules) = read.submodules {
                 state.submodules = submodules;
             }
-            if let Some(incoming) = fetched.incoming {
+            if let Some(incoming) = read.incoming {
                 state.incoming = incoming;
             }
             state.selected = selected;
@@ -421,7 +418,7 @@ impl Panel {
             "git refresh landed"
         );
         if let Some(page) = page {
-            self.has_more.set(page.len() >= fetched.rows);
+            self.has_more.set(page.len() >= read.rows);
             self.fill_log(page);
         }
         if read_history || failed.is_some() {

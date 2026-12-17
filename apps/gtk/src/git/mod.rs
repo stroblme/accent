@@ -1546,13 +1546,13 @@ fn vault_key(vault_root: &Path, repo: &Repo, repo_rel: &str) -> String {
 /// find a repository the last refresh did not; one seen for the first time has nothing to keep.
 fn merge_statuses(
     repos: &[Repo],
-    fetched: Vec<Option<Status>>,
+    read: Vec<Option<Status>>,
     known: &[Repo],
     kept: &[Status],
 ) -> Vec<Status> {
     repos
         .iter()
-        .zip(fetched)
+        .zip(read)
         .map(|(repo, status)| {
             status.unwrap_or_else(|| {
                 known
