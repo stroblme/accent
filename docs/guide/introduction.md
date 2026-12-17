@@ -34,7 +34,7 @@ For a native install on any other recent GNOME Linux system, use the [installer]
 curl -fsSL https://raw.githubusercontent.com/stroblme/accent/main/install.sh | bash
 ```
 
-For macOS 15 or later, download the disk image for Apple Silicon or Intel from the same release and copy Accent.app into Applications.
+For macOS 15 or later on Apple Silicon, download the disk image from the same release and copy Accent.app into Applications.
 The app is signed ad hoc, so macOS may require you to allow its first launch in Privacy & Security.
 For Android installation and its available features, see [Android app](android.md).
 

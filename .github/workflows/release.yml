@@ -160,14 +160,12 @@ jobs:
       - run: result/bin/accent --help && result/bin/accent-cli --help && test -e result/lib/accent/libpdfium.so
 
   # Homebrew's bottles are built for the runner's macOS, so that is the app's minimum
-  # (LSMinimumSystemVersion). macos-15-intel is the last Intel image GitHub offers.
+  # (LSMinimumSystemVersion). Homebrew no longer builds bottles for Intel Macs, and building
+  # GTK and its dependencies from source there outlasts a job, so the app is Apple Silicon only.
   dmg:
-    name: macOS app (${{ matrix.os }})
+    name: macOS app
     needs: [tests, server]
-    strategy:
-      matrix:
-        os: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       # tests.yml's list, plus what `build-aux/macos-bundle.sh` copies in: the SVG loader and
@@ -187,7 +185,7 @@ jobs:
       - run: target/dist/Accent.app/Contents/MacOS/accent --help
       - uses: actions/upload-artifact@v7
         with:
-          name: accent-${{ matrix.os }}
+          name: accent-macos-15
           path: target/dist/accent-*.dmg
           if-no-files-found: error
 
