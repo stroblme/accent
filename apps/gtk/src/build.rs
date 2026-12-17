@@ -284,7 +284,6 @@ pub fn build_window(
         panes: RefCell::new(vec![first.clone()]),
         active_pane: RefCell::new(first.clone()),
         recent,
-        cycle: RefCell::new(None),
         switcher,
         nav: RefCell::default(),
         reopening: RefCell::new(None),

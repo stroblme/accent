@@ -1109,7 +1109,7 @@ pub(super) fn bench_cycle(app: &Rc<App>, rels: &str) {
             let (mut last, mut since, mut aimed) = (String::new(), None, false);
             let started = Instant::now();
             while started.elapsed() < Duration::from_secs(25) {
-                let held = app.cycle.borrow().is_some();
+                let held = app.switcher.held();
                 since = match held {
                     true => since.or_else(|| Some(Instant::now())),
                     false => None,
@@ -1144,7 +1144,7 @@ fn bench_cycle_state(app: &Rc<App>) -> String {
     let focus = gtk::prelude::GtkWindowExt::focus(&app.window).map(|w| w.type_().name());
     format!(
         "held={} card={} dim={} rows={rows:?} lit={lit:?} front={front:?} order={order:?} focus={focus:?}",
-        app.cycle.borrow().is_some(),
+        app.switcher.held(),
         app.switcher.shown(),
         app.switcher.dimmed(),
     )

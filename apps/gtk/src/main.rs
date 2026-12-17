@@ -303,10 +303,8 @@ struct App {
     /// Every pane's tabs, the one selected most recently first, shared with the panes
     /// (`Pane::touch`): `Ctrl+Tab` walks the window's, a close falls back on its pane's.
     recent: Rc<RefCell<Vec<adw::TabPage>>>,
-    /// The order a held `Ctrl+Tab` walks, fixed at its first press, and how far it has walked;
-    /// `None` with no chord in flight.
-    cycle: RefCell<Option<(Vec<adw::TabPage>, usize)>>,
-    /// The card listing [`Self::cycle`] over the window while the chord is held.
+    /// The order a held `Ctrl+Tab` walks, and the card listing it over the window while the
+    /// chord is held.
     switcher: switcher::Switcher,
     /// Back and forward across the window's documents and panes.
     nav: RefCell<panes::Nav>,

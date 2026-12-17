@@ -70,18 +70,14 @@ impl App {
     /// order fixed at the first press. The release commits the tab landed on (`end_cycle`), so a
     /// quick flip goes to the last tab used; holding the chord shows the switcher over the window.
     pub fn cycle_tab(self: &Rc<Self>, forward: bool) {
-        {
-            let mut cycle = self.cycle.borrow_mut();
-            let (order, at) = cycle.get_or_insert_with(|| (self.window_order(), 0));
-            *at = panes::cycle_to(order.len(), *at, forward);
-        }
+        self.switcher.step(forward, || self.window_order());
         if self.switcher.shown() {
             return self.show_switcher();
         }
         let app = Rc::downgrade(self);
         self.switcher.soon(move || {
             if let Some(app) = app.upgrade()
-                && app.cycle.borrow().is_some()
+                && app.switcher.held()
             {
                 app.show_switcher();
             }
@@ -97,7 +93,7 @@ impl App {
 
     /// Fill the card with the chord's tabs, the one it has walked to highlighted.
     fn show_switcher(&self) {
-        let Some((order, at)) = self.cycle.borrow().clone() else {
+        let Some((order, at)) = self.switcher.walked() else {
             return;
         };
         let mut entries: Vec<switcher::Entry> =
@@ -157,8 +153,7 @@ impl App {
     /// End the chord on Ctrl release, window deactivation or a click on the card: the tab it
     /// landed on comes to the front of its pane with the keyboard. No-op without a chord.
     pub fn end_cycle(self: &Rc<Self>) {
-        self.switcher.hide();
-        let Some((order, at)) = self.cycle.take() else {
+        let Some((order, at)) = self.switcher.take() else {
             return;
         };
         // Round to where it started, the tab in front: nothing to do.
@@ -181,17 +176,14 @@ impl App {
 
     /// End the chord on the `at`th tab of its order: a click on the card's row.
     pub fn pick_cycle(self: &Rc<Self>, at: usize) {
-        if let Some((_, walked)) = self.cycle.borrow_mut().as_mut() {
-            *walked = at;
-        }
+        self.switcher.pick(at);
         self.end_cycle();
     }
 
     /// Escape with Ctrl still held, or a click beside the card: the chord ends where it started.
     /// Says whether a chord was in flight, which is then all the press does.
     pub fn cancel_cycle(&self) -> bool {
-        self.switcher.hide();
-        self.cycle.take().is_some()
+        self.switcher.take().is_some()
     }
 
     // --- back and forward ---------------------------------------------------------------------

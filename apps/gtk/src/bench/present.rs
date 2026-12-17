@@ -192,7 +192,7 @@ pub(super) fn bench_present(app: &Rc<App>, rels: &str) {
         while started.elapsed() < Duration::from_secs(6) {
             let state = format!(
                 "held={} card={} presenting={} {}",
-                app.cycle.borrow().is_some(),
+                app.switcher.held(),
                 drawn(&app, app.switcher.widget()),
                 app.presenting.get().is_some(),
                 screen(&app)

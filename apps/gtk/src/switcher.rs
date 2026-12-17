@@ -1,14 +1,15 @@
 //! Show the window's most recently used tabs while Ctrl+Tab is held (DESIGN.md, Tabs).
 //!
 //! A card centred over the whole window at Go to File's size, dimmed behind it as a dialog dims
-//! it. The window owns the order and cursor (`App::cycle_tab`) and supplies tab details. The
-//! switcher never takes focus, so Tab and Ctrl release still reach the window even from a shell.
+//! it. The switcher holds the chord's order and cursor, and the window supplies the tabs and their
+//! details (`App::cycle_tab`). It never takes focus, so Tab and Ctrl release still reach the
+//! window even from a shell.
 
-use crate::palette;
 use crate::widgets::{self, Debounce};
+use crate::{palette, panes};
 use adw::prelude::*;
 use gtk::{gdk, gio, pango};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -27,6 +28,9 @@ pub struct Entry {
 }
 
 pub struct Switcher {
+    /// The order a held `Ctrl+Tab` walks, fixed at its first press, and how far it has walked;
+    /// `None` with no chord in flight.
+    cycle: RefCell<Option<(Vec<adw::TabPage>, usize)>>,
     list: gtk::ListBox,
     backdrop: gtk::Box,
     /// The entry the card's first row shows, where there are more than fit.
@@ -52,6 +56,7 @@ impl Switcher {
             .css_classes(["navigation-sidebar", "accent-switcher"])
             .build();
         Switcher {
+            cycle: RefCell::new(None),
             list,
             backdrop,
             first: Rc::new(Cell::new(0)),
@@ -84,6 +89,38 @@ impl Switcher {
     #[cfg(feature = "bench")]
     pub fn widget(&self) -> &gtk::Widget {
         self.list.upcast_ref()
+    }
+
+    /// One step of the chord, `forward` or back, through the tabs `order` lists, which only its
+    /// first press asks for.
+    pub fn step(&self, forward: bool, order: impl FnOnce() -> Vec<adw::TabPage>) {
+        let mut cycle = self.cycle.borrow_mut();
+        let (tabs, at) = cycle.get_or_insert_with(|| (order(), 0));
+        *at = panes::cycle_to(tabs.len(), *at, forward);
+    }
+
+    /// The chord's tabs and how far it has walked, while one is in flight.
+    pub fn walked(&self) -> Option<(Vec<adw::TabPage>, usize)> {
+        self.cycle.borrow().clone()
+    }
+
+    /// Whether a chord is in flight.
+    pub fn held(&self) -> bool {
+        self.cycle.borrow().is_some()
+    }
+
+    /// Walk the chord to its `at`th tab, as a click on the card's row picks it.
+    pub fn pick(&self, at: usize) {
+        if let Some((_, walked)) = self.cycle.borrow_mut().as_mut() {
+            *walked = at;
+        }
+    }
+
+    /// End the chord: the card goes, and its tabs and how far it walked come back, if one was in
+    /// flight.
+    pub fn take(&self) -> Option<(Vec<adw::TabPage>, usize)> {
+        self.hide();
+        self.cycle.take()
     }
 
     /// Whether the card is up.
