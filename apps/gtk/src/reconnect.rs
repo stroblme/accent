@@ -41,6 +41,82 @@ impl Retry {
 }
 
 impl App {
+    /// A remote vault is still coming up. It reads as the same wait as indexing, because
+    /// that is what it is: the window is open and the files are not there yet.
+    /// The bar carries the one step that can measure itself, the upload, and pulses
+    /// through the rest; the text says which step it is.
+    pub fn on_connecting(&self, what: &str, fraction: Option<f64>) {
+        self.statusbar.set_progress(Some(&format!("{what}…")));
+        self.connect.show(fraction);
+        // A reconnect keeps its banner up while it works, so that banner says which step
+        // it is on rather than sitting on one word through a 6.4 MB upload.
+        if self.connection.is_revealed() {
+            self.connection.set_title(&format!("{what}…"));
+        }
+    }
+
+    /// The vault answers from here on. Everything asked while it did not was told so
+    /// rather than made to wait, so all of it is asked again — and the tabs the session
+    /// was holding are opened now that there is something to open them from.
+    pub fn on_connected(self: &Rc<Self>) {
+        // A new link, which says for itself whether it is slow.
+        self.statusbar.set_slow(None);
+        self.statusbar.set_progress(None);
+        self.connect.hide();
+        self.connection_up();
+        // Before a file opens in a terminal editor there, which runs the program it has.
+        self.probe_host();
+        // A new server is a new worker on the host.
+        self.unwatched.set_revealed(false);
+        // A new server has each document as the tab last tried to send it, and an edit
+        // refused while it was coming up is newer; the refresh sends that, and asks for
+        // the symbols and folds of a server that has only just heard of the tab.
+        for tab in self.open_tabs() {
+            lang::resync(&tab);
+        }
+        for notebook in self.notebooks() {
+            notebook.resync_language();
+        }
+        // Named again first, then listed afresh by a refresh of its own.
+        self.rearm_outside();
+        if let Some(tree) = self.tree.get() {
+            tree.refresh();
+        }
+        if let Some(sidebar) = self.sidebar.get() {
+            sidebar.mark_tags_dirty();
+            sidebar.refresh_ports();
+        }
+        if let Some(git) = self.git.get() {
+            // Nothing was discovered while the link was down, so this starts at the top.
+            git.schedule_refresh(git::Depth::Discover);
+        }
+        self.refresh_corpus(false);
+        self.refresh_symbols();
+        // A file the host changed while the link was down is news to no tab: the new
+        // server reports only what its own walk wrote, which the old one or another accent
+        // on the host may have written first, and its report can land before this, when
+        // no stat is answered. So every document open across the drop looks at its file
+        // again, as a watcher's news makes it (a text reads only a file that moved), and a
+        // PDF drawn on meanwhile sends what it holds instead. The session's are read fresh.
+        for file in self.docs().iter().filter_map(Doc::file) {
+            self.changed_on_disk(&file);
+        }
+        self.restore_session();
+        self.sync_active();
+        // What was drawn while the link was down in a tab closed since reached only the
+        // file here, and the notes' page links into it were not rewritten.
+        self.push_closed_pdfs();
+        self.relink_all();
+        // A remote shell the drop ended kept its tab, and starts again in it; one whose tab
+        // was closed meanwhile is ended now.
+        for term in self.terminals() {
+            term.reopen();
+        }
+        if let Some(remote) = self.vault().and_then(|v| v.remote()) {
+            terminal::end_orphans(remote.control_path());
+        }
+    }
+
     /// The vault answers: nothing left to count down to, and the next drop starts from one
     /// second again.
     pub fn connection_up(&self) {
