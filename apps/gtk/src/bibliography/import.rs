@@ -287,7 +287,14 @@ impl App {
         );
         let key = bib.entries[index].key.clone();
         let path = field(&form, "PDF Path Relative to Bibliography", &pdf_path(&key));
-        form.append(&gtk::Label::builder().label("The reference is kept if downloading fails. A login page is not saved as a PDF. Existing attachments are never overwritten.").wrap(true).xalign(0.0).build());
+        let note = "The reference is kept if downloading fails. A login page is not saved as a PDF. Existing attachments are never overwritten.";
+        form.append(
+            &gtk::Label::builder()
+                .label(note)
+                .wrap(true)
+                .xalign(0.0)
+                .build(),
+        );
         let parent = self.clone();
         let target = tab.clone();
         form_dialog(self, "Download PDF", "Download", &form, move || {

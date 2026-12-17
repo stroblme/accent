@@ -418,7 +418,14 @@ fn check(app: &Rc<App>, tab: &Rc<Tab>, bib: Library) {
                         .xalign(0.0)
                         .build(),
                 );
-                form.append(&gtk::Label::builder().label("Review Cleanup standardises DOI URLs. Use Edit Reference to fix missing fields and attachments.").wrap(true).xalign(0.0).build());
+                let note = "Review Cleanup standardises DOI URLs. Use Edit Reference to fix missing fields and attachments.";
+                form.append(
+                    &gtk::Label::builder()
+                        .label(note)
+                        .wrap(true)
+                        .xalign(0.0)
+                        .build(),
+                );
                 let target = tab.clone();
                 let parent = app.clone();
                 form_dialog(
