@@ -41,6 +41,33 @@ impl RunningGit {
     }
 }
 
+/// What a close waiting for git does once the commands under way have ended, told whether they
+/// all went through ([`Panel::when_done`]).
+type Leave = Box<dyn FnOnce(bool)>;
+
+/// The command [`Panel::run`] has running, from the control it was asked from to the refresh
+/// that shows what it did.
+#[derive(Default)]
+pub(super) struct Running {
+    /// The control the running command was asked from, which spins until it answers.
+    acting: RefCell<Option<gtk::Widget>>,
+    /// The pane's buttons that run git, made so far: insensitive while a command runs, but for
+    /// the one it was asked from ([`Panel::hold`]). Weak, as rows make theirs as they need them.
+    actors: RefCell<Vec<glib::WeakRef<gtk::Widget>>>,
+    /// The sync in flight has pulled and is pushing: raised by the worker between the two calls,
+    /// so a closing window knows which half it has caught ([`Panel::busy`]), on a host as here.
+    pushing: Arc<AtomicBool>,
+    /// How many commands [`Panel::run`] has running, which is one at most: what a closing window
+    /// waits for ([`Panel::busy`]).
+    jobs: Cell<usize>,
+    /// A command has answered and the pane is held until the refresh after it shows what it did,
+    /// which a close does not wait for.
+    settling: Cell<bool>,
+    /// A close waiting for those commands to end ([`Panel::when_done`]), told whether they all
+    /// went through.
+    leaving: RefCell<Option<Leave>>,
+}
+
 impl Panel {
     /// Run a command on the selected repository off the main thread, report its result and
     /// refresh. `what` completes `Cannot <what>: <why>`; `from` is the control it was asked from,
@@ -111,8 +138,8 @@ impl Panel {
         if sync {
             (self.hooks.syncing)(true);
         }
-        self.jobs.set(self.jobs.get() + 1);
-        *self.acting.borrow_mut() = from;
+        self.running.jobs.set(self.running.jobs.get() + 1);
+        *self.running.acting.borrow_mut() = from;
         self.hold();
         // The last window closing must not end the process under git (`Panel::stop`).
         let hold = self.hooks.window.application().map(|app| app.hold());
@@ -125,7 +152,7 @@ impl Panel {
         glib::spawn_future_local(async move {
             let done = crate::work::off_thread("git", move || job(&vault)).await;
             panel.running_git.borrow_mut().finish(&roots);
-            panel.jobs.set(panel.jobs.get() - 1);
+            panel.running.jobs.set(panel.running.jobs.get() - 1);
             drop(hold);
             if panel.gone.get() {
                 return;
@@ -134,23 +161,23 @@ impl Panel {
             // Still held, its control spinning, where it went through; let go where git refused,
             // there being nothing to wait for. Sync comes back as `sync_state` last left it,
             // which the refresh below brings up to date.
-            panel.settling.set(ok);
+            panel.running.settling.set(ok);
             if !ok {
                 panel.let_go();
             }
-            panel.pushing.store(false, Ordering::Relaxed);
+            panel.running.pushing.store(false, Ordering::Relaxed);
             if sync {
                 (panel.hooks.syncing)(false);
             }
             // A close waiting for git: the last command to go through closes the window, and one
             // that fails keeps it open under the failure said below.
-            if (!ok || panel.jobs.get() == 0)
-                && let Some(leave) = panel.leaving.take()
+            if (!ok || panel.running.jobs.get() == 0)
+                && let Some(leave) = panel.running.leaving.take()
             {
                 // No refresh follows to let go of the pane, and the close can still be turned
                 // down by what it asks next.
                 if ok {
-                    panel.settling.set(false);
+                    panel.running.settling.set(false);
                     panel.let_go();
                 }
                 leave(ok);
@@ -159,7 +186,7 @@ impl Panel {
                 }
             }
             if panel.source_generation.get() != generation {
-                panel.settling.set(false);
+                panel.running.settling.set(false);
                 return panel.let_go();
             }
             let said = match done {
@@ -198,7 +225,7 @@ impl Panel {
                 false => Depth::Discover.into(),
             };
             panel.refresh_now(asked, move |panel| {
-                if panel.settling.replace(false) {
+                if panel.running.settling.replace(false) {
                     panel.let_go();
                 }
                 if let Some(message) = said.filter(|_| panel.source_generation.get() == generation)
@@ -212,14 +239,14 @@ impl Panel {
     /// Whether a command is running, which is one at a time, or the refresh after it has yet to
     /// show what it did.
     pub(super) fn held(&self) -> bool {
-        self.jobs.get() > 0 || self.settling.get()
+        self.running.jobs.get() > 0 || self.running.settling.get()
     }
 
     /// The command is over as far as the pane goes: its control stops spinning, and the pane's
     /// other actions come back.
     fn let_go(&self) {
         self.hold();
-        self.acting.take();
+        self.running.acting.take();
     }
 
     /// What a branch operation spins: the branch button, its popover having gone.
@@ -230,13 +257,14 @@ impl Panel {
     /// Whether `control` may be pressed as far as the command running goes: always while none
     /// is, and then only where it is what the command was asked from.
     pub(super) fn may(&self, control: &impl IsA<gtk::Widget>) -> bool {
-        !self.held() || self.acting.borrow().as_ref() == Some(control.upcast_ref())
+        !self.held() || self.running.acting.borrow().as_ref() == Some(control.upcast_ref())
     }
 
     /// Make `control` one of the pane's actions, insensitive while a command runs ([`Panel::hold`]).
     pub(super) fn actor(&self, control: &impl IsA<gtk::Widget>) {
         control.set_sensitive(self.may(control));
-        self.actors
+        self.running
+            .actors
             .borrow_mut()
             .push(control.upcast_ref().downgrade());
     }
@@ -246,11 +274,11 @@ impl Panel {
     /// widget made insensitive; every other action is insensitive until git answers, so a press
     /// on a slow link is answered at once and no second command races the first for git's lock.
     fn hold(&self) {
-        if let Some(acting) = self.acting.borrow().as_ref() {
+        if let Some(acting) = self.running.acting.borrow().as_ref() {
             spin(acting, self.held());
         }
         let actors: Vec<gtk::Widget> = {
-            let mut actors = self.actors.borrow_mut();
+            let mut actors = self.running.actors.borrow_mut();
             actors.retain(|actor| actor.upgrade().is_some());
             actors.iter().filter_map(glib::WeakRef::upgrade).collect()
         };
@@ -266,7 +294,7 @@ impl Panel {
     /// `ACCENT_BENCH_GIT` and nothing else.
     #[cfg(feature = "bench")]
     pub fn held_hint(&self) -> String {
-        let acting = self.acting.borrow().clone();
+        let acting = self.running.acting.borrow().clone();
         let spins = acting.as_ref().is_some_and(|control| {
             control
                 .property::<Option<gtk::Widget>>("child")
@@ -290,7 +318,7 @@ impl Panel {
         if !self.held() {
             return false;
         }
-        if from.is_none() || from != self.acting.borrow().as_ref() {
+        if from.is_none() || from != self.running.acting.borrow().as_ref() {
             (self.hooks.toast)(&format!(
                 "Cannot {what}: another Git command is still running"
             ));
@@ -324,27 +352,27 @@ impl Panel {
     /// the pane has running, except a sync that has reached its push, which like a fetch is
     /// stopped instead ([`Panel::stop`]) (DESIGN.md, States).
     pub fn busy(&self) -> bool {
-        self.jobs.get() > usize::from(self.pushing())
+        self.running.jobs.get() > usize::from(self.pushing())
     }
 
     /// Whether the sync in flight has pulled and is pushing: the flag goes down with every
     /// command's end.
     pub fn pushing(&self) -> bool {
-        self.pushing.load(Ordering::Relaxed)
+        self.running.pushing.load(Ordering::Relaxed)
     }
 
     /// Call `then` once the commands under way have ended, with whether they all went through,
     /// or at once where none is running. What a close [`Panel::busy`] held back waits on.
     pub fn when_done(&self, then: impl FnOnce(bool) + 'static) {
-        match self.jobs.get() {
+        match self.running.jobs.get() {
             0 => then(true),
-            _ => *self.leaving.borrow_mut() = Some(Box::new(then)),
+            _ => *self.running.leaving.borrow_mut() = Some(Box::new(then)),
         }
     }
 
     /// Whether a close is already waiting on git, which a second one leaves to it.
     pub fn closing(&self) -> bool {
-        self.leaving.borrow().is_some()
+        self.running.leaving.borrow().is_some()
     }
 
     /// The window is closing for good: stop the fetches and pushes still running here, and let
@@ -441,7 +469,7 @@ impl Panel {
             .get(index)
             .map(|s| (s.branch.behind, s.branch.ahead))
             .unwrap_or_default();
-        let (fetch_lock, pushing) = (self.fetch_lock.clone(), self.pushing.clone());
+        let (fetch_lock, pushing) = (self.fetch_lock.clone(), self.running.pushing.clone());
         self.command(
             "sync".to_string(),
             Some(from),
@@ -477,7 +505,7 @@ impl Panel {
             let statuses = state.statuses.iter().map(stopped);
             state.repos.iter().cloned().zip(statuses).collect()
         };
-        let (fetch_lock, pushing) = (self.fetch_lock.clone(), self.pushing.clone());
+        let (fetch_lock, pushing) = (self.fetch_lock.clone(), self.running.pushing.clone());
         let from = Some(self.sync_all.clone().upcast());
         let what = "sync every repository".to_string();
         let roots = repos.iter().map(|(repo, _)| repo.root.clone()).collect();

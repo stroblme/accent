@@ -36,7 +36,6 @@ mod source;
 mod window;
 
 use branch::{branch_line, branch_model, branch_parts, head_name, local_name};
-use compare::Watch;
 use log::same_head;
 use refresh::Ask;
 use rows::{
@@ -154,10 +153,6 @@ pub struct Hooks {
     /// gone from the working tree: none outside the vault or in a window without one.
     pub file_menu: Box<dyn Fn(&str, bool) -> Vec<gio::Menu>>,
 }
-
-/// What a close waiting for git does once the commands under way have ended, told whether they
-/// all went through ([`Panel::when_done`]).
-type Leave = Box<dyn FnOnce(bool)>;
 
 /// Everything the last refresh learned. One struct behind one `RefCell`, because every field of
 /// it is replaced at the same moment and a reader wants a consistent set.
@@ -295,30 +290,13 @@ pub struct Panel {
     discovered: Cell<i64>,
     /// A [`Panel::rediscover`] asked within [`REDISCOVER`] of the last look, waiting its turn.
     rediscover_later: crate::widgets::Debounce,
-    /// The comparisons open right now, re-read whenever a refresh lands, a commit's excepted: a
-    /// diff tab is not a snapshot. And what the session keeps of them ([`Panel::kept`]). Weak, so
-    /// a closed one falls out on the next pass.
-    watches: RefCell<Vec<Watch>>,
-    /// How many comparisons a row has asked for, so only the last one asked shows: see
-    /// [`Panel::compare`].
-    asked: Cell<u64>,
-    /// The key of the tab the last row clicked put up ([`Panel::put_up`]), which the next click
-    /// lets go of if the comparison never filled it.
-    put: RefCell<Option<String>>,
-    /// The keys of the `.xml` files whose working-tree comparison was last read as a diagram's,
-    /// drawn in a tab of its own as a `.drawio`'s is ([`Panel::in_file_tab`]).
-    drawings: RefCell<HashSet<String>>,
+    /// The comparisons rows ask for and the open ones a refresh re-reads (`compare`).
+    compares: compare::Held,
     /// Set while the repository chooser's list is being filled, so the selection notify that
     /// follows is not read as the user picking a repository.
     syncing: Cell<bool>,
-    /// The control the running command was asked from, which spins until it answers.
-    acting: RefCell<Option<gtk::Widget>>,
-    /// The pane's buttons that run git, made so far: insensitive while a command runs, but for
-    /// the one it was asked from ([`Panel::hold`]). Weak, as rows make theirs as they need them.
-    actors: RefCell<Vec<glib::WeakRef<gtk::Widget>>>,
-    /// The sync in flight has pulled and is pushing: raised by the worker between the two calls,
-    /// so a closing window knows which half it has caught ([`Panel::busy`]), on a host as here.
-    pushing: Arc<AtomicBool>,
+    /// The command running, the controls it holds and the close waiting on it (`actions`).
+    running: actions::Running,
     /// The root of the repository a background fetch is in flight for, so a timer tick landing on
     /// a slow one is dropped rather than stacked, and the status bar's branch dims for its own.
     fetch_root: RefCell<Option<PathBuf>>,
@@ -335,15 +313,6 @@ pub struct Panel {
     /// A timer tick was skipped because the window did not have the focus. Run as soon as it
     /// does, so coming back to a window that has been aside for an hour is not another wait.
     missed_fetch: Cell<bool>,
-    /// How many commands [`Panel::run`] has running, which is one at most: what a closing window
-    /// waits for ([`Panel::busy`]).
-    jobs: Cell<usize>,
-    /// A command has answered and the pane is held until the refresh after it shows what it did,
-    /// which a close does not wait for.
-    settling: Cell<bool>,
-    /// A close waiting for those commands to end ([`Panel::when_done`]), told whether they all
-    /// went through.
-    leaving: RefCell<Option<Leave>>,
     /// The window has closed ([`Panel::stop`]): whatever is still running ends without a word.
     gone: Cell<bool>,
     /// The commit whose file list is open, if any. One at a time: a second expansion closes the
@@ -387,12 +356,11 @@ impl Panel {
         self.shown_up_to(u64::MAX);
         self.pending.cancel();
         self.pending_ask.take();
-        self.asked.set(self.asked.get() + 1);
+        self.compares.forget();
         self.state.replace(State {
             head_moved: true,
             ..State::default()
         });
-        self.watches.borrow_mut().clear();
         self.collapsed.borrow_mut().clear();
         self.expanded.take();
         self.expanded_at.set(None);
@@ -581,22 +549,14 @@ impl Panel {
             pending_ask: Cell::new(None),
             discovered: Cell::new(glib::monotonic_time()),
             rediscover_later: crate::widgets::Debounce::new(REDISCOVER),
-            watches: RefCell::new(Vec::new()),
-            asked: Cell::new(0),
-            put: RefCell::default(),
-            drawings: RefCell::default(),
+            compares: compare::Held::default(),
             syncing: Cell::new(false),
-            acting: RefCell::new(None),
-            actors: RefCell::new(Vec::new()),
-            pushing: Arc::default(),
+            running: actions::Running::default(),
             fetch_root: RefCell::new(None),
             fetch_lock: Arc::default(),
             fetch_failed: Cell::new(false),
             fetched_once: Cell::new(false),
             missed_fetch: Cell::new(false),
-            jobs: Cell::new(0),
-            settling: Cell::new(false),
-            leaving: RefCell::new(None),
             gone: Cell::new(false),
             expanded: RefCell::new(None),
             expanded_at: Cell::new(None),

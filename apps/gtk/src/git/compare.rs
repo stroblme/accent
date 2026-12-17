@@ -6,6 +6,33 @@ use crate::diff::OnLines;
 use accent_api::git::{Comparison, Sides};
 use accent_core::diff;
 
+/// The comparisons the pane's rows ask for, and the open ones every refresh re-reads.
+#[derive(Default)]
+pub(super) struct Held {
+    /// The comparisons open right now, re-read whenever a refresh lands, a commit's excepted: a
+    /// diff tab is not a snapshot. And what the session keeps of them ([`Panel::kept`]). Weak, so
+    /// a closed one falls out on the next pass.
+    watches: RefCell<Vec<Watch>>,
+    /// How many comparisons a row has asked for, so only the last one asked shows: see
+    /// [`Panel::compare`].
+    asked: Cell<u64>,
+    /// The key of the tab the last row clicked put up ([`Panel::put_up`]), which the next click
+    /// lets go of if the comparison never filled it.
+    put: RefCell<Option<String>>,
+    /// The keys of the `.xml` files whose working-tree comparison was last read as a diagram's,
+    /// drawn in a tab of its own as a `.drawio`'s is ([`Panel::in_file_tab`]).
+    drawings: RefCell<HashSet<String>>,
+}
+
+impl Held {
+    /// Let go of the comparisons open and of any still being read, which a new source
+    /// ([`Panel::set_source`]) has nothing to do with.
+    pub(super) fn forget(&self) {
+        self.asked.set(self.asked.get() + 1);
+        self.watches.borrow_mut().clear();
+    }
+}
+
 impl Panel {
     /// Read both comparison sides in one worker hop and open only the last clicked row. This
     /// avoids separate reads across file changes and out-of-order workers replacing a newer
@@ -28,13 +55,13 @@ impl Panel {
 
     /// [`Panel::compare`] of `what`, which a failed comparison's Retry asks again.
     fn compare_what(self: &Rc<Self>, what: Comparison) {
-        let asked = self.asked.get() + 1;
-        self.asked.set(asked);
+        let asked = self.compares.asked.get() + 1;
+        self.compares.asked.set(asked);
         // Only its text says whether an `.xml` is a diagram, and so which tab it is compared in:
         // its tab is put up once its sides are read, but for the one it was last put up in, which
         // its Retry puts back on the loading page at once.
         let undecided = self.undecided(&what);
-        let again = self.put.borrow().as_deref() == Some(self.tab_key(&what).as_str());
+        let again = self.compares.put.borrow().as_deref() == Some(self.tab_key(&what).as_str());
         if !undecided || again {
             self.put_up(&what);
         }
@@ -59,7 +86,7 @@ impl Panel {
                 })
                 .await
             };
-            if panel.asked.get() != asked {
+            if panel.compares.asked.get() != asked {
                 return;
             }
             if undecided && panel.source_generation.get() == generation {
@@ -102,7 +129,7 @@ impl Panel {
     /// its comparison, outrun by this one, never filled.
     fn put_up(&self, what: &Comparison) {
         let key = self.tab_key(what);
-        let earlier = self.put.replace(Some(key.clone()));
+        let earlier = self.compares.put.replace(Some(key.clone()));
         if let Some(earlier) = earlier.filter(|earlier| *earlier != key) {
             (self.hooks.let_go)(&earlier);
         }
@@ -128,7 +155,8 @@ impl Panel {
     /// ([`Panel::choose`]).
     fn in_file_tab(&self, what: &Comparison) -> bool {
         let diagram = || {
-            accent_core::path::is_diagram(&what.rel) || self.drawings.borrow().contains(&what.key)
+            accent_core::path::is_diagram(&what.rel)
+                || self.compares.drawings.borrow().contains(&what.key)
         };
         match what.sides {
             Sides::Worktree => !self.is_shell_remote() && !diagram(),
@@ -159,7 +187,7 @@ impl Panel {
             (Blob::Text(old), Blob::Text(new)) => crate::difftab::draws(&what.rel, old, new),
             _ => false,
         };
-        let mut drawings = self.drawings.borrow_mut();
+        let mut drawings = self.compares.drawings.borrow_mut();
         match drawn {
             true => drawings.insert(what.key.clone()),
             false => drawings.remove(&what.key),
@@ -191,8 +219,8 @@ impl Panel {
                 None => return,
             }
         };
-        let asked = self.asked.get() + 1;
-        self.asked.set(asked);
+        let asked = self.compares.asked.get() + 1;
+        self.compares.asked.set(asked);
         let what = Comparison {
             repo,
             rel: rel.to_string(),
@@ -204,7 +232,7 @@ impl Panel {
             // Resolved in the host's terminal, so nothing is put up, and one an earlier click put
             // up goes as a newer click's would let it go.
             true => {
-                if let Some(earlier) = self.put.take() {
+                if let Some(earlier) = self.compares.put.take() {
                     (self.hooks.let_go)(&earlier);
                 }
             }
@@ -236,7 +264,7 @@ impl Panel {
                 .await
             };
             let fresh = panel.source_generation.get() == generation
-                && asked.is_none_or(|asked| panel.asked.get() == asked);
+                && asked.is_none_or(|asked| panel.compares.asked.get() == asked);
             let Some(read) = read.filter(|_| fresh) else {
                 return;
             };
@@ -307,7 +335,7 @@ impl Panel {
         }
         // An `.xml`'s working tree was kept in a tab of its own as a diagram's, and is back as one.
         if kept != what.key && self.undecided(&what) {
-            self.drawings.borrow_mut().insert(what.key.clone());
+            self.compares.drawings.borrow_mut().insert(what.key.clone());
         }
         let held = !self.in_file_tab(&what);
         let mut done = Some(done);
@@ -355,7 +383,7 @@ impl Panel {
 
     /// The comparisons open, each under the key of the tab showing it: what a session keeps.
     pub fn kept(&self) -> Vec<(String, Comparison)> {
-        let watches = self.watches.borrow();
+        let watches = self.compares.watches.borrow();
         let tab = |w: &Watch| match &w.target {
             Target::Tab(compare) => compare.upgrade().map(|_| w.what.key.clone()),
             Target::Diff(tab) => tab.upgrade().map(|tab| tab.key()),
@@ -491,7 +519,7 @@ impl Panel {
         }
         let key = vault_key(&self.source().key_root(), &what.repo, &what.rel);
         let name = split_name(&what.rel).1.to_string();
-        let (panel, vault, asked) = (self.clone(), self.source(), self.asked.get());
+        let (panel, vault, asked) = (self.clone(), self.source(), self.compares.asked.get());
         glib::spawn_future_local(async move {
             let there = {
                 let key = key.clone();
@@ -500,7 +528,7 @@ impl Panel {
                 })
                 .await
             };
-            if panel.asked.get() != asked {
+            if panel.compares.asked.get() != asked {
                 return;
             }
             match there {
@@ -614,7 +642,7 @@ impl Panel {
 
     /// One watch per comparison: asking for the same one again replaces the old entry.
     fn watch(&self, what: Comparison, target: Target) {
-        let mut watches = self.watches.borrow_mut();
+        let mut watches = self.compares.watches.borrow_mut();
         watches.retain(|w| !(w.what.key == what.key && tag(&w.what.sides) == tag(&what.sides)));
         watches.push(Watch { what, target });
     }
@@ -624,8 +652,11 @@ impl Panel {
     /// and a working-tree comparison of a file a merge has since left unmerged becomes its merge:
     /// told from the status this refresh read, git refusing the index side of such a file.
     pub(super) fn reload_diffs(self: &Rc<Self>) {
-        self.watches.borrow_mut().retain(|w| w.target.alive());
-        let (open, mut watches) = (self.watches.borrow().clone(), Vec::new());
+        self.compares
+            .watches
+            .borrow_mut()
+            .retain(|w| w.target.alive());
+        let (open, mut watches) = (self.compares.watches.borrow().clone(), Vec::new());
         for w in open {
             match (&w.what.sides, self.unmerged(&w.what)) {
                 (Sides::Merge, Some(false)) => (self.hooks.leave)(&w.what.key),
@@ -695,7 +726,7 @@ impl Panel {
 
     /// The merge open on `key`, which Mark Resolved stages.
     pub(super) fn merge_on(&self, key: &str) -> Option<Comparison> {
-        let watches = self.watches.borrow();
+        let watches = self.compares.watches.borrow();
         let open = watches.iter().filter(|w| w.target.alive());
         open.map(|w| &w.what)
             .find(|what| what.key == key && what.sides == Sides::Merge)
@@ -784,7 +815,7 @@ fn line_endings_only(left: &str, right: &str) -> bool {
 /// A comparison that is open: what it compares, the half the worker reads with, and where it
 /// is on screen.
 #[derive(Clone)]
-pub(super) struct Watch {
+struct Watch {
     what: Comparison,
     target: Target,
 }
