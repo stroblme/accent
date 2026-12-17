@@ -432,10 +432,7 @@ async fn doc_drill<T: Probe>(app: &Rc<App>, rel: &str) {
                 OFFLINE_WRITE.store(true, Ordering::Relaxed);
                 app.save_model(&tab, true);
                 let toast = landed(app, &tab, false).await;
-                said = format!(
-                    " connection={} toast={toast:?}",
-                    app.connection.is_revealed()
-                );
+                said = format!(" connection={} toast={toast:?}", app.retry.is_shown());
             }
             // A close whose write is refused asks, and Cancel keeps the tab; once the write is
             // taken, the close goes through.
@@ -548,7 +545,7 @@ async fn doc_drill<T: Probe>(app: &Rc<App>, rel: &str) {
         }
         glib::timeout_future(Duration::from_millis(300)).await;
         OFFLINE_WRITE.store(false, Ordering::Relaxed);
-        app.hide_connection_banner();
+        app.retry.hide();
     }
     SLOW_RELOAD_MS.store(0, Ordering::Relaxed);
     SLOW_WRITE_MS.store(0, Ordering::Relaxed);

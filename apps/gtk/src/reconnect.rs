@@ -1,4 +1,5 @@
-//! Reconnect automatically after an established remote link drops.
+//! A remote vault's link as the window shows it: what is asked again once it answers, the banner
+//! while it does not, and the automatic reconnect after an established link drops.
 //!
 //! Quiet attempts wait 1, 2, 4, 8 and 16 seconds, then 30 seconds, and stop after ten minutes.
 //! The banner counts down; Reconnect Now may prompt for a passphrase. Initial failures and
@@ -17,9 +18,11 @@ pub fn backoff(n: u32) -> Duration {
     })
 }
 
-/// Where a window's automatic reconnect has got to.
-#[derive(Default)]
+/// Where a window's automatic reconnect has got to, and the banner that says so.
 pub struct Retry {
+    /// Persistent reconnect banner for all tabs when a remote vault stops answering.
+    /// Use a banner because the disconnected state needs a decision.
+    banner: adw::Banner,
     /// Whether the vault has ever answered: only a link that was up is worth waiting for.
     was_up: Cell<bool>,
     /// Drop time for [`GIVE_UP`], retained until reconnection so failed manual retries do not reset it.
@@ -33,10 +36,72 @@ pub struct Retry {
 }
 
 impl Retry {
+    pub fn new(banner: adw::Banner) -> Retry {
+        Retry {
+            banner,
+            was_up: Cell::default(),
+            since: Cell::default(),
+            lost: RefCell::default(),
+            attempts: Cell::default(),
+            tick: RefCell::default(),
+        }
+    }
+
     fn stop(&self) {
         if let Some(tick) = self.tick.take() {
             tick.remove();
         }
+    }
+
+    /// Say `why` the vault does not answer, with a Reconnect button. The tabs stay as they are:
+    /// unsaved edits live in their buffers, and a save that fails says so in a toast.
+    pub fn show(&self, why: &str) {
+        self.banner.set_title(why);
+        self.banner.set_button_label(Some("Reconnect"));
+        self.banner.set_revealed(true);
+    }
+
+    pub fn hide(&self) {
+        self.banner.set_revealed(false);
+    }
+
+    /// Whether the banner is up.
+    pub fn is_shown(&self) -> bool {
+        self.banner.is_revealed()
+    }
+
+    /// Call `reconnect` on a press of the banner's one button.
+    pub fn connect_reconnect(&self, reconnect: impl Fn() + 'static) {
+        self.banner.connect_button_clicked(move |_| reconnect());
+    }
+
+    fn say(&self, title: &str) {
+        self.banner.set_title(title);
+    }
+
+    /// Count down to the attempt at `at`, the button offering not to wait for it.
+    fn count(&self, at: Instant) {
+        self.say_count(at);
+        self.banner.set_button_label(Some("Reconnect Now"));
+        self.banner.set_revealed(true);
+    }
+
+    fn say_count(&self, at: Instant) {
+        let left = at.saturating_duration_since(Instant::now()).as_secs_f64();
+        self.banner.set_title(&format!(
+            "{} · Reconnecting in {} s",
+            self.lost.borrow(),
+            left.ceil().max(1.0) as u64
+        ));
+    }
+
+    /// Say an attempt is under way, the button gone until it answers, and whether the keyboard
+    /// was on the button, which then goes back to the document.
+    fn say_reconnecting(&self) -> bool {
+        let focused = (self.banner.state_flags()).contains(gtk::StateFlags::FOCUS_WITHIN);
+        self.banner.set_title("Reconnecting…");
+        self.banner.set_button_label(None);
+        focused
     }
 }
 
@@ -50,8 +115,8 @@ impl App {
         self.connect.show(fraction);
         // A reconnect keeps its banner up while it works, so that banner says which step
         // it is on rather than sitting on one word through a 6.4 MB upload.
-        if self.connection.is_revealed() {
-            self.connection.set_title(&format!("{what}…"));
+        if self.retry.is_shown() {
+            self.retry.say(&format!("{what}…"));
         }
     }
 
@@ -60,9 +125,7 @@ impl App {
     /// was holding are opened now that there is something to open them from.
     pub fn on_connected(self: &Rc<Self>) {
         // A new link, which says for itself whether it is slow.
-        self.statusbar.set_slow(None);
-        self.statusbar.set_progress(None);
-        self.connect.hide();
+        self.link_settled();
         self.connection_up();
         // Before a file opens in a terminal editor there, which runs the program it has.
         self.probe_host();
@@ -117,6 +180,26 @@ impl App {
         }
     }
 
+    /// The link went, or the host `refused` the vault, which no automatic attempt can help. The
+    /// banner speaks for a link that went, a slow one included.
+    pub fn on_lost(self: &Rc<Self>, why: &str, refused: bool) {
+        self.link_settled();
+        if refused {
+            return self.connection_refused(why);
+        }
+        self.connection_down(why);
+        self.debug_lost();
+        self.kernels_lost();
+    }
+
+    /// The link came up or went: the status bar's readouts of its speed and of its coming up go,
+    /// and so does the bar above it.
+    fn link_settled(&self) {
+        self.statusbar.set_slow(None);
+        self.statusbar.set_progress(None);
+        self.connect.hide();
+    }
+
     /// The vault answers: nothing left to count down to, and the next drop starts from one
     /// second again.
     pub fn connection_up(&self) {
@@ -125,7 +208,7 @@ impl App {
         retry.was_up.set(true);
         retry.since.set(None);
         retry.attempts.set(0);
-        self.hide_connection_banner();
+        retry.hide();
     }
 
     /// The link went, or an attempt to bring it back failed.
@@ -133,7 +216,7 @@ impl App {
         let retry = &self.retry;
         retry.stop();
         if !retry.was_up.get() {
-            return self.show_connection_banner(why);
+            return retry.show(why);
         }
         let since = match retry.since.get() {
             Some(since) => {
@@ -149,7 +232,7 @@ impl App {
             }
         };
         if since.elapsed() >= GIVE_UP {
-            return self.show_connection_banner(why);
+            return retry.show(why);
         }
         let n = retry.attempts.get();
         retry.attempts.set(n + 1);
@@ -159,13 +242,15 @@ impl App {
     /// Stop automatic retries after a host refusal; keep manual Reconnect for host-side repairs.
     pub fn connection_refused(&self, why: &str) {
         self.retry.stop();
-        self.show_connection_banner(why);
+        self.retry.show(why);
     }
 
     /// The banner's button: an attempt that may prompt, whatever was counting down.
     pub fn reconnect_now(&self) {
         self.retry.stop();
-        self.say_reconnecting();
+        if self.retry.say_reconnecting() {
+            self.focus_document(&self.pane());
+        }
         if let Some(vault) = self.vault() {
             vault.reconnect();
         }
@@ -173,47 +258,27 @@ impl App {
 
     /// Update the reconnect countdown every second. Weak window ownership stops ticks after closure.
     fn count_down(self: &Rc<Self>, at: Instant) {
-        self.say_count(at);
-        self.connection.set_button_label(Some("Reconnect Now"));
-        self.connection.set_revealed(true);
+        self.retry.count(at);
         let app = Rc::downgrade(self);
         let tick = glib::timeout_add_local(Duration::from_secs(1), move || {
             let Some(app) = app.upgrade() else {
                 return glib::ControlFlow::Break;
             };
             if Instant::now() < at {
-                app.say_count(at);
+                app.retry.say_count(at);
                 return glib::ControlFlow::Continue;
             }
             // Gone from the slot before it returns, so nothing removes it a second time.
             app.retry.tick.take();
-            app.say_reconnecting();
+            if app.retry.say_reconnecting() {
+                app.focus_document(&app.pane());
+            }
             if let Some(remote) = app.vault().and_then(|v| v.remote()) {
                 remote.reconnect_quietly();
             }
             glib::ControlFlow::Break
         });
         self.retry.tick.replace(Some(tick));
-    }
-
-    /// Say an attempt is under way, the button gone until it answers; a keyboard on the button
-    /// goes back to the document.
-    fn say_reconnecting(&self) {
-        let focused = (self.connection.state_flags()).contains(gtk::StateFlags::FOCUS_WITHIN);
-        self.connection.set_title("Reconnecting…");
-        self.connection.set_button_label(None);
-        if focused {
-            self.focus_document(&self.pane());
-        }
-    }
-
-    fn say_count(&self, at: Instant) {
-        let left = at.saturating_duration_since(Instant::now()).as_secs_f64();
-        self.connection.set_title(&format!(
-            "{} · Reconnecting in {} s",
-            self.retry.lost.borrow(),
-            left.ceil().max(1.0) as u64
-        ));
     }
 }
 

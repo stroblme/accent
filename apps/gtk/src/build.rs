@@ -292,9 +292,8 @@ pub fn build_window(
         toasts,
         #[cfg(feature = "bench")]
         toasted: Cell::new(0),
-        connection,
         unwatched,
-        retry: Default::default(),
+        retry: reconnect::Retry::new(connection),
         connect,
         corpus: RefCell::new(Corpus::default()),
         statusbar,
@@ -395,10 +394,10 @@ pub fn build_window(
     // itself through the events, so the banner is what says it is working — and stops taking
     // presses — until `Event::Connected` takes it down or `Event::Disconnected` puts a fresh
     // reason, or the next automatic attempt's countdown, on it.
-    app.connection.connect_button_clicked(glib::clone!(
+    app.retry.connect_reconnect(glib::clone!(
         #[weak(rename_to = app)]
         app,
-        move |_| app.reconnect_now()
+        move || app.reconnect_now()
     ));
 
     wire_pane(&app, &first);

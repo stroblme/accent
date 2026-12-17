@@ -317,12 +317,10 @@ struct App {
     /// Toast count for drills checking that repeated events do not duplicate messages.
     #[cfg(feature = "bench")]
     toasted: Cell<usize>,
-    /// Persistent reconnect banner for all tabs when a remote vault stops answering.
-    /// Use a banner because the disconnected state needs a decision.
-    connection: adw::Banner,
     /// Persistent banner once the vault's worker is gone, offering Reload Window.
     unwatched: adw::Banner,
-    /// The automatic reconnect that banner counts down to.
+    /// The banner a remote vault that stops answering puts up, and the automatic reconnect it
+    /// counts down to.
     retry: reconnect::Retry,
     /// How far a remote vault has got in coming up, across the top of the document column. Only
     /// a remote vault's window puts it in the layout at all.
@@ -481,17 +479,6 @@ impl App {
         self.vault()
             .and_then(|v| v.remote())
             .is_some_and(|r| r.state() != accent_api::remote::State::Connected)
-    }
-
-    /// Preserve tab buffers during disconnection; unsaved edits live there, and save failures show toasts.
-    fn show_connection_banner(&self, why: &str) {
-        self.connection.set_title(why);
-        self.connection.set_button_label(Some("Reconnect"));
-        self.connection.set_revealed(true);
-    }
-
-    fn hide_connection_banner(&self) {
-        self.connection.set_revealed(false);
     }
 
     /// Say why something needs a folder open, for the actions that do — a folder on this machine,

@@ -504,21 +504,8 @@ impl App {
             Event::Connected => self.on_connected(),
             // The wait is the network's rather than accent's, which the bar says while it lasts.
             Event::SlowLink(round_trip) => self.statusbar.set_slow(round_trip),
-            // The banner speaks for a link that went, a slow one included.
-            Event::Disconnected(why) => {
-                self.statusbar.set_slow(None);
-                self.statusbar.set_progress(None);
-                self.connect.hide();
-                self.connection_down(&why);
-                self.debug_lost();
-                self.kernels_lost();
-            }
-            Event::Refused(why) => {
-                self.statusbar.set_slow(None);
-                self.statusbar.set_progress(None);
-                self.connect.hide();
-                self.connection_refused(&why);
-            }
+            Event::Disconnected(why) => self.on_lost(&why, false),
+            Event::Refused(why) => self.on_lost(&why, true),
             // No pause: the worker walks again when next asked, and the index stays partial,
             // `reconciled` with it. Its error, if any is new, is an `Error` of its own.
             Event::WalkFailed => {

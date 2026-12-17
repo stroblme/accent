@@ -223,8 +223,8 @@ impl App {
     /// Report unreachable vault unless disconnection is already reported.
     /// A save can fail before the connection event and must not overwrite its later, specific reason.
     pub(crate) fn show_offline(&self) {
-        if !self.connection.is_revealed() {
-            self.show_connection_banner("The vault is not responding");
+        if !self.retry.is_shown() {
+            self.retry.show("The vault is not responding");
         }
     }
 
