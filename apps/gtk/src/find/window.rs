@@ -80,6 +80,37 @@ impl App {
         preview.as_ref()?.selected_query()
     }
 
+    /// What `pane` shows, for its find bar: a PDF, a diagram, the graph and a notebook answer
+    /// find and go-to themselves, whether or not anything is presented, and while a note is
+    /// presented, or its preview tab is in front, there is no editor on screen, so the rendered
+    /// preview answers them. Asked in [`App::preview_find`]'s order, which is what keeps the
+    /// answers apart: a preview tab or a comparison showing a notebook is a notebook.
+    fn shown_in(&self, pane: &Pane) -> find::Shown {
+        if let Some(pdf) = self.pdf_of(pane) {
+            return find::Shown::Pdf {
+                pages: pdf.page_count(),
+            };
+        }
+        if let Some(diagram) = self.diagram_of(pane) {
+            return find::Shown::Diagram {
+                pages: diagram.page_count(),
+            };
+        }
+        if self.graph_of(pane).is_some() {
+            return find::Shown::Graph;
+        }
+        if let Some(nb) = self.notebook_of(pane) {
+            return find::Shown::Notebook {
+                cells: nb.cell_count(),
+                rewritable: nb.rewritable(),
+            };
+        }
+        match self.presents_rendered(pane) || self.rendered_in(pane).is_some() {
+            true => find::Shown::Rendered,
+            false => find::Shown::Buffer,
+        }
+    }
+
     /// A pane's find bar addressing the rendered preview, which is what it does over a preview
     /// tab and while presenting a note.
     pub fn preview_find(self: &Rc<Self>, pane: &Pane, op: find::PreviewOp) {
@@ -199,37 +230,18 @@ impl App {
     /// keyboard goes back.
     pub(crate) fn wire_find(self: &Rc<Self>, pane: &Rc<Pane>) {
         let app = self;
-        // While a note is presented, or its preview tab is in front, there is no editor on screen, so
-        // find and go to line address the rendered preview instead. Closures rather than a
-        // back-reference, so `find/mod.rs` never sees `App`, and each of them answers for *this* pane:
-        // the other pane's PDF must not decide whether this bar counts in pages.
+        // Closures rather than a back-reference, so `find/mod.rs` never sees `App`, and each of them
+        // answers for *this* pane: the other pane's PDF must not decide whether this bar counts in
+        // pages.
         pane.find.wire(find::Wiring {
-            presenting: Box::new(glib::clone!(
+            shown: Box::new(glib::clone!(
                 #[weak]
                 app,
                 #[weak]
                 pane,
                 #[upgrade_or]
-                false,
-                // A PDF and a notebook answer find and go-to themselves, whether or not anything is
-                // being presented, a diagram go-to, and the graph find.
-                move || {
-                    app.presents_rendered(&pane)
-                        || app.rendered_in(&pane).is_some()
-                        || app.pdf_of(&pane).is_some()
-                        || app.notebook_of(&pane).is_some()
-                        || app.diagram_of(&pane).is_some()
-                        || app.graph_of(&pane).is_some()
-                }
-            )),
-            notebook: Box::new(glib::clone!(
-                #[weak]
-                app,
-                #[weak]
-                pane,
-                #[upgrade_or]
-                None,
-                move || app.notebook_of(&pane).map(|nb| nb.rewritable())
+                find::Shown::Buffer,
+                move || app.shown_in(&pane)
             )),
             selected: Box::new(glib::clone!(
                 #[weak]
@@ -246,38 +258,6 @@ impl App {
                 #[weak]
                 pane,
                 move |op| app.preview_find(&pane, op)
-            )),
-            pages: Box::new(glib::clone!(
-                #[weak]
-                app,
-                #[weak]
-                pane,
-                #[upgrade_or]
-                None,
-                move || {
-                    app.pdf_of(&pane)
-                        .map(|pdf| pdf.page_count())
-                        .or_else(|| app.diagram_of(&pane).map(|d| d.page_count()))
-                        .or_else(|| app.notebook_of(&pane).map(|nb| nb.cell_count()))
-                }
-            )),
-            pdf: Box::new(glib::clone!(
-                #[weak]
-                app,
-                #[weak]
-                pane,
-                #[upgrade_or]
-                false,
-                move || app.pdf_of(&pane).is_some()
-            )),
-            ranked: Box::new(glib::clone!(
-                #[weak]
-                app,
-                #[weak]
-                pane,
-                #[upgrade_or]
-                false,
-                move || app.graph_of(&pane).is_some()
             )),
             mark: Box::new(glib::clone!(
                 #[weak]

@@ -66,27 +66,35 @@ pub enum PreviewOp {
     },
 }
 
+/// What a pane shows, which decides where its bar's find and go-to are addressed: everything but
+/// a buffer answers them itself, through [`PreviewOp`].
+#[derive(Clone, Copy)]
+pub enum Shown {
+    /// The pane's editor, searched as a buffer, or nothing the bar can search.
+    Buffer,
+    /// The rendered preview: a preview tab, or a note presented.
+    Rendered,
+    /// A PDF, counted in pages, which pdfium matches by words alone, so Regular Expression is
+    /// hidden over it.
+    Pdf { pages: usize },
+    /// A diagram, counted in pages.
+    Diagram { pages: usize },
+    /// A notebook, counted in cells, matched as a buffer is and replaced in where its cells can
+    /// be rewritten, which a presented one's cannot.
+    Notebook { cells: usize, rewritable: bool },
+    /// The graph, which reads the Search pane's ranked query, so none of the toggles means
+    /// anything over it.
+    Graph,
+}
+
 /// Pane-local window operations supplied as closures so find/mod.rs remains independent of App.
 pub struct Wiring {
-    /// Whether something other than this pane's editor — the rendered preview, a PDF or a
-    /// notebook — is what the user is looking at, so find and go-to are addressed there instead.
-    pub presenting: Box<dyn Fn() -> bool>,
-    /// Whether that is a notebook, and if so whether its cells can be rewritten, which a
-    /// presented one's cannot: a notebook is matched as a buffer is, and replaced in.
-    pub notebook: Box<dyn Fn() -> Option<bool>>,
+    /// What the pane shows, asked afresh each time: a tab switch or presentation changes it.
+    pub shown: Box<dyn Fn() -> Shown>,
     /// The one-line selection of what is looked at instead of a buffer, the query on opening as
     /// a buffer's is.
     pub selected: Box<dyn Fn() -> Option<String>>,
     pub preview: Box<dyn Fn(PreviewOp)>,
-    /// How many pages the thing being looked at has, when it is counted in pages rather than
-    /// lines. `None` for an editor, which counts lines.
-    pub pages: Box<dyn Fn() -> Option<usize>>,
-    /// Whether that is a PDF, which pdfium matches by words alone, so Regular Expression is
-    /// greyed over it.
-    pub pdf: Box<dyn Fn() -> bool>,
-    /// Whether that is the graph, which reads the Search pane's ranked query, so none of the
-    /// toggles means anything over it.
-    pub ranked: Box<dyn Fn() -> bool>,
     /// Record where the reader is in this pane, so Back returns to where the search started.
     pub mark: Box<dyn Fn()>,
     /// What takes the keyboard back from the bar where no editor is searched: the document the
@@ -399,10 +407,11 @@ impl Bar {
         // because `GtkSearchEntry` binds Escape to `stop-search` and would eat it first — so
         // Escape always closes the bar rather than first clearing the query, which is what the
         // key is for here. The window carries the other half, for an Escape pressed with the
-        // focus back in the document (`main.rs`). Shift+Enter in the query steps back, as in VS
-        // Code's find, since the entry's `activate` takes Enter alone. It is caught here rather
-        // than on the query, which gets no key while it is not on screen yet. Any other key goes
-        // on to the box with the keyboard while that is not on screen ([`to_unmapped_focus`]).
+        // focus back in the document (`wire::dismiss`, from `wire_window`'s bubble-phase
+        // controller). Shift+Enter in the query steps back, as in VS Code's find, since the
+        // entry's `activate` takes Enter alone. It is caught here rather than on the query, which
+        // gets no key while it is not on screen yet. Any other key goes on to the box with the
+        // keyboard while that is not on screen ([`to_unmapped_focus`]).
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         keys.connect_key_pressed(glib::clone!(
@@ -546,8 +555,9 @@ impl Bar {
     /// Hide Regular Expression over a PDF, whose search is pdfium's and matches none, and every
     /// toggle over the graph, which reads the Search pane's query, each keeping its state.
     fn sync_toggles(&self) {
-        let pdf = self.wiring.get().is_some_and(|w| (w.pdf)());
-        let ranked = self.wiring.get().is_some_and(|w| (w.ranked)());
+        let shown = self.shown();
+        let pdf = matches!(shown, Shown::Pdf { .. });
+        let ranked = matches!(shown, Shown::Graph);
         let [case, word, regex] = &self.toggles;
         let hidden = [(case, ranked), (word, ranked), (regex, pdf || ranked)];
         // The query takes its keyboard, which GTK would hand to the window's first control.
@@ -718,23 +728,25 @@ impl Bar {
         self.searched.borrow().clone()
     }
 
-    fn presenting(&self) -> bool {
-        self.wiring.get().is_some_and(|w| (w.presenting)())
+    fn shown(&self) -> Shown {
+        self.wiring.get().map_or(Shown::Buffer, |w| (w.shown)())
     }
 
-    /// Whether the pane shows a notebook, and if so whether it can be rewritten.
-    fn notebook(&self) -> Option<bool> {
-        self.wiring.get().and_then(|w| (w.notebook)())
+    /// Whether something other than this pane's editor is what the user is looking at, so find
+    /// and go-to are addressed there instead.
+    fn presenting(&self) -> bool {
+        !matches!(self.shown(), Shown::Buffer)
     }
 
     /// Whether what the bar searches can be replaced in: an editable buffer, not a comparison's
     /// read-only column, or a notebook not presented.
     fn rewritable(&self) -> bool {
-        match self.presenting() {
-            true => self.notebook() == Some(true),
-            false => self
+        match self.shown() {
+            Shown::Buffer => self
                 .finder()
                 .is_some_and(|finder| finder.view().is_editable()),
+            Shown::Notebook { rewritable, .. } => rewritable,
+            _ => false,
         }
     }
 
@@ -837,10 +849,12 @@ impl Bar {
         }
         // A PDF is counted in pages, a notebook in cells and everything else in lines, and the
         // row says so in both places: a "Line[:column]" prompt over a page count is nonsense.
-        let (label, placeholder) = match self.wiring.get().and_then(|w| (w.pages)()) {
-            Some(cells) if self.notebook().is_some() => (format!("of {cells} cells"), "Cell"),
-            Some(pages) => (format!("of {pages} pages"), "Page"),
-            None => {
+        let (label, placeholder) = match self.shown() {
+            Shown::Notebook { cells, .. } => (format!("of {cells} cells"), "Cell"),
+            Shown::Pdf { pages } | Shown::Diagram { pages } => {
+                (format!("of {pages} pages"), "Page")
+            }
+            _ => {
                 let count = self.tab().map(|tab| tab.line_count()).unwrap_or(0);
                 (format!("of {count} lines"), "Line[:column]")
             }
