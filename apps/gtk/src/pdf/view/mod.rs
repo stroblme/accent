@@ -943,6 +943,12 @@ impl PdfView {
         self.queue_draw();
     }
 
+    /// What [`PdfView::set_current_mark`] left drawn. Only `ACCENT_BENCH_PDF=words` reads it.
+    #[cfg(feature = "bench")]
+    pub fn current_mark(&self) -> Option<(usize, usize)> {
+        self.imp().current_mark.get()
+    }
+
     /// The line of text Show in PDF marks, drawn as the current match is; `None` takes it off.
     pub fn set_spot(&self, spot: Option<(usize, accent_core::pdf::Rect)>) {
         self.imp().spot.set(spot);

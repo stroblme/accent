@@ -316,6 +316,12 @@ impl PdfView {
     /// second on and, while reading, presses a link.
     fn clicked(&self, gesture: &gtk::GestureClick, presses: i32, x: f64, y: f64) {
         self.grab_focus();
+        // The match F3 painted with the find bar put away goes with the click, as a note's goes
+        // with its selection. The bar's own marks stay while it is up.
+        let imp = self.imp();
+        if !imp.marks_shown.get() && imp.current_mark.take().is_some() {
+            self.queue_draw();
+        }
         // A press that followed a link ends its click: the rest of a double or triple
         // click does nothing where the link led ([`PdfView::end_click`]).
         if presses == 1 {

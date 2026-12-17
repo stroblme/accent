@@ -367,13 +367,13 @@ drill_pdf_turned() {
 # line over an open bar; Ctrl+Shift+F takes a line to Search; the readout says it is searching
 # until the page has been, Match Whole Word ends a word where a buffer's `\b` does, a match is
 # marked a line of the font high, and with the bar put away F3 and Shift+F3 step on from the match
-# it left shown; the window draws a match and the current one in the colours a note's editor
-# paints them in, light and dark, and dims the current one on a page left white under the dark
-# theme. Then over a presented note a double click selects a word of the preview and of a table
-# cell, and Ctrl+F takes the preview's selection rather than its hidden editor's and the cell's,
-# which Ctrl+Shift+F takes too, a diagram label's being edited and a notebook output's. Last a
-# double and a triple click on a link follow it and select nothing where it led (DESIGN.md, PDF
-# and Find bar).
+# it left shown, which a click on the page lets go of; the window draws a match and the current one
+# in the colours a note's editor paints them in, light and dark, and dims the current one on a page
+# left white under the dark theme. Then over a presented note a double click selects a word of the
+# preview and of a table cell, and Ctrl+F takes the preview's selection rather than its hidden
+# editor's and the cell's, which Ctrl+Shift+F takes too, a diagram label's being edited and a
+# notebook output's. Last a double and a triple click on a link follow it and select nothing where
+# it led (DESIGN.md, PDF and Find bar).
 drill_pdf_words() {
 	test -e "$pdfium" || { echo "SKIPPED the PDF words drill: no libpdfium"; return 0; }
 	launch 120 ACCENT_BENCH_PDF=words >"$dir/words"
@@ -391,6 +391,7 @@ drill_pdf_words() {
 		'bench words searching first="Searching…" then="No results"' \
 		'bench words whole x="1 of 1"' \
 		'bench words closed open=false next="3 of 8" previous="2 of 8" kept=8' \
+		'bench words clicked painted=false' \
 		'bench words preview double selected=Some("gamma")' \
 		'bench words preview seeded query="gamma"' \
 		'bench words cell double selected=Some("psi")' \

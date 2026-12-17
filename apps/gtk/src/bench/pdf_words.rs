@@ -283,6 +283,11 @@ async fn colours(app: &Rc<App>, pdf: &Rc<pdftab::PdfTab>, reader: &pdfview::PdfV
         let blank = aim_at(app, reader, (r.x() as f32, r.y() as f32));
         super::git::xtest(&format!("{blank}; down; up")).await;
     }
+    // And of the match F3 left painted with the bar put away (`rules`), as a note's goes.
+    println!(
+        "bench words clicked painted={}",
+        reader.current_mark().is_some()
+    );
     pdf.set_zoom(pdfview::PdfZoom::Scale(2.0));
     let hex = |p: Option<[u8; 3]>| {
         p.map_or("-".to_string(), |[r, g, b]| {
